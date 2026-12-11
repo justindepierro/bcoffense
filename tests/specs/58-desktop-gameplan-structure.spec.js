@@ -13,15 +13,16 @@ test.beforeEach(async ({ page }, testInfo) => {
   test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1" || !["chromium-desktop", "desktop-webkit"].includes(testInfo.project.name), "Requires a disposable desktop workspace.");
   await login(page, { role: "coach" });
   await dismissFirstUse(page);
+  await expect(page.locator("#startupLoader")).toBeHidden();
   await goToTab(page, "gameplan");
   await page.evaluate(async (fixture) => {
     plays = fixture;
-    await storageManager.setPlaybook(plays);
+    await storageManager.setPlaybook(plays, { skipCloudAutoPush: true });
     invalidatePlaybookRuntimeIndex();
     const board = _gpCreateEmptyBoard();
     board.assignments.Run = [{ ...plays[0] }];
     board.assignments.Pass = [{ ...plays[1] }];
-    storageManager.set(STORAGE_KEYS.GAME_PLAN_BOARDS, { [_gpActiveOpponentKey()]: board });
+    storageManager.set(STORAGE_KEYS.GAME_PLAN_BOARDS, { [_gpActiveOpponentKey()]: board }, { skipCloudAutoPush: true });
     renderGamePlan();
   }, calls);
 });
@@ -145,6 +146,104 @@ test("Game Plan bucket structure preserves calls, notes, targets and matching ru
   await expect(box(page, id).locator(".gp-box-count")).toHaveText("0");
   await expect(box(page, id).locator(".gp-box-note")).toHaveCount(0);
   await expect(boxAction(page, id, "editGamePlanBoxMatching")).not.toHaveClass(/gp-btn-active/);
+});
+
+test("Game Plan Smart Detect saves common rules and Save clears every matching field", async ({ page }, testInfo) => {
+  await page.evaluate(() => {
+    const board = _gpCreateEmptyBoard();
+    const common = { preferredDown: "2;2", preferredDistance: "Medium", preferredSituation: "Opener", preferredFieldPosition: "Green" };
+    board.assignments.Run = [
+      { ...plays[0], ...common, type: "Play Pass", practiceCoverage: "Cov 3" },
+      { ...plays[1], ...common, type: "play action", practiceCoverage: "Cover 3" },
+      { ...plays[2], preferredDown: "4;4", preferredDistance: "Long", type: "Run", practiceCoverage: "Cover 1" },
+    ];
+    board.boxMeta.Run = { criteria: { down: ["1"], keyword: "counter", keyPlayer: "Jordan" }, callSheetCategoryId: "goal-line" };
+    board.boxMeta.Pass = { criteria: { down: ["3"] }, callSheetCategoryId: "base-pass" };
+    storageManager.set(STORAGE_KEYS.GAME_PLAN_BOARDS, { [_gpActiveOpponentKey()]: board }, { skipCloudAutoPush: true });
+    renderGamePlan();
+  });
+  const opener = boxAction(page, "Run", "editGamePlanBoxMatching");
+  const matching = page.getByRole("dialog", { name: "Matching Rules — Run" });
+  const activeChecks = () => matching.locator("input[data-meta-field]:checked").evaluateAll((checks) =>
+    checks.map((check) => `${check.dataset.metaField}:${check.value}`));
+  const detect = matching.locator("#gpMetaSmartBtn");
+  const save = matching.getByRole("button", { name: "Save", exact: true });
+  const inferred = ["down:2", "distance:medium", "situation:opener", "fieldPosition:green", "type:Play Action", "coverage:cover 3"];
+  await opener.click();
+  await detect.click();
+  expect(await activeChecks()).toEqual(inferred);
+  await expect(matching.locator("#gpMetaCsCategory")).toHaveValue("goal-line");
+  await expect(matching.locator("#gpMetaKeyword")).toHaveValue("counter");
+  await expect(matching.locator("#gpMetaKeyPlayer")).toHaveValue("Jordan");
+  await page.screenshot({ path: testInfo.outputPath("matching-smart-detect.png"), animations: "disabled", scale: "css" });
+  await save.click();
+  await expect(matching).toBeHidden();
+  await expect(opener).toBeFocused();
+  await page.reload();
+  await goToTab(page, "gameplan");
+  await opener.click();
+  expect(await activeChecks()).toEqual(inferred);
+  await matching.getByRole("button", { name: "Clear All", exact: true }).press("Enter");
+  expect(await activeChecks()).toEqual([]);
+  for (const control of ["#gpMetaCsCategory", "#gpMetaKeyword", "#gpMetaKeyPlayer"]) {
+    await expect(matching.locator(control)).toHaveValue("");
+  }
+  await save.click();
+  await expect(matching).toBeHidden();
+  await page.reload();
+  await goToTab(page, "gameplan");
+  await expect(opener).not.toHaveClass(/gp-btn-active/);
+  await expect(boxAction(page, "Pass", "editGamePlanBoxMatching")).toHaveClass(/gp-btn-active/);
+  await opener.click();
+  expect(await activeChecks()).toEqual([]);
+  expect(await page.evaluate(() => _gpEnsureBoard().assignments.Run.map(({ id }) => id))).toEqual(calls.map(({ id }) => id));
+});
+
+test("Game Plan Manage Buckets stages visibility and saves exact default and custom memberships", async ({ page }, testInfo) => {
+  await page.evaluate(() => {
+    const board = _gpEnsureBoard();
+    board.customBoxes = [{ id: "Visibility Custom", label: "Visibility Custom" }, { id: "Hidden Custom", label: "Hidden Custom" }];
+    board.hiddenBoxes = ["Pass", "Hidden Custom"];
+    board.assignments["Visibility Custom"] = [plays[2]];
+    storageManager.set(STORAGE_KEYS.GAME_PLAN_BOARDS, { [_gpActiveOpponentKey()]: board }, { skipCloudAutoPush: true });
+    renderGamePlan();
+  });
+  const baseline = await order(page);
+  const manage = page.getByRole("dialog", { name: "Manage Box Visibility" });
+  const checked = () => manage.locator(".gp-mgb-cb:checked").evaluateAll((inputs) => inputs.map((input) => input.dataset.boxId));
+  const rowOpacity = () => manage.locator(".gp-mgb-row").evaluateAll((rows) =>
+    rows.map((row) => getComputedStyle(row).opacity));
+  await boardAction(page, "Manage Buckets");
+  await expect(manage).toBeVisible();
+  const all = await manage.locator(".gp-mgb-cb").evaluateAll((inputs) => inputs.map((input) => input.dataset.boxId));
+  await manage.getByRole("button", { name: /Hide All Defaults/ }).click();
+  expect(await checked()).toEqual(["Visibility Custom"]);
+  await manage.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect.poll(() => order(page)).toEqual(baseline);
+
+  await boardAction(page, "Manage Buckets");
+  await manage.getByRole("button", { name: /Hide All Defaults/ }).press("Enter");
+  expect(await checked()).toEqual(["Visibility Custom"]);
+  expect(await rowOpacity()).toEqual(all.map((id) => id === "Visibility Custom" ? "1" : "0.5"));
+  await page.screenshot({ path: testInfo.outputPath("manage-defaults-hidden.png"), animations: "disabled", scale: "css" });
+  await manage.getByRole("button", { name: "Save", exact: true }).click();
+  await expect.poll(() => order(page)).toEqual(["__holding", "Visibility Custom"]);
+  await page.reload();
+  await goToTab(page, "gameplan");
+  await expect.poll(() => order(page)).toEqual(["__holding", "Visibility Custom"]);
+  await boardAction(page, "Manage Buckets");
+  await manage.getByRole("button", { name: /Show All/ }).click();
+  expect(await checked()).toEqual(all);
+  expect(await rowOpacity()).toEqual(all.map(() => "1"));
+  await page.screenshot({ path: testInfo.outputPath("manage-all-shown.png"), animations: "disabled", scale: "css" });
+  await manage.getByRole("button", { name: "Save", exact: true }).click();
+  await expect.poll(() => order(page)).toEqual(["__holding", ...all]);
+  await page.reload();
+  await goToTab(page, "gameplan");
+  await expect.poll(() => order(page)).toEqual(["__holding", ...all]);
+  await expect(box(page, "Run").locator(".gp-box-play-call")).toContainText("Audit Power");
+  await expect(box(page, "Pass").locator(".gp-box-play-call")).toContainText("Audit Flood");
+  await expect(box(page, "Visibility Custom").locator(".gp-box-play-call")).toContainText("Audit Counter");
 });
 
 test("Game Plan reorder follows bucket identity and shows current labels", async ({ page }, testInfo) => {

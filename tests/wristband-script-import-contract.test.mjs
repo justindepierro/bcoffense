@@ -30,7 +30,7 @@ assert.match(
 );
 assert.match(
   source,
-  /saveScriptState\(\);[\s\S]*?playsToAdd = \[\];/,
+  /saveScriptState\(\);\s*if \(destination === "new"\) \{\s*script\.push/,
   "script state is captured before imported plays mutate the script",
 );
 

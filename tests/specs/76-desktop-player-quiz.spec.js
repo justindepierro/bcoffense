@@ -105,6 +105,46 @@ const verifiedQuiz = (page) => page.locator("#authoritativeQuizOverlay");
 const startLocal = (page) => hub(page).getByRole("button", { name: "Start local practice", exact: true });
 const startVerified = (page) => hub(page).locator("#authoritativeQuizStartBtn");
 
+test("Archived Quiz setup selects the exact Practice card and explains an unavailable one-call quiz", async ({ page }, testInfo) => {
+  const { syncPosts } = await openPlayer(page);
+  await expect(page.locator("#startupLoader")).toBeHidden();
+  await goToTab(page, "script");
+  const archive = page.locator("#playerScriptLauncherList .player-practice-archive");
+  await archive.locator(":scope > summary").press("Enter");
+  const openStudyOptions = async (title) => {
+    const card = archive.locator(".player-script-card").filter({
+      has: page.locator(".player-script-card__title").getByText(title, { exact: true }),
+    });
+    await card.locator(".player-script-card__options > summary").press("Enter");
+    return card.getByRole("button", { name: "Quiz setup", exact: true });
+  };
+
+  const oneCall = await openStudyOptions("Audit One Call");
+  await expect(oneCall).toHaveAttribute("data-arg", "audit-quiz-thin");
+  await oneCall.focus();
+  await expect(oneCall).toBeFocused();
+  await page.evaluate(() => renderPlayerScriptLauncher());
+  await expect(oneCall).toBeFocused({ timeout: 3000 });
+  await oneCall.press("Enter");
+  await expect(page.locator(".toast.show", { hasText: "Coach has not opened that script quiz yet." })).toBeVisible();
+  await expect(hub(page)).toBeHidden();
+  await expect(page.locator("#script.panel.active")).toBeVisible();
+  await expect(oneCall).toBeFocused();
+
+  const previous = await openStudyOptions("Audit Previous Practice");
+  await expect(previous).toHaveAttribute("data-arg", "audit-quiz-previous");
+  await previous.press("Enter");
+  await expect(page.locator("#quiz.panel.active")).toBeVisible();
+  const choices = hub(page).locator("#playerQuizScriptPicker");
+  await expect(choices.getByRole("button", { name: /Audit Previous Practice/ })).toHaveAttribute("aria-pressed", "true");
+  await expect(choices.getByRole("button", { name: /Audit Current Practice/ })).toHaveAttribute("aria-pressed", "false");
+  await expect(choices.getByRole("button", { name: /Audit One Call/ })).toBeDisabled();
+  await hub(page).locator("#playerQuizModeGrid").getByRole("button", { name: /Know Your Job/ }).press("Enter");
+  await expect(startLocal(page)).toBeEnabled();
+  expect(syncPosts).toEqual([]);
+  await page.screenshot({ path: testInfo.outputPath("archived-practice-quiz-setup.png"), animations: "disabled", scale: "css" });
+});
+
 test("Practice quiz keeps keyboard focus through setup, feedback, saved resume, and recap", async ({ page }, testInfo) => {
   const { syncPosts } = await openPlayer(page);
   await goToTab(page, "script");

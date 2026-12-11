@@ -408,14 +408,10 @@ function getCallSheetScopeLabel(scope) {
 }
 
 function getCallSheetScopePlays(categoryId, scope) {
-  const category = callSheet[categoryId] || { left: [], right: [] };
-  if (scope === "left") return Array.isArray(category.left) ? category.left : [];
-  if (scope === "right")
-    return Array.isArray(category.right) ? category.right : [];
-  return [
-    ...(Array.isArray(category.left) ? category.left : []),
-    ...(Array.isArray(category.right) ? category.right : []),
-  ];
+  const category = callSheet[categoryId] || {};
+  const hashes = scope === "left" || scope === "right" ? [scope] : ["left", "right"];
+  return hashes.flatMap((hash) => Array.isArray(category[hash]) ? category[hash] : [])
+    .filter((play) => play && !play._blank && !play._divider);
 }
 
 /**

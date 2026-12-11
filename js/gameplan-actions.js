@@ -1313,7 +1313,7 @@ async function openGamePlanManageBoxes(options = {}) {
     const count = (board.assignments[b.id] || []).length;
     const isHidden = hidden.has(b.id);
     return `
-      <label class="gp-mgb-row ${isHidden ? "is-hidden" : ""}">
+      <label class="gp-mgb-row">
         <input type="checkbox" class="gp-mgb-cb" data-box-id="${escapeHtml(b.id)}" ${isHidden ? "" : "checked"} />
         <span class="gp-mgb-label">${escapeHtml(b.label)}</span>
         <span class="gp-mgb-count">${count}</span>

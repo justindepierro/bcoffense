@@ -70,6 +70,75 @@ async function reloadWristband(page) {
   await start(page);
 }
 
+test("Actions Help opens the shortcut dialog and returns focus from each close control", async ({ page }, testInfo) => {
+  await start(page);
+  const help = dialog(page, "Wristband Shortcuts & Tips");
+  const close = help.getByRole("button", { name: "Close wristband help", exact: true });
+  const done = help.getByRole("button", { name: "Got it!", exact: true });
+
+  await openAction(page, "Help");
+  await expect(help).toBeVisible();
+  await expect(help).toContainText("Keyboard Navigation");
+  await expect(help).toContainText("Copy/Paste");
+  await expect(help).toContainText("Ctrl/⌘+Shift+K");
+  await expect(close).toBeFocused({ timeout: 3000 });
+  await page.screenshot({ path: testInfo.outputPath("wristband-actions-help.png"), animations: "disabled", scale: "css" });
+  await close.click();
+  await expect(help).toBeHidden();
+  await expect(actions(page)).toBeFocused();
+
+  await openAction(page, "Help");
+  await done.press("Enter");
+  await expect(help).toBeHidden();
+  await expect(actions(page)).toBeFocused();
+
+  await openAction(page, "Help");
+  await expect(close).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(help).toBeHidden();
+  await expect(actions(page)).toBeFocused();
+});
+
+test("Library Load More appends exact pages and leaves a usable focus target on the last page", async ({ page }, testInfo) => {
+  const fixtures = Array.from({ length: 127 }, (_, index) =>
+    play(`audit-page-${index + 1}`, `Audit Page ${String(index + 1).padStart(3, "0")}`));
+  await useFixture(page, fixtures);
+  const adds = library(page).locator(".wb-library-row .wb-add-play-btn");
+  const expected = (count) => fixtures.slice(0, count).map((entry) => `Add ${entry.play} to next empty cell`);
+  const assertRows = async (count) => {
+    await expect(adds).toHaveCount(count);
+    expect(await adds.evaluateAll((buttons) => buttons.map((button) => button.getAttribute("aria-label")))).toEqual(expected(count));
+  };
+  const status = library(page).getByRole("status");
+  const more = library(page).locator("#wbLoadMore");
+
+  await assertRows(60);
+  await expect(status).toHaveText("Showing 60 of 127 plays");
+  await expect(more).toHaveText("Load 60 more");
+  await more.press("Enter");
+  await assertRows(120);
+  await expect(status).toHaveText("Showing 120 of 127 plays");
+  await expect(more).toHaveText("Load 7 more");
+  await expect(more).toBeFocused();
+  await more.press("Enter");
+  await assertRows(127);
+  await expect(status).toHaveText("127 plays available");
+  await expect(more).toBeHidden();
+  const firstNew = adds.nth(120);
+  await expect(firstNew).toBeFocused({ timeout: 3000 });
+  await expect(firstNew).toBeInViewport();
+  await page.screenshot({ path: testInfo.outputPath("wristband-library-final-page.png"), animations: "disabled", scale: "css" });
+
+  await search(page).fill("Audit Page 127");
+  await expect(adds).toHaveCount(1);
+  await expect(adds).toHaveAttribute("aria-label", expected(127).at(-1));
+  await expect(status).toHaveText("1 play available");
+  await expect(more).toBeHidden();
+  await library(page).getByRole("button", { name: "Clear search", exact: true }).press("Enter");
+  await assertRows(60);
+  await expect(more).toHaveText("Load 60 more");
+});
+
 test("Auto-Fill counts the filtered library and Undo removes its overflow card", async ({ page }, testInfo) => {
   const fixtures = [play("fill-one", "Fill One"), play("fill-two", "Fill Two"), play("fill-other", "Unpinned Decoy")];
   const calls = Array.from({ length: 39 }, (_, index) => play(`existing-${index}`, `Existing ${index + 1}`));

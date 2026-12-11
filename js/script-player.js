@@ -656,7 +656,17 @@ function renderPlayerScriptLauncher() {
   if (!section || !list) return;
   const archive = list.querySelector(".player-practice-archive");
   const archiveWasOpen = archive?.open;
-  const hadArchiveFocus = archive?.querySelector(":scope > summary") === document.activeElement;
+  const focused = document.activeElement;
+  const hadArchiveFocus = archive?.querySelector(":scope > summary") === focused;
+  const expandedStudyOptions = new Set(Array.from(
+    archive?.querySelectorAll(".player-script-card__options[open]") || [],
+    (options) => options.closest("[data-practice-id]").dataset.practiceId,
+  ));
+  const focusedCard = list.contains(focused)
+    ? focused.closest("[data-practice-id]")
+    : null;
+  const focusedPracticeId = focusedCard?.dataset.practiceId;
+  const focusedAction = focusedPracticeId ? focused.dataset.action : "";
 
   const isStudyPortal = _isScriptStudyPortalUser();
   if (!isStudyPortal) {
@@ -728,7 +738,7 @@ function renderPlayerScriptLauncher() {
       : "";
 
     return `
-      <article class="player-script-card${featured ? " player-script-card--featured" : ""}${isCurrent ? " is-current" : ""}">
+      <article class="player-script-card${featured ? " player-script-card--featured" : ""}${isCurrent ? " is-current" : ""}" data-practice-id="${scriptId}">
         <div class="player-script-card__body">
           <div class="player-script-card__eyebrow">${escapeHtml(eyebrow)}</div>
           <div class="player-script-card__title-row">
@@ -761,7 +771,7 @@ function renderPlayerScriptLauncher() {
             <button type="button" class="btn btn-secondary btn-sm" data-action="openPlayerScriptChat"
               data-arg="${scriptId}" title="Ask questions about this practice">Questions</button>
           ` : `
-            <details class="player-script-card__options">
+            <details class="player-script-card__options"${expandedStudyOptions.has(String(savedScript.id)) ? " open" : ""}>
               <summary>Study options <span aria-hidden="true">⌄</span></summary>
               <div class="player-script-card__option-list">
                 <button type="button" class="btn btn-sm" data-action="openPlayerQuizHubForScript"
@@ -796,7 +806,17 @@ function renderPlayerScriptLauncher() {
       </details>
     ` : ""}
   `;
-  if (hadArchiveFocus) focusLayerElement(list.querySelector(".player-practice-archive > summary"));
+  const archiveSummary = list.querySelector(".player-practice-archive > summary");
+  if (hadArchiveFocus) {
+    focusLayerElement(archiveSummary);
+  } else if (focusedPracticeId) {
+    const practiceId = CSS.escape(focusedPracticeId);
+    const card = list.querySelector(`[data-practice-id="${practiceId}"]`);
+    const selector = focusedAction
+      ? `[data-action="${CSS.escape(focusedAction)}"]`
+      : ".player-script-card__options > summary";
+    if (!focusLayerElement(card?.querySelector(selector))) focusLayerElement(archiveSummary);
+  }
 }
 
 // Player practice is a stable landing surface, never the coach Script

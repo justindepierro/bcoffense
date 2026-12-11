@@ -610,6 +610,18 @@ function _gpStatRowHtml(label, entries, opts) {
     </div>`;
 }
 
+function _gpRestoreBucketActionFocus(trigger) {
+  if (!trigger?.closest(".gp-box-actions") || trigger.getClientRects().length) return;
+
+  // A board refresh can replace the opener while a bucket dialog is on screen.
+  const { arg: boxId, action } = trigger.dataset;
+  const bucket = document.querySelector(`#gpBoxes [data-box-id="${CSS.escape(boxId)}"]`);
+  const opener = Array.from(bucket?.querySelectorAll(`[data-action="${CSS.escape(action)}"]`) || [])
+    .find((button) => button.getClientRects().length);
+  const fallback = opener || document.getElementById(_gpBoxMoreToggleId(boxId));
+  fallback?.focus({ preventScroll: true });
+}
+
 function _gpCloseGamePlanBoxInfo(options = {}) {
   const overlay = document.getElementById("gpBoxInfoOverlay");
   if (!overlay) return;
@@ -701,14 +713,7 @@ function showGamePlanBoxInfo(boxId, trigger = document.activeElement) {
 
   const close = () => {
     _gpCloseGamePlanBoxInfo();
-    if (returnFocus?.dataset.action !== "showGamePlanBoxInfo" || returnFocus.getClientRects().length) return;
-
-    // A board refresh can replace the opener while the report is on screen.
-    const bucket = document.querySelector(`#gpBoxes [data-box-id="${CSS.escape(boxId)}"]`);
-    const opener = Array.from(bucket?.querySelectorAll('[data-action="showGamePlanBoxInfo"]') || [])
-      .find((button) => button.getClientRects().length);
-    const fallback = opener || document.getElementById(_gpBoxMoreToggleId(boxId));
-    fallback?.focus({ preventScroll: true });
+    _gpRestoreBucketActionFocus(returnFocus);
   };
   const closeButton = overlay.querySelector("[data-gp-info-close]");
   overlay.querySelectorAll("[data-gp-info-close]").forEach((button) => {

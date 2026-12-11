@@ -685,8 +685,8 @@ function copyWbCellFromPopup() {
 function pasteWbCellFromPopup() {
   const { cardIdx, cellIdx } = currentEditingCell;
   if (cardIdx === null || cellIdx === null || !copiedCell) return;
-  applyCellStyle();
   pasteWbCell(cardIdx, cellIdx);
+  closeCellPopup();
 }
 
 function closeCellPopup(event) {

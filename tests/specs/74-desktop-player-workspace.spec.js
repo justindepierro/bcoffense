@@ -283,6 +283,8 @@ for (const practice of [
     await expect(presenter).toBeHidden();
     await page.waitForFunction(() => !document.fullscreenElement);
     await expect(questions).toBeFocused({ timeout: 3000 });
+    await page.evaluate(() => renderPlayerScriptLauncher());
+    await expect(questions).toBeFocused();
     await expect(questions).toHaveAttribute("data-arg", practice.id);
   });
 }

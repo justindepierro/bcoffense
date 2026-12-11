@@ -106,6 +106,63 @@ test("Choosing a play on an empty card contains focus and restores the empty pro
   await expect(cell(page, 0)).toHaveAccessibleName(/number 11, empty/);
 });
 
+test("Popup Paste enables after Copy and preserves call and formatting as one undoable edit", async ({ page }, testInfo) => {
+  await seedCards(page);
+  const copy = editorButton(page, /Copy Cell/);
+  const paste = editorButton(page, /Paste Cell/);
+  const undo = page.locator("#wristbandUndoBtn");
+  const redo = page.locator("#wristbandRedoBtn");
+
+  await cell(page, 1).press("Enter");
+  await expect(copy).toBeDisabled();
+  await expect(paste).toBeDisabled();
+  await page.keyboard.press("Escape");
+  await expect(cell(page, 1)).toBeFocused();
+
+  await cell(page, 0).press("Enter");
+  await variant(page).selectOption("editor-heavy");
+  await editorButton(page, "Sky background").press("Enter");
+  await editor(page).locator("#cellCustomWriteIn").fill("Outside shoulder");
+  await copy.press("Enter");
+  await expect(editor(page)).toBeHidden();
+  await expect(cell(page, 0)).toBeFocused();
+  await expect(cell(page, 0)).toContainText("Heavy Rip Editor Power");
+  await expect(cell(page, 0)).toContainText("Outside shoulder");
+
+  await cell(page, 1).press("Enter");
+  await expect(paste).toBeEnabled();
+  await paste.press("Enter");
+  await expect(editor(page)).toBeHidden();
+  await expect(cell(page, 1)).toBeFocused();
+  await expect(cell(page, 1)).toContainText("Heavy Rip Editor Power");
+  await expect(cell(page, 1)).toContainText("Outside shoulder");
+  await expect(cell(page, 1)).toHaveCSS("background-color", await cell(page, 0).evaluate((el) => getComputedStyle(el).backgroundColor));
+
+  const previousColor = await cell(page, 2).evaluate((el) => getComputedStyle(el).backgroundColor);
+  await cell(page, 2).press("Enter");
+  await editorButton(page, "Rose background").press("Enter");
+  await expect(editorButton(page, "Rose background")).toHaveAttribute("aria-pressed", "true");
+  await paste.click();
+  await expect(editor(page)).toBeHidden();
+  await expect(cell(page, 2)).toBeFocused();
+  await expect(cell(page, 2)).toContainText("Heavy Rip Editor Power");
+  await undo.press("Enter");
+  await expect(cell(page, 2)).toContainText("Editor Neighbor");
+  await expect(cell(page, 2)).toHaveCSS("background-color", previousColor, { timeout: 3000 });
+  await expect(cell(page, 1)).toContainText("Heavy Rip Editor Power");
+  await redo.press("Enter");
+  await expect(cell(page, 2)).toContainText("Heavy Rip Editor Power");
+  await page.screenshot({ path: testInfo.outputPath("wristband-popup-pasted-cell.png"), animations: "disabled", scale: "css" });
+
+  await saveAndReload(page, "Popup Paste Audit");
+  await cell(page, 2).press("Enter");
+  await expect(variant(page)).toHaveValue("editor-heavy");
+  await expect(editorButton(page, "Sky background")).toHaveAttribute("aria-pressed", "true");
+  await expect(editor(page).locator("#cellCustomWriteIn")).toHaveValue("Outside shoulder");
+  await page.keyboard.press("Escape");
+  await expect(cell(page, 2)).toBeFocused();
+});
+
 test("cell discussion opens the correct thread and returns to the same cell", async ({ page }) => {
   const threadId = "11::Rip::Editor Power";
   const threadRequests = [];

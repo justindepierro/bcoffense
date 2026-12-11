@@ -34,10 +34,12 @@ Use `npm run test:e2e:local -- specs/<file>.spec.js` for the loopback browser ru
 - [ ] **04. Inventory reachable controls.** Reconcile the named surface registry, source handlers, and rendered UI. Include toolbar and row actions, menus, headers, links, pickers, shortcuts, and drag handles.
   - [x] Capture opened desktop navigation, header and workbench menus, Search by button and shortcut, and the distinct Full Sheet and Index Card Actions menus.
   - [x] Capture additional nested workbench controls, Settings and Recovery states, and exact player study and communication entry points.
+  - [x] Index all registered surfaces with their known source, rendered, and input evidence. Record distinct controls and arguments exercised in the batch 36 fixtures.
   - [ ] Confirm reachability of the remaining source-only candidates and alternate role and data states.
 - [ ] **05. Record control coverage.** Track alternate entry points, role restrictions, visible and disabled states, and outcomes using the evidence fields above.
   - [x] Record the Script More Tools, Cloud Script History Restore, and advanced print outcomes exercised in batch 34.
   - [x] Record the additional verified workbench, player study, roster, and recovery outcomes in batch 35.
+  - [x] Record exact saved results, retry behavior, and focus outcomes for the batch 36 Script, Wristband, Game Plan, Call Sheet, and recovery controls.
   - [ ] Map the remaining inventory entries to verified outcomes or explicit gaps.
 - [x] **06. Establish the automated baseline.** Run quick checks, the static UI audit, and focused local desktop browser specs. Record results with the tested commit.
 - [x] **07. Capture visual baselines.** Capture representative tabs, layers, and populated, empty, selected, and error states with deterministic fixtures.
@@ -172,6 +174,7 @@ Use `npm run test:e2e:local -- specs/<file>.spec.js` for the loopback browser ru
 - [x] **99. Full coaching workflow.** Take a known play from Playbook through Script, Wristband, Game Plan, Call Sheet, print, and player release. Track play identity, personnel, call text, order, and wristband numbers.
 - [ ] **100. Reconcile and retest.** Account for each inventory entry. Retest fixes in the original environment and attach before/after evidence. Add coverage for reproduced regressions where existing tests would miss them.
   - [x] Retest the batch 35 regressions in Chromium and desktop WebKit with focused cases for exact targets, failure and retry, and keyboard return.
+  - [x] Retest the batch 36 workbench and recovery regressions in both desktop engines and link their before and after evidence.
   - [ ] Reconcile the remaining unverified inventory variants and link their outcomes.
 
 ## Pinned visual baseline
@@ -669,6 +672,17 @@ Use the log for scope, evidence, and confirmed defects. Prioritize data loss, wr
 | 05, 86, 88, 90–91 | Failed roster writes show a save failure and preserve the entered player or saved account link for retry. Failed removal preserves related depth assignments. Both desktop engines passed 19 selected Settings and Recovery cases, including focused and automatic account links and a failed Player Release rebuild followed by a successful retry. See [Team Settings](tests/specs/47-desktop-team-settings.spec.js) and `.gate-artifacts/desktop-audit/final-settings-controls/`. |
 | 97 | Both Index Card builders show the system settings for 4×6 portrait at 100%, including the Call Sheet Preview and manual back pass. Game Plan Board asks users to match the selected paper and orientation in the system dialog. Both engines verified the guidance and the digital output retained its dimensions. Physical registration remains deferred. See [board output](tests/specs/94-desktop-board-print-output.spec.js) and `.gate-artifacts/desktop-audit/batch-thirty-five-print-guidance/`. |
 | 04–05, 100 | The new inventory indexes 128 registered roots, 1,305 candidate bindings, and 759 distinct trusted input signatures for the selected workbench fixtures. It distinguishes rendered states, source entries, activations, and tested outcomes. Open variants include Game Plan Matching Rules actions, workspace Republish, desktop held-media writes, and invitation delivery. See `.gate-artifacts/desktop-audit/batch-thirty-five-control-evidence/README.md`. |
+
+### Thirty-sixth fix batch
+
+| Point | Fix and verification |
+| --- | --- |
+| 04–05, 100 | The updated crosswalk accounts for all 128 registered roots and adds 267 rendered checkpoints and exact input traces from 36 passing scenarios per desktop engine. The captures include nested cleanup and recovery, archived weeks, Print Studio, managed and player Search, and shared Help. The crosswalk separates rendered controls, input, and the linked outcomes. See `.gate-artifacts/desktop-audit/batch-thirty-six-control-evidence/`. |
+| 05, 39, 48–49 | Script repair now saves the link to the exact Wristband slot and keeps the selected number available after a refused write. The Add Wristband Plays picker keeps the original selection when saved cards reorder and requires a fresh review if the chosen card changes. Wristband Paste preserves the exact call and formatting in one undoable edit. Load More retains a usable focus target through the final page, and Help shows the correct Quick Search shortcut and returns focus to Actions. See [Script and Wristband controls](tests/specs/144-desktop-script-wristband-controls.spec.js), [Wristband Library](tests/specs/118-desktop-wristband-library.spec.js), and [Wristband cell editor](tests/specs/102-desktop-wristband-cell-editor.spec.js). |
+| 05, 55–56, 61, 63 | Call Sheet Add Category saves the chosen face, name, color, and hash layout. Applying or clearing a display preset changes only plays in Left Hash, Right Hash, or Both Hashes as selected. Remove Spacers preserves exact calls and dividers. Game Plan Smart Detect groups legacy Play Action labels, Matching Rules returns focus after a save redraw, and Manage Buckets dims staged hidden rows as their checkboxes change. See [Call Sheet category actions](tests/specs/145-desktop-callsheet-category-actions.spec.js) and [Game Plan structure](tests/specs/58-desktop-gameplan-structure.spec.js). |
+| 05, 77–78, 84 | A Practice launcher redraw preserves open Study options and the exact focused card action. Archived Quiz setup opens the selected practice, and the one-call fixture explains why a quiz is unavailable. Featured and archived Questions still open their exact threads and restore focus to their own cards. See [Player Quiz](tests/specs/76-desktop-player-quiz.spec.js) and [Player workspace](tests/specs/74-desktop-player-workspace.spec.js). |
+| 05, 88, 90–91 | Held-media picker confirmation and retry keep the exact diagram target, preserve neighboring jobs, and return focus to the launcher. Republish retries after a failed request and clears the earlier error when a retry starts. Legacy invitation submit and reissue preserve the chosen address and show the fixture receipt. The requests used disposable loopback data. See [Recovery actions](tests/specs/146-desktop-recovery-actions.spec.js) and `.gate-artifacts/desktop-audit/batch-thirty-six-settings/`. |
+| 04–05, 97, 100 | Remaining evidence includes source-only controls and alternate role states, active-season and video held-media outcomes, and actual invitation delivery. The physical 4×6 check stays deferred. |
 
 ### Open desktop findings
 

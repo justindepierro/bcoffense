@@ -551,6 +551,7 @@ const _ELEMENT_FNS = new Set([
   "pullCloudBackup",
   "openCloudSyncModal",
   "openRecoveryCenter",
+  "reviewHeldLocalMedia",
   "openSeasonSetupPlan",
   "createNewSeason",
   "openPlayerLeaderboardDetail",

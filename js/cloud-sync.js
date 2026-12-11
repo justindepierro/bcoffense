@@ -1867,6 +1867,10 @@
   }
 
   function mergeCanonicalSavedScripts(localBackup, remoteBackup) {
+    // A missing library on both devices leaves nothing to merge. Adding an
+    // empty field here would record a team change before the publish succeeds.
+    if (!Object.hasOwn(localBackup, STORAGE_KEYS.SAVED_SCRIPTS) &&
+        !Object.hasOwn(remoteBackup, STORAGE_KEYS.SAVED_SCRIPTS)) return localBackup;
     const localScripts = parseBackupField(localBackup, STORAGE_KEYS.SAVED_SCRIPTS, []);
     const remoteScripts = parseBackupField(remoteBackup, STORAGE_KEYS.SAVED_SCRIPTS, []);
     if (!Array.isArray(localScripts) || !Array.isArray(remoteScripts)) return localBackup;
@@ -3650,6 +3654,9 @@
   async function publishTeamWorkspaceTracked(opts, assertReady) {
     const silent = opts.silent === true;
     const throwOnError = opts.throwOnError === true;
+    if (!silent && opts.replaceWorkspace) {
+      document.querySelector(".toast[data-republish-error]")?.remove();
+    }
     const authContext = opts.authContext || getWorkspaceAuthContext();
     if (!authContext || !isWorkspaceAuthContextCurrent(authContext)) {
       return { authContextChanged: true, committed: false };
@@ -3920,9 +3927,12 @@
             : silent ? "Use Retry from the save status chip." : "Open Recovery Tools and retry the local workspace republish.",
         });
         updateCloudSyncModalStatus(err.message, "error");
-        if (!silent) showToast(err.message, needsReview
-          ? { type: "warning", persistent: true, actionLabel: "Review local work", action: "reviewLocalSeasonWork" }
-          : { type: "error", duration: 6000 });
+        if (!silent) {
+          const toast = showToast(err.message, needsReview
+            ? { type: "warning", persistent: true, actionLabel: "Review local work", action: "reviewLocalSeasonWork" }
+            : { type: "error", duration: 6000 });
+          if (opts.replaceWorkspace && !needsReview && toast?.dataset) toast.dataset.republishError = "true";
+        }
       }
       if (throwOnError) throw err;
       return null;
@@ -4231,7 +4241,8 @@
     }
   }
 
-  async function reviewHeldLocalMedia() {
+  async function reviewHeldLocalMedia(trigger) {
+    const returnFocus = trigger || document.activeElement;
     const context = getWorkspaceAuthContext();
     if (!context || !userCanPushCloudBackup() || context.user?.managedCoach === true) {
       showToast("Sign in as an editing coach or admin to review held media.", { type: "warning", duration: 6000 });
@@ -4272,7 +4283,7 @@
               notShown
                 ? `${notShown} held file${notShown === 1 ? " is" : "s are"} on this device but cannot be shown to this account: ${notShown === 1 ? "it belongs" : "they belong"} to another team, or ${notShown === 1 ? "has" : "have"} no recorded origin. Keep this device and ask an administrator of the original team to review ${notShown === 1 ? "it" : "them"}.`
                 : "No held media is waiting on this device. If a warning is still showing, it will clear within a minute.",
-              { title: "Review Held Media", icon: "🛟" },
+              { title: "Review Held Media", icon: "🛟", returnFocus },
             );
           }
           if (window.mediaUploadOutbox?.refreshHealth) await window.mediaUploadOutbox.refreshHealth();
@@ -4296,7 +4307,7 @@
           id = await showListPicker(
             `${jobs.length} file${jobs.length === 1 ? " is" : "s are"} waiting on this device (page ${page + 1} of ${pageCount}). Choose one to see what happened and decide what to do. Nothing changes until you pick an action.`,
             items,
-            { title: "Review Held Media", icon: "🛟" },
+            { title: "Review Held Media", icon: "🛟", returnFocus },
           );
           assertReviewTeam();
           if (id && typeof id === "object") page = id.page;
@@ -4355,7 +4366,7 @@
           ];
           action = await showChoice(
             `${details}\n\n${guidance}${preview ? `\n<div class="workspace-media-review-preview">${preview}</div>` : readable ? "\nThis file type cannot be previewed here." : ""}`,
-            { title: `${kindLabel(current)} needs review`, icon: "🛟", choices },
+            { title: `${kindLabel(current)} needs review`, icon: "🛟", choices, returnFocus },
           ) || "cancel";
           if (action === "download") {
             assertReviewTeam();
@@ -4394,7 +4405,7 @@
               after.state === "blocked"
                 ? `That upload was not accepted: ${after.lastError || "the server asked for a decision."}\n\nYour file is still safe on this device. You can download it or remove it.`
                 : "The upload is queued and will finish when the connection allows. Your file is safe on this device.",
-              { title: "Upload not finished", icon: "⚠️" },
+              { title: "Upload not finished", icon: "⚠️", returnFocus },
             );
           } else {
             showToast(`${kindLabel(current)} uploaded and saved for players.`, { type: "success", duration: 5000 });
@@ -4405,7 +4416,7 @@
           assertReviewTeam();
           const confirmed = await showConfirm(
             `Remove this ${kindLabel(current).toLowerCase()} from this device?\n\nIt will not be uploaded and cannot be recovered unless you downloaded a copy. The play keeps working without it.`,
-            { title: "Remove held file", icon: "🗑️", confirmText: "Remove for good", cancelText: "Keep it", danger: true },
+            { title: "Remove held file", icon: "🗑️", confirmText: "Remove for good", cancelText: "Keep it", danger: true, returnFocus },
           );
           if (!confirmed) continue;
           assertReviewTeam();
@@ -4425,7 +4436,7 @@
     } catch (err) {
       console.warn("Held media review failed:", err);
       await showModal(err?.message || "Held media could not be reviewed. Nothing was changed.", {
-        title: "Review Held Media", icon: "⚠️",
+        title: "Review Held Media", icon: "⚠️", returnFocus,
       });
     }
   }

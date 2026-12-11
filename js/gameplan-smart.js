@@ -79,10 +79,8 @@ function _gpSmartDetectCriteriaFromBox(boxId, threshold = 0.5) {
     tally("distance", splitPV(p.preferredDistance));
     tally("situation", splitPV(p.preferredSituation));
     tally("fieldPosition", splitPV(p.preferredFieldPosition));
-    tally(
-      "type",
-      p.type ? [GP_TYPE_ALIASES[p.type] || p.type] : [],
-    );
+    const type = GP_TYPE_CHOICES.find((choice) => _gpFilterValueMatches(p.type, choice));
+    if (type) tally("type", [_gpCanonicalFilterType(type)]);
     tally(
       "coverage",
       splitPV(p.practiceCoverage).map(_gpCanonicalCoverage),
@@ -92,25 +90,15 @@ function _gpSmartDetectCriteriaFromBox(boxId, threshold = 0.5) {
   const minHits = Math.max(1, Math.ceil(list.length * threshold));
   Object.keys(counts).forEach((k) => {
     Object.entries(counts[k]).forEach(([val, n]) => {
-      if (n >= minHits) {
-        // Restore canonical case for type
-        if (k === "type") {
-          const canonical = GP_TYPE_CHOICES.find(
-            (type) => type.toLowerCase() === val,
-          );
-          out.type.push(canonical || val);
-        } else {
-          out[k].push(val);
-        }
-      }
+      if (n >= minHits) out[k].push(val);
     });
   });
   return out;
 }
 
-async function editGamePlanBoxMatching(boxId) {
+async function editGamePlanBoxMatching(boxId, trigger = document.activeElement) {
   if (!boxId) return;
-  const returnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  const returnFocus = trigger instanceof HTMLElement ? trigger : null;
   const board = _gpEnsureBoard();
   const meta = _gpGetBoxMeta(board, boxId);
   // Resolve display label
@@ -227,10 +215,14 @@ async function editGamePlanBoxMatching(boxId) {
     return out;
   };
 
-  overlay.querySelector("#gpMetaCloseBtn").addEventListener("click", closeGamePlanBoxMatchingModal);
-  overlay.querySelector("#gpMetaCancelBtn").addEventListener("click", closeGamePlanBoxMatchingModal);
+  const close = () => {
+    closeGamePlanBoxMatchingModal();
+    _gpRestoreBucketActionFocus(returnFocus);
+  };
+  overlay.querySelector("#gpMetaCloseBtn").addEventListener("click", close);
+  overlay.querySelector("#gpMetaCancelBtn").addEventListener("click", close);
   overlay.addEventListener("click", (e) => {
-    if (e.target === overlay) closeGamePlanBoxMatchingModal();
+    if (e.target === overlay) close();
   });
 
   overlay.querySelector("#gpMetaClearBtn").addEventListener("click", () => {
@@ -271,7 +263,7 @@ async function editGamePlanBoxMatching(boxId) {
       }
     });
     renderGamePlan();
-    closeGamePlanBoxMatchingModal();
+    close();
     showToast("Box matching rules saved.", { type: "success", duration: 1800 });
   });
 
@@ -282,7 +274,7 @@ async function editGamePlanBoxMatching(boxId) {
       blocking: true,
       safeArea: true,
       initialFocus: closeButton || overlay.querySelector(".gp-box-matching-modal") || overlay,
-      onEscape: () => closeGamePlanBoxMatchingModal(),
+      onEscape: close,
       returnFocus,
     });
   if (!managed) {
@@ -291,7 +283,7 @@ async function editGamePlanBoxMatching(boxId) {
     overlay.addEventListener("keydown", (event) => {
       if (event.key === "Escape") {
         event.preventDefault();
-        closeGamePlanBoxMatchingModal();
+        close();
       }
     });
   }

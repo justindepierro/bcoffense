@@ -211,7 +211,9 @@ test("Cloud restore receipt points to Refresh and only the recovered script join
   await recoveredEntry.press("Enter");
   await expect(name(page)).toHaveValue(recovered.name);
   await expect(page.locator("#scriptPlays .full-call")).toHaveText([`Doubles ${restoredCall.play}`]);
-  expect(fixture.revisions).toEqual([existingRevision, restoredRevision]);
+  // Startup and foreground refresh can read the same head concurrently.
+  const revisionChanges = fixture.revisions.filter((revision, index) => revision !== fixture.revisions[index - 1]);
+  expect(revisionChanges).toEqual([existingRevision, restoredRevision]);
   expect(fixture.workspaceWrites).toEqual([]);
   await writeFile(info.outputPath("refreshed-recovery.json"), JSON.stringify(fixture, null, 2));
 });

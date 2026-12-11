@@ -202,8 +202,14 @@ function setWbLibraryQuickFilter(filterName) {
 }
 
 function loadMoreWristbandPlays() {
+  const firstNewIndex = wbLibraryLimit;
   wbLibraryLimit += WB_LIBRARY_PAGE_SIZE;
   renderWristbandPlays();
+  if (!document.getElementById("wbLoadMore")?.classList.contains("hidden")) return;
+
+  const firstNewRow = document.getElementById("wbAvailablePlays")?.children[firstNewIndex];
+  const addButton = firstNewRow?.querySelector(".wb-add-play-btn");
+  if (focusLayerElement(addButton)) scrollElementWithinPanel(addButton, { behavior: "auto" });
 }
 
 function handleWbPreventDuplicatesChange() {

@@ -138,7 +138,7 @@ const PAGE_ACTIONS_CONFIG = {
       { icon: "photo", label: "Logo Card", handoffFocus: true, run: (opts) => openWbLogoCardModal(opts) },
       { icon: "chart-bar", label: "Export CSV", run: () => _paCall("exportWristbandCSV") },
       { icon: "trash", label: "Clear", run: () => _paCall("clearWristband") },
-      { icon: "help-circle", label: "Help", run: () => _paCall("showWbShortcutHelp") },
+      { icon: "help-circle", label: "Help", handoffFocus: true, run: (opts) => showWbShortcutHelp(opts) },
     ],
   },
 

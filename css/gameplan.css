@@ -2987,7 +2987,7 @@ body.gp-dragging-from-box .gp-trash-zone {
 .gp-mgb-row:hover {
   background: var(--color-bg-hover-row);
 }
-.gp-mgb-row.is-hidden {
+.gp-mgb-row:has(.gp-mgb-cb:not(:checked)) {
   opacity: 0.5;
 }
 .gp-mgb-count {

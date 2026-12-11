@@ -1,3 +1,14 @@
+const _scriptWristbandReviews = new WeakMap();
+
+function _getScriptWristbandReview(overlay) {
+  const review = _scriptWristbandReviews.get(overlay);
+  if (review?.script === script && review.revision === scriptEditorRevision && review.activeId === activeScriptSaveId) {
+    return review;
+  }
+  showToast("The script changed. Reopen Wristband Numbers and review the current script.", { type: "warning" });
+  return null;
+}
+
 function openScriptWristbandNumbersModal() {
   const saved = storageManager.get(STORAGE_KEYS.SAVED_WRISTBANDS, []);
   if (saved.length === 0) {
@@ -79,17 +90,16 @@ function clearScriptWristbandNumbers() {
   showToast("Wristband numbers cleared from this script.", { type: "info" });
 }
 
-function _getScriptWristbandRepairCells() {
-  if (!scriptWristband?.cards) return [];
-  const cellsPerCard = getWristbandRecordCellCount(scriptWristband);
+function _getScriptWristbandRepairCells(wristband) {
+  const cellsPerCard = getWristbandRecordCellCount(wristband);
   const cells = [];
-  scriptWristband.cards.forEach((card, cardIdx) => {
+  wristband.cards.forEach((card, cardIdx) => {
     const data = Array.isArray(card?.data) ? card.data : card;
     if (!Array.isArray(data)) return;
     data.slice(0, cellsPerCard).forEach((play, cellIdx) => {
       if (!play || typeof play !== "object") return;
       cells.push({
-        number: getWristbandRecordCellNumber(scriptWristband, cardIdx, cellIdx, cellsPerCard),
+        number: getWristbandRecordCellNumber(wristband, cardIdx, cellIdx, cellsPerCard),
         play,
       });
     });
@@ -115,13 +125,16 @@ function openScriptWristbandLinkRepairModal() {
     showToast("Every Script play already has a wristband number.", { type: "success" });
     return;
   }
-  const cellOptions = _getScriptWristbandRepairCells().map(({ number, play }) =>
+  const cellOptions = _getScriptWristbandRepairCells(scriptWristband).map(({ number, play }) =>
     `<option value="${number}">#${number} — ${escapeHtml(_scriptWristbandRepairLabel(play))}</option>`,
   ).join("");
   closeScriptWristbandNumbersModal();
   const overlay = document.createElement("div");
   overlay.id = "scriptWristbandLinkRepairModal";
   overlay.className = "modal-overlay show";
+  _scriptWristbandReviews.set(overlay, {
+    script, revision: scriptEditorRevision, activeId: activeScriptSaveId, wristband: scriptWristband,
+  });
   overlay.innerHTML = `<div class="modal-content modal-content-lg" role="dialog" aria-modal="true" aria-labelledby="scriptWristbandLinkRepairTitle">
     <div class="modal-header-row"><h3 class="modal-title" id="scriptWristbandLinkRepairTitle">🔗 Repair missing wristband links</h3><button class="modal-close-btn" data-action="closeScriptWristbandLinkRepairModal" aria-label="Close">✕</button></div>
     <p class="modal-helper-text">Choose the exact wristband number once for each unresolved Script play. This saves a durable link on both records; it does not change the play call.</p>
@@ -145,28 +158,34 @@ function closeScriptWristbandLinkRepairModal() {
 }
 
 function saveScriptWristbandLinkRepairs() {
-  const cells = new Map(_getScriptWristbandRepairCells().map((cell) => [String(cell.number), cell.play]));
-  let repaired = 0;
-  document.querySelectorAll("[data-script-wristband-repair]").forEach((select) => {
+  const overlay = document.getElementById("scriptWristbandLinkRepairModal");
+  const review = _getScriptWristbandReview(overlay);
+  if (!review) return;
+  const saved = getSavedWristbandRecords();
+  const wristband = getSavedWristbandAfterReview(saved, review.wristband);
+  if (!wristband) return;
+  const cells = new Map(_getScriptWristbandRepairCells(wristband).map((cell) => [String(cell.number), cell.play]));
+  const repaired = [];
+  overlay.querySelectorAll("[data-script-wristband-repair]").forEach((select) => {
     const scriptPlay = script[Number(select.dataset.scriptWristbandRepair)];
     const wristbandPlay = cells.get(select.value);
     if (!scriptPlay || !wristbandPlay) return;
-    const linkId = scriptPlay.wristbandLinkId || wristbandPlay.wristbandLinkId || `wb-link-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-    scriptPlay.wristbandLinkId = linkId;
+    const linkId = wristbandPlay.wristbandLinkId || scriptPlay.wristbandLinkId || `wb-link-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
     wristbandPlay.wristbandLinkId = linkId;
-    repaired += 1;
+    repaired.push({ scriptPlay, linkId });
   });
-  if (!repaired) {
+  if (!repaired.length) {
     showToast("Choose at least one wristband number to repair.", { type: "warning" });
     return;
   }
-  const saved = storageManager.get(STORAGE_KEYS.SAVED_WRISTBANDS, []);
-  storageManager.set(STORAGE_KEYS.SAVED_WRISTBANDS, saved);
+  if (!writeWristbandLibraryRecords(STORAGE_KEYS.SAVED_WRISTBANDS, saved, "wristband link save")) return;
+  scriptWristband = wristband;
+  repaired.forEach(({ scriptPlay, linkId }) => { scriptPlay.wristbandLinkId = linkId; });
   markScriptDirty();
   scheduleScriptAutosave();
   renderScript();
   closeScriptWristbandLinkRepairModal();
-  showToast(`${repaired} wristband link${repaired === 1 ? "" : "s"} repaired.`, { type: "success" });
+  showToast(`${repaired.length} wristband link${repaired.length === 1 ? "" : "s"} repaired.`, { type: "success" });
 }
 
 function switchScriptWristbandModalToImport() {
@@ -175,7 +194,7 @@ function switchScriptWristbandModalToImport() {
 }
 
 function openLoadWristbandToScriptModal() {
-  const saved = storageManager.get(STORAGE_KEYS.SAVED_WRISTBANDS, []);
+  const saved = getSavedWristbandRecords();
 
   if (saved.length === 0) {
     showToast("No saved wristbands found — save one in Wristband Maker first", {
@@ -211,14 +230,14 @@ function openLoadWristbandToScriptModal() {
         <p class="modal-helper-text">Choose a saved wristband and add its active plays to this practice script.</p>
 
         <div class="mb-md">
-          <label class="modal-field-label">Select Wristband:</label>
+          <label class="modal-field-label" for="wbToScriptSelect">Select Wristband:</label>
           <select id="wbToScriptSelect" class="modal-field-input" data-onchange="refreshLoadWbToScriptCards">
             ${wristbandOptions}
           </select>
         </div>
 
         <div class="mb-md">
-          <label class="modal-field-label">Add to:</label>
+          <label class="modal-field-label" for="wbToScriptDestination">Add to:</label>
           <select id="wbToScriptDestination" class="modal-field-input">
             <option value="new">New Period (from wristband)</option>
             <option value="current">Current Period / End of Script</option>
@@ -244,7 +263,16 @@ function openLoadWristbandToScriptModal() {
   `;
 
   document.body.insertAdjacentHTML("beforeend", modalHtml);
+  const overlay = document.getElementById("loadWbToScriptModal");
+  _scriptWristbandReviews.set(overlay, {
+    script, revision: scriptEditorRevision, activeId: activeScriptSaveId, wristbands: saved,
+  });
   refreshLoadWbToScriptCards();
+  openLayer(overlay, {
+    scrollElement: overlay.querySelector(".modal-content"),
+    initialFocus: "#wbToScriptSelect",
+    onEscape: () => closeLoadWbToScriptModal(),
+  });
 }
 
 function refreshLoadWbToScriptCards() {
@@ -253,8 +281,8 @@ function refreshLoadWbToScriptCards() {
   const summary = document.getElementById("wbToScriptSummary");
   if (!wristbandSelect || !cardsSelect) return;
 
-  const saved = storageManager.get(STORAGE_KEYS.SAVED_WRISTBANDS, []);
-  const wristband = saved[parseInt(wristbandSelect.value, 10)];
+  const review = _scriptWristbandReviews.get(document.getElementById("loadWbToScriptModal"));
+  const wristband = review?.wristbands[parseInt(wristbandSelect.value, 10)];
   const cards = Array.isArray(wristband?.cards) ? wristband.cards : [];
   const cellsPerCard = getWristbandRecordCellCount(wristband);
   const options = ["<option value=\"all\">All cards</option>"];
@@ -278,35 +306,32 @@ function refreshLoadWbToScriptCards() {
 
 function closeLoadWbToScriptModal(event) {
   if (event && event.target.id !== "loadWbToScriptModal") return;
-  const modal = document.getElementById("loadWbToScriptModal");
-  if (modal) modal.remove();
+  closeLayer("loadWbToScriptModal");
+  document.getElementById("loadWbToScriptModal")?.remove();
 }
 
 function executeLoadWbToScript() {
-  const saved = storageManager.get(STORAGE_KEYS.SAVED_WRISTBANDS, []);
-  const wristbandIndex = parseInt(
-    document.getElementById("wbToScriptSelect").value,
-    10,
-  );
-  const destination = document.getElementById("wbToScriptDestination").value;
-  const cardChoice = document.getElementById("wbToScriptCards").value;
-
-  if (
-    Number.isNaN(wristbandIndex) ||
-    wristbandIndex < 0 ||
-    wristbandIndex >= saved.length
-  ) {
+  const overlay = document.getElementById("loadWbToScriptModal");
+  const review = _getScriptWristbandReview(overlay);
+  if (!review) return;
+  const index = parseInt(overlay.querySelector("#wbToScriptSelect").value, 10);
+  const reviewed = review.wristbands[index];
+  if (!Array.isArray(reviewed?.cards)) {
     showToast("⚠️ Could not load wristband", { type: "warning" });
     return;
   }
-  const wristband = saved[wristbandIndex];
-  if (!wristband || !wristband.cards) {
-    showToast("⚠️ Could not load wristband", { type: "warning" });
+  const saved = getSavedWristbandRecords();
+  // Older imported libraries can contain records without an ID. Compare the
+  // reviewed contents before importing one of those records.
+  const wristband = reviewed.id == null
+    ? saved.find((record) => JSON.stringify(record) === JSON.stringify(reviewed))
+    : getSavedWristbandAfterReview(saved, reviewed);
+  if (!wristband) {
+    if (reviewed.id == null) showToast("This saved wristband changed. Reopen the picker and try again.", { type: "warning" });
     return;
   }
-
-  saveScriptState();
-
+  const destination = overlay.querySelector("#wbToScriptDestination").value;
+  const cardChoice = overlay.querySelector("#wbToScriptCards").value;
   const playsToAdd = [];
   const cellsPerCard = getWristbandRecordCellCount(wristband);
   wristband.cards.forEach((card, cardIndex) => {
@@ -332,6 +357,7 @@ function executeLoadWbToScript() {
     return;
   }
 
+  saveScriptState();
   if (destination === "new") {
     script.push({
       isSeparator: true,

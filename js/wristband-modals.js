@@ -1,7 +1,14 @@
-function showWbShortcutHelp() {
-  setWristbandOverlayVisibility("wbHelpOverlay", true, {
+function showWbShortcutHelp({ returnFocus } = {}) {
+  const overlay = setWristbandOverlayVisibility("wbHelpOverlay", true, {
     visibilityClass: "show",
     openClass: true,
+  });
+  if (!overlay) return;
+  openLayer(overlay, {
+    initialFocus: overlay.querySelector(".modal-close"),
+    returnFocus,
+    scrollElement: overlay.querySelector(".modal-content"),
+    onEscape: closeWbHelpOverlay,
   });
 }
 
@@ -10,6 +17,7 @@ function closeWbHelpOverlay() {
     visibilityClass: "show",
     openClass: true,
   });
+  closeLayer("wbHelpOverlay");
 }
 
 // Alias — overlay-close dispatcher strips "Overlay" suffix before calling
