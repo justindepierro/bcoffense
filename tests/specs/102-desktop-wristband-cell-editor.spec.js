@@ -106,6 +106,41 @@ test("Choosing a play on an empty card contains focus and restores the empty pro
   await expect(cell(page, 0)).toHaveAccessibleName(/number 11, empty/);
 });
 
+test("cell discussion opens the correct thread and returns to the same cell", async ({ page }) => {
+  const threadId = "11::Rip::Editor Power";
+  const threadRequests = [];
+  await page.route("**/api/threads/**", (route) => {
+    const id = decodeURIComponent(new URL(route.request().url()).pathname.split("/").at(-1));
+    if (id === "batch-counts") return route.fulfill({ json: { ok: true, counts: {} } });
+    threadRequests.push(id);
+    return route.fulfill({ json: {
+      ok: true,
+      thread: { id, total: 1, locked: false },
+      posts: [{ id: "wristband-note", authorId: "coach", authorName: "Audit Coach", authorRole: "coach",
+        body: "Check the inside handoff on Editor Power.", postType: "comment", moderationStatus: "approved",
+        createdAt: Math.floor(Date.now() / 1000) - 90, replies: [], reactions: [] }],
+      hasMore: false,
+    } });
+  });
+  await seedCards(page);
+  await cell(page, 0).press("Enter");
+  const opener = editorButton(page, /^Discussion$/);
+  await opener.press("Enter");
+  const discussion = page.getByRole("dialog", { name: "Play Discussion", exact: true });
+  await expect(discussion).toContainText("Rip Editor Power");
+  await expect(discussion).toContainText("Check the inside handoff on Editor Power.");
+  await expect(discussion.getByRole("button", { name: "Close discussion" })).toBeFocused();
+  expect([...new Set(threadRequests)]).toEqual([threadId]);
+
+  await page.keyboard.press("Escape");
+  await expect(discussion).toBeHidden();
+  await expect(opener).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(editor(page)).toBeHidden();
+  await expect(cell(page, 0)).toBeFocused();
+  await expect(cell(page, 2)).toContainText("Editor Neighbor");
+});
+
 test("Apply commits the chosen play while Cancel and Escape preserve the exact cells", async ({ page }, testInfo) => {
   await seedCards(page);
   await cell(page, 1).press("E");

@@ -3064,7 +3064,7 @@ function _getOrCreateDiscModal() {
  * Open a floating discussion modal for a game plan play.
  * Called via data-action="openGamePlanPlayDiscussion" with the play's disc ID.
  */
-async function openGamePlanPlayDiscussion(discPlayId) {
+async function openGamePlanPlayDiscussion(discPlayId, trigger) {
   if (!discPlayId) return;
 
   // Find the matching play in the playbook
@@ -3094,6 +3094,7 @@ async function openGamePlanPlayDiscussion(discPlayId) {
       blocking: true,
       exclusive: false,
       safeArea: true,
+      returnFocus: trigger,
     });
   }
 

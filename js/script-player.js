@@ -815,7 +815,22 @@ function showPlayerPracticeLanding() {
 }
 
 function openPlayerScriptChat(id = "") {
-  const opened = openPlayerCurrentScriptPresentation(String(id || ""));
+  const requestedId = String(id ?? "").trim();
+  // Swipe View rebuilds the Practice cards when it closes. Find the exact
+  // replacement button and reopen its disclosures if the card is archived.
+  const returnFocus = () => {
+    const control = document.getElementById("playerScriptLauncherList")?.querySelector(
+      `[data-action="openPlayerScriptChat"][data-arg="${CSS.escape(requestedId)}"]`,
+    );
+    const archive = control?.closest(".player-practice-archive");
+    const options = control?.closest(".player-script-card__options");
+    if (archive) archive.open = true;
+    if (options) options.open = true;
+    return control;
+  };
+  const opened = requestedId
+    ? presentPublishedPlayerScript(requestedId, { returnFocus })
+    : openPlayerCurrentScriptPresentation();
   if (opened) {
     setTimeout(() => {
       if (typeof openPresentationDiscussion === "function") {
@@ -1275,11 +1290,11 @@ function loadPublishedPlayerScript(id, opts = {}) {
   return loaded ? scriptData : null;
 }
 
-function presentPublishedPlayerScript(id) {
+function presentPublishedPlayerScript(id, { returnFocus } = {}) {
   const returnContext = {
     tab: typeof currentActiveTab === "string" ? currentActiveTab : "",
     scrollY: Number(window.scrollY || 0),
-    focus: document.activeElement instanceof HTMLElement ? document.activeElement : null,
+    focus: returnFocus || (document.activeElement instanceof HTMLElement ? document.activeElement : null),
   };
   tracePlayerScriptAction("present start", {
     action: "presentPublishedPlayerScript",

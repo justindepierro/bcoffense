@@ -1830,7 +1830,8 @@ function queryTendencies(opponent, filters) {
     if (topCoverage.length > 0)
       parts.push(`Cov: ${topCoverage[0].term} (${topCoverage[0].pct}%)`);
     if (blitzRate > 0) parts.push(`Blitz: ${blitzRate}%`);
-    summary = `${total} plays — ${parts.join(" • ")}`;
+    const count = `${total} ${total === 1 ? "play" : "plays"}`;
+    summary = parts.length ? `${count} — ${parts.join(" • ")}` : count;
   }
 
   return {

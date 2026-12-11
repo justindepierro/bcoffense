@@ -159,6 +159,7 @@ const _ELEMENT_FNS = new Set([
   "openGamePlanPlayActionMenu",
   "assignSelectedToGamePlanBox",
   "gpAddAllVisibleToBox",
+  "openGamePlanPlayDiscussion",
   "sendScriptToGamePlan",
   "sendScriptToCallSheet",
   "sendScriptToWristband",

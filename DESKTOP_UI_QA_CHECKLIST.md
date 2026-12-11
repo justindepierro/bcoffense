@@ -28,12 +28,16 @@ Use `npm run test:e2e:local -- specs/<file>.spec.js` for the loopback browser ru
 
 - [x] **01. Pin the build.** Record the commit, browser version, viewport, zoom, theme, role, and fixture for each run.
 - [x] **02. Seed representative workspaces.** Prepare fresh, typical, and dense local datasets. Verify fixture counts and expected values before using them for assertions.
-- [ ] **03. Run the desktop matrix.** Cover the viewport, theme, zoom, and browser combinations in the test approach. Record engine or environment gaps.
+- [x] **03. Run the desktop matrix.** Cover the viewport, theme, zoom, and browser combinations in the test approach. Record engine or environment gaps.
+  - [x] Verify native Chromium tab zoom at 100%, 125%, and 200%, including the short desktop layout in Dark mode.
+  - [x] Verify Firefox 162 at 1920 × 1080, 1280 × 800, and 1181 × 630 in both themes.
 - [ ] **04. Inventory reachable controls.** Reconcile the named surface registry, source handlers, and rendered UI. Include toolbar and row actions, menus, headers, links, pickers, shortcuts, and drag handles.
   - [x] Capture opened desktop navigation, header and workbench menus, Search by button and shortcut, and the distinct Full Sheet and Index Card Actions menus.
-  - [ ] Reconcile the remaining nested controls and role-specific roots. Include seeded player study and communication, settings and recovery, and row, cell, and library descendants.
+  - [x] Capture additional nested workbench controls, Settings and Recovery states, and exact player study and communication entry points.
+  - [ ] Confirm reachability of the remaining source-only candidates and alternate role and data states.
 - [ ] **05. Record control coverage.** Track alternate entry points, role restrictions, visible and disabled states, and outcomes using the evidence fields above.
   - [x] Record the Script More Tools, Cloud Script History Restore, and advanced print outcomes exercised in batch 34.
+  - [x] Record the additional verified workbench, player study, roster, and recovery outcomes in batch 35.
   - [ ] Map the remaining inventory entries to verified outcomes or explicit gaps.
 - [x] **06. Establish the automated baseline.** Run quick checks, the static UI audit, and focused local desktop browser specs. Record results with the tested commit.
 - [x] **07. Capture visual baselines.** Capture representative tabs, layers, and populated, empty, selected, and error states with deterministic fixtures.
@@ -162,10 +166,13 @@ Use `npm run test:e2e:local -- specs/<file>.spec.js` for the loopback browser ru
 - [ ] **97. Call Sheet and Game Plan output.** Inspect paper sizes, orientation, margins, columns, wrapping, board print, 4×6 faces, duplex alignment where offered, and the return from print or cancel.
   - [x] Verify native Safari system Cancel, repeat-print refusal, and clean return for Full Sheet, Index Cards, and the Game Plan Board.
   - [x] Verify Safari saves separate Full Sheet faces and all four 4×6 sample faces with complete calls and no app controls.
-  - [ ] Verify physical 4×6 front/back registration with actual stock and feed orientation.
+  - [x] Verify the system paper, orientation, and scale guidance in both Index Card builders and the Game Plan Board, with unchanged PDF dimensions.
+  - [ ] Verify physical 4×6 front/back registration with actual stock and feed orientation. Deferred at the user's request.
 - [x] **98. Downloads and clipboard.** Open available CSV, JSON, PDF, and text exports. Verify filenames, quoting, special characters, content, selected scope, and row counts.
 - [x] **99. Full coaching workflow.** Take a known play from Playbook through Script, Wristband, Game Plan, Call Sheet, print, and player release. Track play identity, personnel, call text, order, and wristband numbers.
 - [ ] **100. Reconcile and retest.** Account for each inventory entry. Retest fixes in the original environment and attach before/after evidence. Add coverage for reproduced regressions where existing tests would miss them.
+  - [x] Retest the batch 35 regressions in Chromium and desktop WebKit with focused cases for exact targets, failure and retry, and keyboard return.
+  - [ ] Reconcile the remaining unverified inventory variants and link their outcomes.
 
 ## Pinned visual baseline
 
@@ -650,6 +657,18 @@ Use the log for scope, evidence, and confirmed defects. Prioritize data loss, wr
 | 05, 94–95 | Verified Playbook Print's Wristband sync. The Advanced Script Packet skips trashed practices and prints the entered packet title. |
 | 97 | Refusing Safari's browser confirmation immediately clears the print layer or iframe, restores the title and opener, and avoids prompting for backs when the front system sheet never opened. Native system Cancel still returns normally. |
 | 97 | Call Sheet Index Cards print in an isolated document. Safari writes four exact-size faces and handles the duplex return event from the containing window. Full Sheet uses normal print flow and keeps Front and Back on separate pages in Safari. |
+
+### Thirty-fifth fix batch
+
+| Point | Fix and verification |
+| --- | --- |
+| 03 | On the exported v2157 build, Chromium verified nine viewport, theme, and native tab zoom combinations. The wide pass opened all 13 tabs. The short Dark layout at 200% kept the header pinned while the Wristband library and workbench scrolled. Firefox 162 passed all six viewport and theme combinations, including the five core workbenches, exact Playbook results, Clear, and keyboard focus return from Filters. Earlier native Safari 27.2 spot checks and desktop WebKit matrix results complete the browser coverage. See `.gate-artifacts/desktop-audit/batch-thirty-five-firefox/`. |
+| 04–05 | Chromium and desktop WebKit each passed 26 selected workbench cases. The crosswalk records Call Sheet Index Card and library actions, Game Plan scenarios and suggestions, Scout filters and bulk deletion, Wristband editing and formatting, Script Library subset imports, and Playbook collection order and handoffs. Additional Wristband cases verified exact call and border formatting after paste and the exact cell discussion with two levels of Escape focus return. See [Wristband display](tests/specs/39-wristband-cell-display.spec.js), [Wristband cell editor](tests/specs/102-desktop-wristband-cell-editor.spec.js), and `.gate-artifacts/desktop-audit/batch-thirty-five-control-evidence/`. |
+| 05, 59, 61–62, 84 | Call Sheet Smart Suggestions put the chosen plays in the exact category and left or right hash, preserving the neighboring situation after reload. Opponent Intel correctly labels a one-play sample. Game Plan Bucket Info displays a renamed bucket and returns focus to its Info control even after a board redraw. Chip Discussion opens the exact play thread and returns focus to its own opener after pointer Close or Escape. Both desktop engines passed. The Bucket Info layer also passed in both iPad orientations. See [Workbench drilldowns](tests/specs/143-desktop-workbench-drilldowns.spec.js) and [Game Plan chips](tests/specs/59-desktop-gameplan-chips.spec.js). |
+| 05, 77, 84 | Practice Questions now returns keyboard focus to the matching Featured or Previous practice after Swipe View closes. Both desktop engines verified the exact discussion threads and four combinations of managed coach Questions, Comments, and Publish grants across Dashboard and Notifications entry points. See [Player workspace](tests/specs/74-desktop-player-workspace.spec.js), [Role UI](tests/specs/127-desktop-role-ui.spec.js), and `.gate-artifacts/desktop-audit/batch-thirty-five-player-study/`. |
+| 05, 86, 88, 90–91 | Failed roster writes show a save failure and preserve the entered player or saved account link for retry. Failed removal preserves related depth assignments. Both desktop engines passed 19 selected Settings and Recovery cases, including focused and automatic account links and a failed Player Release rebuild followed by a successful retry. See [Team Settings](tests/specs/47-desktop-team-settings.spec.js) and `.gate-artifacts/desktop-audit/final-settings-controls/`. |
+| 97 | Both Index Card builders show the system settings for 4×6 portrait at 100%, including the Call Sheet Preview and manual back pass. Game Plan Board asks users to match the selected paper and orientation in the system dialog. Both engines verified the guidance and the digital output retained its dimensions. Physical registration remains deferred. See [board output](tests/specs/94-desktop-board-print-output.spec.js) and `.gate-artifacts/desktop-audit/batch-thirty-five-print-guidance/`. |
+| 04–05, 100 | The new inventory indexes 128 registered roots, 1,305 candidate bindings, and 759 distinct trusted input signatures for the selected workbench fixtures. It distinguishes rendered states, source entries, activations, and tested outcomes. Open variants include Game Plan Matching Rules actions, workspace Republish, desktop held-media writes, and invitation delivery. See `.gate-artifacts/desktop-audit/batch-thirty-five-control-evidence/README.md`. |
 
 ### Open desktop findings
 

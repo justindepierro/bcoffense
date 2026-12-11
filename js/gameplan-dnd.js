@@ -312,7 +312,8 @@ function _gpAttachBoxHandlers() {
         const arg = btn.dataset.arg;
         const fn = window[action];
         if (typeof fn !== "function") return;
-        if (arg !== undefined) fn(arg);
+        if (action === "showGamePlanBoxInfo") fn(arg, btn);
+        else if (arg !== undefined) fn(arg);
         else fn();
       });
     });

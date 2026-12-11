@@ -22,7 +22,7 @@ test.beforeEach(async ({ page }, testInfo) => {
     const screen = { id: "chip-screen", play: "Audit Screen", formation: "Doubles", type: "Screen", personnel: "11" };
     const fast = { id: "chip-fast", play: "Audit Fast", formation: "Trips", type: "Pass", personnel: "11" };
     const library = [power, trips, bunch, pass, screen, fast];
-    await storageManager.setPlaybook(library);
+    await storageManager.setPlaybook(library, { skipCloudAutoPush: true });
     plays = library;
     filteredPlays = library.slice();
     invalidatePlaybookRuntimeIndex();
@@ -39,7 +39,7 @@ test.beforeEach(async ({ page }, testInfo) => {
     board.assignments.Pass = [pass, fast];
     board.assignments.Screen = [screen];
     board.assignments["hidden-audit"] = [pass, fast];
-    storageManager.set(STORAGE_KEYS.GAME_PLAN_BOARDS, { [_gpActiveOpponentKey()]: board });
+    storageManager.set(STORAGE_KEYS.GAME_PLAN_BOARDS, { [_gpActiveOpponentKey()]: board }, { skipCloudAutoPush: true });
     renderGamePlan();
   });
 });
@@ -62,6 +62,44 @@ async function openChipMenu(chipRow) {
   await expect(menu).toBeVisible();
   return menu;
 }
+
+test("Game Plan chip Discussion opens the exact thread and returns to its trigger", async ({ page }, testInfo) => {
+  await expect(page.locator("#startupLoader")).toBeHidden();
+  const threads = [
+    { id: "20::Bunch::Audit Counter", title: "Bunch Audit Counter", note: "Set the edge on Counter." },
+    { id: "11::Trips::Audit Zone", title: "Trips Audit Zone", note: "Watch the first step on Zone." },
+  ];
+  const requested = [];
+  await page.route("**/api/threads/**", (route) => {
+    const id = decodeURIComponent(new URL(route.request().url()).pathname.split("/").at(-1));
+    if (id === "batch-counts") return route.fulfill({ json: { ok: true, counts: {} } });
+    requested.push(id);
+    const entry = threads.find((item) => item.id === id);
+    return route.fulfill({ json: {
+      ok: true, thread: { id, total: entry ? 1 : 0, locked: false }, hasMore: false,
+      posts: entry ? [{ id: `note-${id}`, authorName: "Fixture coach", authorRole: "coach",
+        body: entry.note, postType: "comment", moderationStatus: "approved",
+        createdAt: Math.floor(Date.now() / 1000) - 60, replies: [], reactions: [] }] : [],
+    } });
+  });
+  const discussion = page.getByRole("dialog", { name: "Play Discussion", exact: true });
+  const close = discussion.getByRole("button", { name: "Close discussion", exact: true });
+
+  for (const [index, entry] of threads.entries()) {
+    const trigger = chip(page, "Run", entry.title).getByRole("button", { name: "View discussion", exact: true });
+    if (index === 0) await trigger.click();
+    else await trigger.press("Enter");
+    await expect(discussion.locator("#gpDiscModalTitle")).toContainText(entry.title);
+    await expect(discussion.getByText(entry.note, { exact: true })).toBeVisible();
+    await expect(close).toBeFocused();
+    await page.screenshot({ path: testInfo.outputPath(`game-plan-discussion-${index + 1}.png`), animations: "disabled", scale: "css" });
+    if (index === 0) await close.click();
+    else await page.keyboard.press("Escape");
+    await expect(discussion).toBeHidden();
+    await expect(trigger).toBeFocused({ timeout: 2500 });
+  }
+  expect([...new Set(requested)]).toEqual(threads.map(({ id }) => id));
+});
 
 test("Game Plan sorts the displayed personnel and includes hidden buckets when sorting all", async ({ page }, testInfo) => {
   const runSort = box(page, "Run").getByRole("combobox", { name: "Sort plays in this box" });

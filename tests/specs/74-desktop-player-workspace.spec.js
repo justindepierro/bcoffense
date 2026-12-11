@@ -219,6 +219,74 @@ test("Practice review is usable by players, survives reload, and tracks the curr
   await expect(reviewed).toHaveCount(0);
 });
 
+for (const practice of [
+  { route: "featured", id: "today-practice", title: "Today's Walkthrough", firstPlay: counter, count: "1 / 2", comment: "Current practice landmark" },
+  { route: "archived", id: "archive-practice", title: "Previous Morning Practice", firstPlay: toss, count: "1 / 1", comment: "Previous practice landmark" },
+]) {
+  test(`Practice Questions opens the exact ${practice.route} packet and returns to its control`, async ({ page }, testInfo) => {
+    const release = buildRelease();
+    release.playbook = release.playbook.map((play) => ({ ...play, _id: play.id }));
+    release.scripts = release.scripts.map((record) => ({
+      ...record, plays: record.plays.map((play) => ({ ...play, _id: play.id })),
+    }));
+    const requestedThreads = [];
+    await page.route((url) => [counter.id, power.id, toss.id].some((id) => url.pathname === `/api/threads/${id}`), (route) => {
+      const id = new URL(route.request().url()).pathname.split("/").at(-1);
+      if (route.request().method() !== "GET") throw new Error("Questions should only read the selected discussion");
+      requestedThreads.push(id);
+      return route.fulfill({ json: {
+        ok: true, thread: { id: `thread-${id}`, total: 1 }, hasMore: false, posts: [{
+          id: `comment-${id}`, body: id === practice.firstPlay.id ? practice.comment : `Discussion for ${id}`,
+          postType: "comment", authorName: "Fixture coach", authorRole: "coach", createdAt: 1796817600,
+          moderationStatus: "approved", replies: [], reactions: [],
+        }],
+      } });
+    });
+    await openPlayer(page, { release });
+    await goToTab(page, "script");
+    const list = page.locator("#playerScriptLauncherList");
+    const presenter = presentation(page);
+    const close = presenter.getByRole("button", { name: "Close presentation", exact: true });
+    const card = list.locator(".player-script-card").filter({
+      has: page.locator(".player-script-card__title").getByText(practice.title, { exact: true }),
+    });
+    if (practice.route === "archived") {
+      await list.getByRole("button", { name: "Open Swipe View", exact: true }).press("Enter");
+      await expect(presenter.locator("#playPresentationTitle")).toContainText(counter.play);
+      await close.click();
+      await expect(presenter).toBeHidden();
+      await page.waitForFunction(() => !document.fullscreenElement);
+      await list.locator(".player-practice-archive > summary").press("Enter");
+      const studyOptions = card.locator(".player-script-card__options");
+      await studyOptions.locator("summary").press("Enter");
+      await expect(studyOptions).toHaveAttribute("open", "");
+    }
+    const questions = card.getByRole("button", { name: "Questions", exact: true });
+    await expect(questions).toHaveAttribute("data-arg", practice.id);
+    if (practice.route === "archived") await questions.click();
+    else await questions.press("Enter");
+
+    await expect(page.locator("#playerScriptNowTitle")).toHaveText(practice.title);
+    await expect(presenter.locator("#playPresentationTitle")).toContainText(practice.firstPlay.play);
+    await expect(presenter.locator("#playPresentationCounter")).toHaveText(practice.count);
+    const drawer = presenter.getByRole("dialog", { name: "Play discussion", exact: true });
+    await expect(drawer.locator("#ppDiscDrawerTitle")).toContainText(practice.firstPlay.play);
+    await expect(drawer.locator(`[data-post-id="comment-${practice.firstPlay.id}"]`)).toContainText(practice.comment);
+    await expect(drawer.getByRole("button", { name: "Close discussion", exact: true })).toBeFocused();
+    expect(requestedThreads).toEqual([practice.firstPlay.id]);
+    await page.screenshot({ path: testInfo.outputPath(`practice-questions-${practice.route}.png`), animations: "disabled", scale: "css" });
+
+    await drawer.getByRole("button", { name: "Close discussion", exact: true }).press("Enter");
+    await expect(drawer).toBeHidden();
+    await expect(presenter.locator("#playPresentationDiscBtn")).toBeFocused();
+    await close.press("Enter");
+    await expect(presenter).toBeHidden();
+    await page.waitForFunction(() => !document.fullscreenElement);
+    await expect(questions).toBeFocused({ timeout: 3000 });
+    await expect(questions).toHaveAttribute("data-arg", practice.id);
+  });
+}
+
 test("Player Playbook keeps combined results, pressed states, and filter focus", async ({ page }, testInfo) => {
   await openPlayer(page);
   await goToTab(page, "playbook");

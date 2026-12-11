@@ -324,7 +324,11 @@ function linkPlayerAccountToRoster(event) {
   }
 
   if (!changed) return;
-  saveTeamRoster(roster);
+  if (saveTeamRoster(roster) === false) {
+    renderPlayersAdminList(_paPlayers, document.getElementById("playersAdminBody"));
+    showToast("Could not save roster links", { type: "warning", persistent: false });
+    return;
+  }
   if (document.getElementById("teamRosterList") && typeof renderTeamSettings === "function") {
     renderTeamSettings();
   }
@@ -366,7 +370,11 @@ function linkFocusedRosterPlayerAccount(event) {
 
   if (normalizePlayerAccountEmail(target.accountUsername) === account) return;
   target.accountUsername = account;
-  saveTeamRoster(roster);
+  if (saveTeamRoster(roster) === false) {
+    renderPlayersAdminList(_paPlayers, document.getElementById("playersAdminBody"));
+    showToast("Could not save roster links", { type: "warning", persistent: false });
+    return;
+  }
   if (document.getElementById("teamRosterList") && typeof renderTeamSettings === "function") {
     renderTeamSettings();
   }
@@ -397,7 +405,10 @@ async function autoLinkExactPlayerAccounts() {
     : true;
   if (!confirmed) return;
   matches.forEach(({ player, rosterPlayer }) => { rosterPlayer.accountUsername = normalizePlayerAccountEmail(player.email); });
-  saveTeamRoster(roster);
+  if (saveTeamRoster(roster) === false) {
+    showToast("Could not save roster links", { type: "warning", persistent: false });
+    return;
+  }
   if (document.getElementById("teamRosterList") && typeof renderTeamSettings === "function") renderTeamSettings();
   renderPlayersAdminList(_paPlayers, document.getElementById("playersAdminBody"));
   showToast(`Linked ${matches.length} roster account${matches.length === 1 ? "" : "s"} from exact names.`, { type: "success" });

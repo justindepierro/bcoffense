@@ -8,6 +8,18 @@ async function openTeamSettings(page, surface) {
   await expect(page.locator(".team-settings-shell")).toHaveAttribute("data-team-settings-surface", surface);
 }
 
+async function refuseRosterWrites(page) {
+  await page.evaluate(() => {
+    const save = storageManager.set;
+    document.documentElement.dataset.rejectRosterWrites = "true";
+    storageManager.set = function (key, value, options) {
+      const rejected = document.documentElement.dataset.rejectRosterWrites === "true" && key === STORAGE_KEYS.TEAM_ROSTER;
+      return rejected ? false : save.call(this, key, value, options);
+    };
+  });
+  return () => page.evaluate(() => { delete document.documentElement.dataset.rejectRosterWrites; });
+}
+
 test.describe("Desktop Team Settings", () => {
   test.use({ serviceWorkers: "block" });
   test.beforeEach(async ({ page }, testInfo) => {
@@ -167,6 +179,112 @@ test.describe("Desktop Team Settings", () => {
     await expect(accountRowChoice).toBeFocused();
     await page.keyboard.press("Escape");
     await expect(linkedAccount).toBeVisible();
+  });
+
+  test("rejected roster writes preserve inputs, depth, and the ability to retry", async ({ page }) => {
+    await openTeamSettings(page, "roster");
+    await page.locator(".team-roster-add-tools summary").press("Enter");
+    const name = page.getByRole("textbox", { name: "Player name", exact: true });
+    const add = page.getByRole("button", { name: "Add player", exact: true });
+    const paste = page.locator("#teamRosterBulkInput");
+    const importPasted = page.getByRole("button", { name: "Import pasted roster", exact: true });
+    const importFile = page.getByRole("button", { name: "Upload roster file", exact: true });
+    const status = page.locator("#teamSettingsSaveStatus");
+    const toast = page.locator(".toast");
+    const savedNames = () => page.evaluate(() => getTeamRoster().map((player) => player.name));
+    const originalNames = ["Riley Arc", "Avery Bend", "Jordan Edge"];
+    const chooseRosterFile = async () => {
+      const [chooser] = await Promise.all([page.waitForEvent("filechooser"), importFile.press("Enter")]);
+      await chooser.setFiles({
+        name: "additional-roster.csv", mimeType: "text/csv", buffer: Buffer.from("83,Evan North,Y"),
+      });
+    };
+
+    const allowRosterWrites = await refuseRosterWrites(page);
+    await name.fill("Morgan Fade");
+    await add.press("Enter");
+    await expect(toast).toHaveText("Could not save roster");
+    await expect(status).toHaveText("Could not save changes");
+    await expect(name).toHaveValue("Morgan Fade");
+
+    await paste.fill("42,Shay Motion,HB");
+    await importPasted.press("Enter");
+    await expect(toast).toHaveText("Could not save roster");
+    await expect(paste).toHaveValue("42,Shay Motion,HB");
+
+    await chooseRosterFile();
+    await expect.poll(() => page.locator("#teamRosterFile").evaluate((input) => input.files.length)).toBe(0);
+    await expect(toast).toHaveText("Could not save roster");
+    expect(await savedNames()).toEqual(originalNames);
+
+    const riley = page.locator('.team-roster-row[data-player-id="settings-riley"]');
+    await riley.getByRole("button", { name: "Edit", exact: true }).press("Enter");
+    const inlineName = riley.getByRole("textbox", { name: "Name for Riley Arc", exact: true });
+    await inlineName.fill("Riley Pending");
+    await inlineName.press("Tab");
+    await expect(status).toHaveText("Could not save changes");
+    await expect(inlineName).toHaveValue("Riley Pending");
+    await riley.getByRole("button", { name: "Remove Riley Arc", exact: true }).press("Enter");
+    await expect(toast).toHaveText("Could not save roster");
+    expect(await savedNames()).toEqual(originalNames);
+    expect(await page.evaluate(() => getPersonnelPackageDepthChart("Flex").qb)).toEqual(["settings-riley", "settings-avery"]);
+
+    await allowRosterWrites();
+    await add.press("Enter");
+    await importPasted.press("Enter");
+    await chooseRosterFile();
+    await expect.poll(savedNames).toEqual([...originalNames, "Morgan Fade", "Shay Motion", "Evan North"]);
+    await expect(name).toHaveValue("");
+    await expect(paste).toHaveValue("");
+  });
+
+  test("roster link failures keep the saved selection and offer the same actions for retry", async ({ page }) => {
+    await page.context().route("**/auth/players", (route) => route.fulfill({ json: { ok: true, players: [
+      { id: "account-avery", displayName: "Avery Bend", email: "avery@example.test", role: "player", status: "active" },
+    ] } }));
+    await openTeamSettings(page, "roster");
+    const allowRosterWrites = await refuseRosterWrites(page);
+    const avery = page.locator('.team-roster-row[data-player-id="settings-avery"]');
+    const drawer = page.getByRole("dialog", { name: /Player Accounts & Roster Links/ });
+    const toast = page.locator(".toast");
+    const savedLink = () => page.evaluate(() => getTeamPlayerById("settings-avery").accountUsername);
+
+    await avery.getByRole("button", { name: "Link account", exact: true }).press("Enter");
+    const focusedLink = drawer.getByRole("combobox", { name: "Portal account for Avery Bend" });
+    await focusedLink.focus();
+    await focusedLink.selectOption("avery@example.test");
+    await expect(toast).toHaveText("Could not save roster links");
+    await expect(focusedLink).toHaveValue("");
+    await expect(focusedLink).toBeFocused();
+    expect(await savedLink()).toBe("");
+    await page.keyboard.press("Escape");
+    await expect(avery.getByRole("button", { name: "Link account", exact: true })).toBeFocused();
+
+    await page.getByRole("button", { name: "Manage links", exact: true }).press("Enter");
+    const link = drawer.getByRole("combobox", { name: "Roster link for Avery Bend" });
+    await link.focus();
+    await link.selectOption("settings-avery");
+    await expect(toast).toHaveText("Could not save roster links");
+    await expect(link).toHaveValue("");
+    await expect(link).toBeFocused();
+    expect(await savedLink()).toBe("");
+
+    const auto = drawer.getByRole("button", { name: "Auto-link 1 exact name", exact: true });
+    const confirm = page.getByRole("dialog", { name: "Auto-link exact roster matches" });
+    await auto.press("Enter");
+    await confirm.getByRole("button", { name: "Link matches", exact: true }).press("Enter");
+    await expect(toast).toHaveText("Could not save roster links");
+    await expect(auto).toBeEnabled();
+    await expect(auto).toBeFocused();
+    expect(await savedLink()).toBe("");
+
+    await allowRosterWrites();
+    await auto.press("Enter");
+    await confirm.getByRole("button", { name: "Link matches", exact: true }).press("Enter");
+    await expect(link).toHaveValue("settings-avery");
+    await expect(auto).toHaveCount(0);
+    await expect(toast).toHaveText("Linked 1 roster account from exact names.");
+    expect(await savedLink()).toBe("avery@example.test");
   });
 
   test("package names reject blanks and duplicates without changing either lineup", async ({ page }) => {

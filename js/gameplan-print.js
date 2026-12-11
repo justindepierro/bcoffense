@@ -243,7 +243,7 @@ async function openGamePlanPrintModal() {
           <div class="gp-print-form">
             <div class="gp-print-row">
               <label for="gpPrintPaper">Paper</label>
-              <select id="gpPrintPaper">
+              <select id="gpPrintPaper" aria-describedby="gpPrintPaperHint">
                 <option value="letter" ${o.paperSize === "letter" ? "selected" : ""}>Letter (8.5×11)</option>
                 <option value="legal" ${o.paperSize === "legal" ? "selected" : ""}>Legal (8.5×14)</option>
                 <option value="tabloid" ${o.paperSize === "tabloid" ? "selected" : ""}>Tabloid (11×17)</option>
@@ -251,11 +251,12 @@ async function openGamePlanPrintModal() {
             </div>
             <div class="gp-print-row">
               <label for="gpPrintOrientation">Orientation</label>
-              <select id="gpPrintOrientation">
+              <select id="gpPrintOrientation" aria-describedby="gpPrintPaperHint">
                 <option value="portrait" ${o.orientation === "portrait" ? "selected" : ""}>Portrait</option>
                 <option value="landscape" ${o.orientation === "landscape" ? "selected" : ""}>Landscape</option>
               </select>
             </div>
+            <p id="gpPrintPaperHint" class="text-sm text-muted">Match the paper size and orientation in the system print dialog.</p>
             <div class="gp-print-row">
               <label for="gpPrintColumns">Columns</label>
               <select id="gpPrintColumns">

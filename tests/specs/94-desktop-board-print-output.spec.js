@@ -6,6 +6,8 @@ test.use({ serviceWorkers: "block", viewport: { width: 1440, height: 900 }, acti
 const frontTag = "FRONTCALLEND";
 const backTag = "BACKCALLEND";
 const indexFaces = ["AlphaFront", "AlphaBack", "BetaFront", "BetaBack"];
+const indexPaperHint = "Choose 4 × 6 in paper, portrait orientation, and 100% scale in the system print dialog.";
+const boardPaperHint = "Match the paper size and orientation in the system print dialog.";
 
 test.beforeEach(async ({ page, browserName }) => {
   test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1" || !["chromium", "webkit"].includes(browserName),
@@ -187,7 +189,10 @@ test("Call Sheet 4×6 faces pair in one job and manual duplex waits for the back
   await setup.getByLabel("Cards", { exact: true }).selectOption("all");
   await setup.getByLabel("Sides", { exact: true }).selectOption("both");
   await setup.getByLabel("Print method", { exact: true }).selectOption("printer");
+  await expect(setup.getByText(indexPaperHint, { exact: false })).toBeInViewport();
+  await expect(setup.getByRole("button", { name: "Print", exact: true })).toHaveAccessibleDescription(/100% scale/);
   await expect(setup.locator("#csIndexPrintHint")).toContainText("Flip on long edge");
+  await page.screenshot({ path: testInfo.outputPath("call-sheet-index-print-paper-guidance.png"), animations: "disabled", scale: "css" });
   await setup.getByRole("button", { name: "Preview", exact: true }).press("Enter");
   await expect(preview.getByRole("button", { name: "Back", exact: true })).toBeFocused();
   await expect(preview.locator(".cs-index-card-head")).toHaveText(indexFaces);
@@ -202,6 +207,7 @@ test("Call Sheet 4×6 faces pair in one job and manual duplex waits for the back
   const paper = await paperDocument(page, await frame.getAttribute("srcdoc"));
   try {
     await expect(paper.locator("#mainApp, .app-header, .skip-link, #gpDrawer")).toHaveCount(0);
+    await expect(paper.getByText(indexPaperHint, { exact: true })).toHaveCount(0);
     const faces = paper.locator(".cs-index-print-root .cs-index-print-page");
     await expect(faces.locator(".cs-index-card-head")).toHaveText(indexFaces);
     expect(await faces.evaluateAll((pages) => pages.map((item) => item.dataset.cardSide))).toEqual(["front", "back", "front", "back"]);
@@ -225,6 +231,8 @@ test("Call Sheet 4×6 faces pair in one job and manual duplex waits for the back
   const prompt = page.getByRole("dialog", { name: "Front print dialog closed" });
   const done = prompt.getByRole("button", { name: "Done for now" });
   await expect(done).toBeFocused();
+  await expect(prompt.getByText(indexPaperHint, { exact: true })).toBeInViewport();
+  await expect(prompt.getByRole("button", { name: "Print backs" })).toHaveAccessibleDescription(indexPaperHint);
   await done.press("Enter");
   await expect(prompt).toBeHidden();
   await expect(launch).toBeFocused();
@@ -305,6 +313,7 @@ test("Empty Call Sheet Index print controls enable after creating a card", async
 });
 
 test("Index toolbar and Actions print routes keep the right faces, Cancel, and opener", async ({ page }, info) => {
+  await page.setViewportSize({ width: 1180, height: 720 });
   await seedCallSheet(page);
   const panel = page.locator("#callsheet");
   const indexMode = panel.getByRole("button", { name: "Index Cards", exact: true });
@@ -324,7 +333,11 @@ test("Index toolbar and Actions print routes keep the right faces, Cancel, and o
   await toolbarPreview.click();
   await expect(preview.getByRole("button", { name: "Back", exact: true })).toBeFocused();
   await expect(preview.locator(".cs-index-card-head")).toHaveText(["BetaFront", "BetaBack"]);
-  await expect(preview.getByRole("button", { name: "Print this job" })).toBeEnabled();
+  await expect(preview.getByText(indexPaperHint, { exact: true })).toBeInViewport({ ratio: 1 });
+  const printThisJob = preview.getByRole("button", { name: "Print this job" });
+  await expect(printThisJob).toBeInViewport({ ratio: 1 });
+  await expect(printThisJob).toBeEnabled();
+  await expect(printThisJob).toHaveAccessibleDescription(indexPaperHint);
   await page.screenshot({ path: info.outputPath("index-toolbar-preview-both-faces.png"), animations: "disabled", scale: "css" });
   await page.keyboard.press("Escape");
   await expect(preview).toBeHidden();
@@ -382,6 +395,10 @@ test("Game Plan print and Index Card builder clean up and restore the correct co
   await openAction(page, "gameplan", /^Print Board only$/);
   await setup.getByLabel("Paper", { exact: true }).selectOption("tabloid");
   await setup.getByLabel("Orientation", { exact: true }).selectOption("portrait");
+  await expect(setup.getByText(boardPaperHint, { exact: true })).toBeInViewport();
+  await expect(setup.getByLabel("Paper", { exact: true })).toHaveAccessibleDescription(boardPaperHint);
+  await expect(setup.getByLabel("Orientation", { exact: true })).toHaveAccessibleDescription(boardPaperHint);
+  await page.screenshot({ path: testInfo.outputPath("game-plan-board-print-paper-guidance.png"), animations: "disabled", scale: "css" });
   await setup.getByLabel("Columns", { exact: true }).selectOption("4");
   await setup.getByRole("button", { name: "Print", exact: true }).press("Enter");
   await expect(frame).toHaveAttribute("data-audit-opened", "true");
@@ -389,6 +406,7 @@ test("Game Plan print and Index Card builder clean up and restore the correct co
   try {
     await expect(paper.locator(".gp-print-box-label")).toHaveText(["Alerts", "Openers"]);
     await expect(paper.locator(".gp-print-column-table col")).toHaveCount(4);
+    await expect(paper.getByText(boardPaperHint, { exact: true })).toHaveCount(0);
     await savePdf(paper, testInfo, "game-plan-board-tabloid.pdf", "/MediaBox [0 0 792 1224]", 1);
   } finally {
     await paper.close();
@@ -406,15 +424,21 @@ test("Game Plan print and Index Card builder clean up and restore the correct co
   await expect(actions(page, "gameplan")).toBeFocused();
   await page.evaluate(() => { window.boardAuditRefusePrint = false; });
 
+  await page.setViewportSize({ width: 1180, height: 720 });
   await openAction(page, "gameplan", /^Index Cards 4×6 front \/ back$/);
   const builder = page.getByRole("dialog", { name: "4×6 Game Day Index Cards" });
   const print = builder.getByRole("button", { name: /Print front/ });
+  await expect(builder.getByText(indexPaperHint, { exact: true })).toBeInViewport({ ratio: 1 });
+  await expect(print).toBeInViewport({ ratio: 1 });
+  await expect(print).toHaveAccessibleDescription(indexPaperHint);
+  await page.screenshot({ path: testInfo.outputPath("game-plan-index-print-paper-guidance.png"), animations: "disabled", scale: "css" });
   await print.press("Enter");
   await expect(frame).toHaveAttribute("data-audit-opened", "true");
   paper = await paperDocument(page, await frame.getAttribute("srcdoc"));
   try {
     await expect(paper.locator(".gp-index-card-head")).toHaveText(indexFaces);
     await expect(paper.locator(".gp-index-bucket header")).toHaveText(["Opening", "Adjustments", "Opening", "Adjustments"]);
+    await expect(paper.getByText(indexPaperHint, { exact: true })).toHaveCount(0);
     await savePdf(paper, testInfo, "game-plan-index-cards.pdf", "/MediaBox [0 0 288 432]", 4);
   } finally {
     await paper.close();

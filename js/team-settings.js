@@ -892,7 +892,10 @@ function addTeamPlayer() {
 
   const roster = getTeamRoster();
   roster.push(player);
-  saveTeamRoster(roster);
+  if (saveTeamRoster(roster) === false) {
+    showToast("Could not save roster", { type: "warning" });
+    return;
+  }
 
   if (nameEl) nameEl.value = "";
   if (numberEl) numberEl.value = "";
@@ -912,7 +915,10 @@ function importTeamRoster() {
     return;
   }
 
-  saveTeamRoster([...getTeamRoster(), ...imported]);
+  if (saveTeamRoster([...getTeamRoster(), ...imported]) === false) {
+    showToast("Could not save roster", { type: "warning" });
+    return;
+  }
   if (textarea) textarea.value = "";
   syncTeamSettingsDependents();
   showToast(`Imported ${imported.length} player${imported.length === 1 ? "" : "s"}`);
@@ -930,7 +936,10 @@ async function importTeamRosterFile(event) {
       return;
     }
 
-    saveTeamRoster([...getTeamRoster(), ...imported]);
+    if (saveTeamRoster([...getTeamRoster(), ...imported]) === false) {
+      showToast("Could not save roster", { type: "warning" });
+      return;
+    }
     syncTeamSettingsDependents();
     showToast(`Imported ${imported.length} player${imported.length === 1 ? "" : "s"} from file`);
   } catch (error) {
@@ -1046,7 +1055,10 @@ function addTeamSwapGroup() {
 function removeTeamPlayer(playerId) {
   if (!playerId) return;
   const roster = getTeamRoster().filter((player) => player.id !== playerId);
-  saveTeamRoster(roster);
+  if (saveTeamRoster(roster) === false) {
+    showToast("Could not save roster", { type: "warning" });
+    return;
+  }
 
   const packages = getTeamPersonnelPackages().map((pkg) => {
     const depthChart = normalizeTeamDepthChart(pkg.depthChart, pkg.assignments);
@@ -1259,7 +1271,7 @@ function initTeamSettings() {
       player.tags = [...new Set(String(input.value || "").split(/[#,\s]+/).map((tag) => tag.trim()).filter(Boolean))].slice(0, 12);
     }
 
-    saveTeamRoster(roster);
+    if (saveTeamRoster(roster) === false) return false;
     refreshTeamSettingsSelectionUI();
     if (typeof currentActiveTab === "string" && currentActiveTab === "script" && typeof renderScript === "function") {
       renderScript();
@@ -1571,9 +1583,10 @@ function saveTeamRoster(roster) {
   const normalized = Array.isArray(roster)
     ? roster.map((player) => normalizeTeamPlayer(player)).filter((player) => player.name)
     : [];
-  storageManager.set(STORAGE_KEYS.TEAM_ROSTER, normalized);
+  const saved = storageManager.set(STORAGE_KEYS.TEAM_ROSTER, normalized);
   _teamInvalidateReadCache(STORAGE_KEYS.TEAM_ROSTER);
-  updateTeamSettingsAutosaveStatus();
+  updateTeamSettingsAutosaveStatus(saved);
+  if (!saved) return false;
   return normalized;
 }
 

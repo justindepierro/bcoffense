@@ -2114,7 +2114,7 @@ function checkScriptPlayerPublishingContracts() {
     !/function loadPublishedPlayerScript\(id,\s*opts = \{\}\)/.test(
       scriptPlayer,
     ) ||
-    !/function presentPublishedPlayerScript\(id\)/.test(scriptPlayer) ||
+    !/function presentPublishedPlayerScript\(id(?:,|\))/.test(scriptPlayer) ||
     !/function openPlayerCurrentScriptPresentation\(id = ""\)/.test(
       scriptPlayer,
     ) ||

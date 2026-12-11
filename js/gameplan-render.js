@@ -619,15 +619,14 @@ function _gpCloseGamePlanBoxInfo(options = {}) {
   else setTimeout(() => overlay.remove(), 180);
 }
 
-function showGamePlanBoxInfo(boxId) {
+function showGamePlanBoxInfo(boxId, trigger = document.activeElement) {
   if (!boxId) return;
-  const returnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  const returnFocus = trigger instanceof HTMLElement ? trigger : null;
   // Box Info is a single transient dialog. Replace an old box's view without
   // returning focus to its soon-to-be-removed Close button.
   _gpCloseGamePlanBoxInfo({ returnFocus: false, immediate: true });
   const board = _gpEnsureBoard();
-  const allBoxes = [GP_HOLDING_BOX, ...GP_DEFAULT_BOXES, ...(board.customBoxes || [])];
-  const box = allBoxes.find((b) => b.id === boxId);
+  const box = _gpGetBoardBoxes(board, { includeHidden: true }).find((b) => b.id === boxId);
   if (!box) return;
   const list = (board.assignments[boxId] || []).slice();
   const target = Number(board.targets && board.targets[boxId]) || 0;
@@ -700,7 +699,17 @@ function showGamePlanBoxInfo(boxId) {
   document.body.appendChild(overlay);
   overlay.classList.add("visible");
 
-  const close = () => _gpCloseGamePlanBoxInfo();
+  const close = () => {
+    _gpCloseGamePlanBoxInfo();
+    if (returnFocus?.dataset.action !== "showGamePlanBoxInfo" || returnFocus.getClientRects().length) return;
+
+    // A board refresh can replace the opener while the report is on screen.
+    const bucket = document.querySelector(`#gpBoxes [data-box-id="${CSS.escape(boxId)}"]`);
+    const opener = Array.from(bucket?.querySelectorAll('[data-action="showGamePlanBoxInfo"]') || [])
+      .find((button) => button.getClientRects().length);
+    const fallback = opener || document.getElementById(_gpBoxMoreToggleId(boxId));
+    fallback?.focus({ preventScroll: true });
+  };
   const closeButton = overlay.querySelector("[data-gp-info-close]");
   overlay.querySelectorAll("[data-gp-info-close]").forEach((button) => {
     button.addEventListener("click", close);

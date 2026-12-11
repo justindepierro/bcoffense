@@ -168,10 +168,14 @@ test("Player can search accessible study content without staff commands", async 
   await expectTab(page, "signals");
 });
 
-for (const canReply of [false, true]) {
-  test(`Managed Questions grant ${canReply ? "with Comments opens reply and the separate Board Create grant" : "opens read-only Inbox"}`, async ({ page }, testInfo) => {
-    const grants = ["tab:dashboard", "feature:questions",
-      ...(canReply ? ["feature:comments", "feature:publish_team"] : [])];
+for (const variant of [
+  { name: "Questions only", features: ["questions"], inbox: true, reply: false, publish: false },
+  { name: "Questions and Comments", features: ["questions", "comments"], inbox: true, reply: true, publish: false },
+  { name: "Publish only", features: ["publish_team"], inbox: false, reply: false, publish: true },
+  { name: "Questions, Comments and Publish", features: ["questions", "comments", "publish_team"], inbox: true, reply: true, publish: true },
+]) {
+  test(`Managed communication grants keep Inbox, Reply and Board Create independent with ${variant.name}`, async ({ page }, testInfo) => {
+    const grants = ["tab:dashboard", ...variant.features.map((feature) => `feature:${feature}`)];
     const question = {
       id: "role-ui-question", body: "When do we use the counter?", postType: "question",
       playId: publicPlay.id, playSignature: publicPlay.play, state: "open", authorName: "Fixture player",
@@ -186,25 +190,49 @@ for (const canReply of [false, true]) {
     await expect(page.locator("#coachDailyPrep")).toBeHidden();
     await expect(page.locator("#coachDailyPublishing")).toBeHidden();
     const opener = page.getByRole("button", { name: "Open inbox" });
-    await opener.press("Enter");
     const inbox = page.getByRole("dialog", { name: "Player Inbox" });
-    const item = inbox.locator('[data-q-id="role-ui-question"]');
-    await expect(item).toContainText(question.body);
-    const reply = item.getByRole("button", { name: "Reply", exact: true });
-    if (canReply) {
-      await reply.press("Enter");
-      await expect(item.getByRole("textbox")).toBeFocused();
+    if (variant.inbox) {
+      await opener.press("Enter");
+      const item = inbox.locator(`[data-q-id="${question.id}"]`);
+      await expect(item).toContainText(question.body);
+      const reply = item.getByRole("button", { name: "Reply", exact: true });
+      if (variant.reply) {
+        await reply.press("Enter");
+        await expect(item.getByRole("textbox")).toBeFocused();
+      } else {
+        await expect(reply).toHaveCount(0);
+        await expect(item.getByRole("button", { name: "Resolve" })).toHaveCount(0);
+      }
+      await page.screenshot({ path: testInfo.outputPath("managed-inbox.png"), animations: "disabled", scale: "css" });
+      await page.keyboard.press("Escape");
+      await expect(inbox).toBeHidden();
+      await expect(opener).toBeFocused();
     } else {
-      await expect(reply).toHaveCount(0);
-      await expect(item.getByRole("button", { name: "Resolve" })).toHaveCount(0);
+      await expect(opener).toHaveCount(0);
     }
-    await page.keyboard.press("Escape");
-    await expect(inbox).toBeHidden();
-    await expect(opener).toBeFocused();
+
+    const bell = page.locator("#notifBellBtn");
+    const updates = page.locator("#notifDrawer");
+    await bell.press("Enter");
+    const updatesInbox = updates.getByRole("button", { name: "Player Inbox", exact: true });
+    await expect(updatesInbox).toHaveCount(variant.inbox ? 1 : 0);
+    await expect(updates.getByRole("button", { name: "Send announcement", exact: true })).toHaveCount(variant.publish ? 1 : 0);
+    if (variant.inbox) {
+      await updatesInbox.press("Enter");
+      await expect(inbox.getByText(question.body, { exact: true })).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(inbox).toBeHidden();
+    } else {
+      await page.keyboard.press("Escape");
+    }
+    await expect(updates).toHaveAttribute("aria-hidden", "true");
+    await expect(updates).not.toBeInViewport();
+    await expect(bell).toBeFocused();
+
     await goToTab(page, "bulletinboard");
     await expectTab(page, "bulletinboard");
     await expect(page.locator("#quickToolsFab")).toBeHidden();
-    if (!canReply) {
+    if (!variant.publish) {
       await expect(boardCreate(page)).toBeHidden();
       return;
     }

@@ -970,6 +970,8 @@ function normalizeCallSheetIndexCardPrintOptions(options = {}) {
   };
 }
 
+const CS_INDEX_PRINT_PAPER_HINT = "Choose 4 × 6 in paper, portrait orientation, and 100% scale in the system print dialog.";
+
 // A number of compact photo printers advertise duplex in the operating-system
 // dialog but cannot turn a 4 × 6 card over internally. Keep the two physical
 // passes explicit so a failed device duplex attempt never looks like lost data.
@@ -982,9 +984,9 @@ function _csIndexManualDuplexPrompt(job) {
       <div class="custom-modal-body">
         <p>The <strong>front</strong> pass was prepared as ${escapeHtml(_csIndexPrintSummary({ ...job, sides: "front" }).detail)}.</p>
         <p>If those cards printed, put them back in the same feed in the orientation your printer requires, then print the back pass. Otherwise, choose Done for now. Start with one card if you have not tested the feed direction yet.</p>
-        <p class="cs-print-hint">This is the reliable route for 4 × 6 cards on printers that cannot automatically duplex photo media.</p>
+        <p class="cs-print-hint" id="csIndexBackPrintHint">${CS_INDEX_PRINT_PAPER_HINT}</p>
       </div>
-      <div class="custom-modal-actions"><button type="button" class="btn custom-modal-btn custom-modal-cancel" data-index-manual-duplex="done">Done for now</button><button type="button" class="btn btn-primary custom-modal-btn" data-index-manual-duplex="backs">Print backs</button></div>
+      <div class="custom-modal-actions"><button type="button" class="btn custom-modal-btn custom-modal-cancel" data-index-manual-duplex="done">Done for now</button><button type="button" class="btn btn-primary custom-modal-btn" data-index-manual-duplex="backs" aria-describedby="csIndexBackPrintHint">Print backs</button></div>
     </div>`;
   document.body.appendChild(overlay);
   const close = () => {
@@ -1083,10 +1085,10 @@ async function openCallSheetIndexCardPrintModal(trigger = document.activeElement
         <div class="gp-print-row"><label for="csIndexPrintSides">Sides</label><select id="csIndexPrintSides"><option value="both">Front + Back</option><option value="front">Front only</option><option value="back">Back only</option></select></div>
         <div class="gp-print-row"><label for="csIndexPrintDelivery">Print method</label><select id="csIndexPrintDelivery"><option value="printer">One printer duplex job</option><option value="manual">Manual 4 × 6 two-pass (recommended)</option></select></div>
         <div class="gp-print-row"><label for="csIndexPrintCopies">Copies</label><select id="csIndexPrintCopies"><option value="1">1 copy</option><option value="2">2 copies</option><option value="3">3 copies</option><option value="4">4 copies</option></select></div>
-        <p class="cs-print-hint" id="csIndexPrintHint">Index Cards are locked to <strong>portrait 4 × 6 in</strong>.</p>
+        <p class="cs-print-hint" id="csIndexPrintHint">${CS_INDEX_PRINT_PAPER_HINT}</p>
         <div class="cs-print-preview-summary" id="csIndexPrintSummary" role="status" aria-live="polite"></div>
       </div></div>
-      <div class="custom-modal-actions"><button type="button" class="btn custom-modal-btn custom-modal-cancel" data-index-print="cancel">Cancel</button><button type="button" class="btn btn-secondary custom-modal-btn" data-index-print="preview">Preview</button><button type="button" class="btn btn-primary custom-modal-btn" data-index-print="print">Print</button></div>
+      <div class="custom-modal-actions"><button type="button" class="btn custom-modal-btn custom-modal-cancel" data-index-print="cancel">Cancel</button><button type="button" class="btn btn-secondary custom-modal-btn" data-index-print="preview">Preview</button><button type="button" class="btn btn-primary custom-modal-btn" data-index-print="print" aria-describedby="csIndexPrintHint">Print</button></div>
     </div>`;
   document.body.appendChild(overlay);
   const read = () => ({
@@ -1110,8 +1112,8 @@ async function openCallSheetIndexCardPrintModal(trigger = document.activeElement
     if (hint) {
       const guidance = !bothSides ? " Print one side per card." : manual
         ? " This prints every front first, then pauses so you can reinsert the cards and print every back."
-        : " Use one printer duplex job only when your printer supports duplexing this media size; choose <strong>Flip on long edge</strong> in that printer dialog.";
-      hint.innerHTML = `Index Cards are locked to <strong>portrait 4 × 6 in</strong>.${guidance}`;
+        : " If your printer supports two-sided 4 × 6, choose <strong>Flip on long edge</strong>.";
+      hint.innerHTML = CS_INDEX_PRINT_PAPER_HINT + guidance;
     }
     if (target) target.innerHTML = `<strong>${escapeHtml(summary.title)}</strong><span>${escapeHtml(summary.detail)}</span>${manual ? "<small>Two separate print passes: fronts, then backs after reinserting the cards.</small>" : bothSides ? "<small>Pages are ordered Front → Back for each card.</small>" : ""}`;
   };
@@ -1164,9 +1166,9 @@ function openCallSheetIndexCardPrintPreview(options = {}, trigger = document.act
   overlay.innerHTML = `
     <div class="custom-modal cs-index-print-preview-modal" role="dialog" aria-modal="true" aria-labelledby="csIndexPrintPreviewTitle">
       <div class="custom-modal-header"><span class="custom-modal-icon">👁️</span><h3 class="custom-modal-title" id="csIndexPrintPreviewTitle">Index Card Print Preview</h3></div>
-      <div class="cs-print-preview-meta"><strong>${escapeHtml(summary.title)}</strong><span>${escapeHtml(summary.detail)}</span></div>
+      <div class="cs-print-preview-meta"><strong>${escapeHtml(summary.title)}</strong><span>${escapeHtml(summary.detail)}</span><span id="csIndexPreviewPrintHint">${CS_INDEX_PRINT_PAPER_HINT}</span></div>
       <div class="cs-index-print-preview-pages">${renderCallSheetIndexCardPrintPages(job)}</div>
-      <div class="custom-modal-actions"><button type="button" class="btn custom-modal-btn custom-modal-cancel" data-index-preview="back">Back</button><button type="button" class="btn btn-primary custom-modal-btn" data-index-preview="print">Print this job</button></div>
+      <div class="custom-modal-actions"><button type="button" class="btn custom-modal-btn custom-modal-cancel" data-index-preview="back">Back</button><button type="button" class="btn btn-primary custom-modal-btn" data-index-preview="print" aria-describedby="csIndexPreviewPrintHint">Print this job</button></div>
     </div>`;
   document.body.appendChild(overlay);
   const close = () => {
