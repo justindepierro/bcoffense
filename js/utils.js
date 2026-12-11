@@ -111,7 +111,8 @@ function showUndoToast(message, undoCallback, duration) {
     });
     toast.appendChild(actionButton);
   }
-  document.body.appendChild(toast);
+  const mount = opts.mount instanceof HTMLElement ? opts.mount : document.body;
+  mount.appendChild(toast);
 
   let undone = false;
   undoButton.addEventListener("click", () => {

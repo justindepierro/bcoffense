@@ -54,13 +54,14 @@
   const REMOTE_MANIFEST_BATCH_CONCURRENCY = 3;
   const REMOTE_MANIFEST_FALLBACK_CONCURRENCY = 4;
 
-  function _piOpenOverlayLayer(overlay) {
+  function _piOpenOverlayLayer(overlay, options = {}) {
     document.body.appendChild(overlay);
     if (typeof openLayer === "function") {
       openLayer(overlay, {
         id: overlay.id,
         scrollElement: overlay.id,
         blocking: true,
+        ...options,
       });
     } else if (typeof trapFocus === "function") {
       trapFocus(overlay);
@@ -1987,6 +1988,7 @@
     // A content-derived local key can only be a fallback when it no longer maps
     // to a current play. Matching plays always migrate to their source ID.
     const identityKeyFor = (localSig) => {
+      const legacyMatches = new Set();
       if (Array.isArray(playsArray)) {
         for (const play of playsArray) {
           const sigs = [...displaySignaturesForPlay(play), ...signaturesForPlay(play)];
@@ -1998,10 +2000,16 @@
             .filter(Boolean);
           if (sigs.includes(localSig) || legacySourceKeys.includes(localSig)) {
             const ik = _remoteIdentityKey(play);
-            if (ik) return ik;
+            if (!ik) continue;
+            if (opts.recoveryOnly !== true || localSig === ik) return ik;
+            legacyMatches.add(ik);
           }
         }
       }
+      // Repair an exact canonical copy or a legacy key with one destination.
+      // A shared legacy key cannot identify which play owned its bytes.
+      if (legacyMatches.size > 1) return "";
+      if (legacyMatches.size === 1) return legacyMatches.values().next().value;
       return _isSourceIdentityKey(localSig) ? localSig : "";
     };
 
@@ -3798,7 +3806,7 @@
           <button type="button" class="btn btn-sm" data-action="closePlayDiagramHealth">Done</button>
         </div>
       </div>`;
-    _piOpenOverlayLayer(overlay);
+    _piOpenOverlayLayer(overlay, { onEscape: window.closePlayDiagramHealth });
     try {
       const report = await buildPlayDiagramHealthReport();
       const body = document.getElementById("playDiagramHealthBody");

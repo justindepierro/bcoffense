@@ -8953,7 +8953,6 @@ body:not(.is-mobile-screen) #script.panel.active .script-container {
 #script[data-controls-mode="basic"] .script-column-headers .sch-scouting,
 #script[data-controls-mode="basic"] .script-item .defense-inputs,
 #script[data-controls-mode="basic"] .script-item .script-player-grid,
-#script[data-controls-mode="basic"] .script-item .play-readiness-widget,
 #script[data-controls-mode="basic"] .script-item .script-call-edits {
   display: none;
 }

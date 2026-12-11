@@ -12,6 +12,10 @@ const history = (page) => page.getByRole("dialog", { name: "Rep History", exact:
 const log = (page) => page.getByRole("dialog", { name: "Log a Rep", exact: true });
 const badge = (page, play) => row(page, play).locator(".play-readiness-badge--playbook-table");
 const historyButton = (page, play) => row(page, play).getByRole("button", { name: `Open readiness for ${play.play}`, exact: true });
+const editButton = (page, play) => row(page, play).getByRole("button", { name: `Edit ${play.play}`, exact: true });
+const editor = (page) => page.getByRole("dialog", { name: "Edit Play", exact: true });
+const swipe = (page) => page.locator("#playPresentationOverlay");
+const score = (scope, value) => scope.getByRole("button", { name: new RegExp(`^Score ${value}/5:`) });
 const savedRecords = (page) => page.evaluate(() => storageManager.get(STORAGE_KEYS.PLAY_READINESS)?.records || {});
 
 test.use({ serviceWorkers: "block", viewport: { width: 1440, height: 900 } });
@@ -20,21 +24,29 @@ test.beforeEach(async ({ page }, info) => {
   await page.route(/^https?:\/\/(?!127\.0\.0\.1:)/, (route) => route.abort());
 });
 
-async function openPlaybook(page, role, records = {}) {
+async function openPlaybook(page, role, records = {}, { grading = true, practice = [] } = {}) {
   await login(page, { role, username: role });
   await dismissFirstUse(page);
-  await page.evaluate(async ({ fixture, records }) => {
+  await page.evaluate(async ({ fixture, records, grading, practice }) => {
     const options = { skipCloudAutoPush: true };
-    storageManager.set(STORAGE_KEYS.COACH_GRADING_TEST, true, options);
+    storageManager.set(STORAGE_KEYS.COACH_GRADING_TEST, grading, options);
     storageManager.set(STORAGE_KEYS.PLAY_READINESS, { version: 1, records }, options);
     plays = fixture;
     if (!await storageManager.setPlaybook(plays, options)) throw new Error("Could not seed readiness plays.");
+    script = practice;
     invalidateFilterCache();
     populateFilters();
     filterPlays();
-  }, { fixture: [decoy, target], records });
+  }, { fixture: [decoy, target], records, grading, practice });
   await goToTab(page, "playbook");
   await expect(row(page, target)).toBeVisible();
+}
+
+async function openGradingSettings(page) {
+  await page.locator('.app-header-actions > [data-action="showUpload"]').press("Enter");
+  const settings = page.getByRole("region", { name: "File upload and settings", exact: true });
+  await expect(settings).toBeVisible();
+  return settings;
 }
 
 test("Playbook logs a filtered row, cancels cleanly, and restores keyboard focus", async ({ page }, info) => {
@@ -84,6 +96,7 @@ test("Playbook logs a filtered row, cancels cleanly, and restores keyboard focus
   await goToTab(page, "playbook");
   await page.getByTestId("search-input").fill("");
   await expect(badge(page, decoy)).toContainText("Not Yet Scored");
+  await expect(historyButton(page, target)).toBeVisible();
   await historyButton(page, target).click();
   await expect(history(page)).toContainText("Bunch Audit Power");
   await expect(history(page)).toContainText("Third and short / Odd front");
@@ -131,11 +144,186 @@ test("Playbook history edits and deletes only the intended rep and holds keyboar
 });
 
 test("full coaches do not get the admin grading-test controls", async ({ page }) => {
-  await openPlaybook(page, "coach");
+  await openPlaybook(page, "coach", {}, { practice: [{ ...target, reps: 2 }] });
   await row(page, target).locator(".col-formation").click();
   await expect(row(page, target)).toHaveClass(/\bselected\b/);
   await expect(badge(page, target)).toHaveCount(0);
   await expect(historyButton(page, target)).toHaveCount(0);
   await expect(page.locator("#playbookReadinessPanel")).toBeHidden();
+  await expect(page.locator('.app-header-actions > [data-action="showUpload"]')).toBeHidden();
+  await expect(editButton(page, target)).toHaveCount(0);
+  await goToTab(page, "script");
+  const scriptRow = page.locator('#scriptPlays .script-item[data-idx="0"]');
+  await scriptRow.locator(".script-row-actions summary").press("Enter");
+  await scriptRow.getByRole("button", { name: /^Edit play Bunch Audit Power/ }).press("Enter");
+  await expect(editor(page)).toBeVisible();
+  await expect(editor(page).getByRole("button", { name: "Readiness", exact: true })).toBeHidden();
+  await editor(page).getByRole("button", { name: "Cancel", exact: true }).press("Enter");
+  await goToTab(page, "playbook");
+  await row(page, target).getByRole("button", { name: /^Present / }).press("Enter");
+  await swipe(page).getByRole("button", { name: "Coaches", exact: true }).press("Enter");
+  await expect(swipe(page).getByRole("region", { name: "Play readiness scoring" })).toHaveCount(0);
+  await expect(swipe(page).getByRole("complementary", { name: "Coach quick score" })).toHaveCount(0);
   expect(await savedRecords(page)).toEqual({});
+});
+
+test("Settings activates grading and the Play Editor logs a play outside the Script", async ({ page }, info) => {
+  await openPlaybook(page, "admin", {}, { grading: false });
+  await expect(badge(page, target)).toHaveCount(0);
+
+  const settings = await openGradingSettings(page);
+  const toggle = settings.locator("#coachGradingTestToggle");
+  await expect(toggle).toHaveAttribute("aria-pressed", "false");
+  await toggle.press("Enter");
+  await expect(toggle).toHaveAttribute("aria-pressed", "true");
+  await expect(toggle).toHaveText("Coach grading TEST: On");
+  await settings.getByTestId("back-to-app").press("Enter");
+  await goToTab(page, "playbook");
+  await expect(badge(page, target)).toBeVisible();
+  const launch = editButton(page, target);
+  await launch.press("Enter");
+  await editor(page).getByRole("button", { name: "Readiness", exact: true }).press("Enter");
+  await expect(log(page)).toContainText("Bunch Audit Power", { timeout: 2000 });
+  await expect(log(page).getByLabel("Practice type")).toBeFocused();
+  await log(page).getByRole("button", { name: "Cancel", exact: true }).press("Enter");
+  await expect(log(page)).toBeHidden();
+  await expect(launch).toBeFocused();
+  expect(await savedRecords(page)).toEqual({});
+
+  await launch.press("Enter");
+  await editor(page).getByRole("button", { name: "Readiness", exact: true }).press("Enter");
+  await log(page).getByLabel("Practice type").selectOption("air");
+  await score(log(page), 3).press("Enter");
+  await page.screenshot({ path: info.outputPath("play-editor-log-rep.png"), animations: "disabled", scale: "css" });
+  await log(page).getByRole("button", { name: "Save Rep", exact: true }).press("Enter");
+  await expect(badge(page, target)).toContainText("avg 3.0/5");
+  await expect(launch).toBeFocused();
+  const records = await savedRecords(page);
+  expect(Object.keys(records)).toEqual([target.id]);
+  expect(records[target.id].logs.map(({ score, type }) => [score, type])).toEqual([[3, "air"]]);
+
+  await openGradingSettings(page);
+  await toggle.press("Enter");
+  await expect(toggle).toHaveAttribute("aria-pressed", "false");
+  await settings.getByTestId("back-to-app").press("Enter");
+  await goToTab(page, "playbook");
+  await expect(badge(page, target)).toHaveCount(0);
+  await launch.press("Enter");
+  await expect(editor(page).getByRole("button", { name: "Readiness", exact: true })).toBeHidden();
+  expect(await savedRecords(page)).toEqual(records);
+});
+
+test("Play Editor opens the matching Script widget even when it was already open", async ({ page }) => {
+  await openPlaybook(page, "admin", {}, { practice: [{ ...decoy, reps: 2 }, { ...target, reps: 3 }] });
+  await editButton(page, target).press("Enter");
+  const readiness = editor(page).getByRole("button", { name: "Readiness", exact: true });
+  await readiness.press("Enter");
+  const targetRow = page.locator('#scriptPlays .script-item[data-idx="1"]');
+  const decoyRow = page.locator('#scriptPlays .script-item[data-idx="0"]');
+  const widget = targetRow.locator(".play-readiness-widget");
+  await expect(targetRow).toHaveClass(/script-item--readiness-open/);
+  await expect(decoyRow).not.toHaveClass(/script-item--readiness-open/);
+  await expect(score(widget, 1)).toBeFocused();
+  await widget.getByRole("button", { name: /Edit$/ }).press("Enter");
+  await expect(editor(page)).toContainText("Bunch Audit Power");
+  await readiness.press("Enter");
+  await expect(targetRow).toHaveClass(/script-item--readiness-open/);
+  await expect(score(widget, 1)).toBeFocused();
+  await score(widget, 4).press("Enter");
+  await expect(score(widget, 4)).toHaveAttribute("aria-pressed", "true");
+  const records = await savedRecords(page);
+  expect(Object.keys(records)).toEqual([target.id]);
+  expect(records[target.id].logs.map(({ score, type }) => [score, type])).toEqual([[4, "scout"]]);
+});
+
+test("Swipe View scores and logs the visible call through Coaches and Minimum", async ({ page }, info) => {
+  await openPlaybook(page, "admin");
+  await row(page, target).getByRole("button", { name: /^Present / }).click();
+  await expect(swipe(page).locator("#playPresentationCounter")).toHaveText("2 / 2");
+  await swipe(page).getByRole("button", { name: "Coaches", exact: true }).press("Enter");
+  const coachingCard = swipe(page).getByRole("region", { name: "Play readiness scoring", exact: true });
+  await expect(coachingCard).toBeVisible();
+  await score(coachingCard, 4).press("Enter");
+  await expect(score(coachingCard, 4)).toHaveAttribute("aria-pressed", "true");
+  await expect(score(coachingCard, 4)).toBeFocused();
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect(score(coachingCard, 4)).toHaveAttribute("aria-pressed", "false");
+  expect((await savedRecords(page))[target.id].logs).toEqual([]);
+  await score(coachingCard, 4).press("Enter");
+  await expect(score(coachingCard, 4)).toHaveAttribute("aria-pressed", "true");
+  const historyLaunch = coachingCard.getByRole("button", { name: "History", exact: true });
+  await historyLaunch.click();
+  await expect(history(page)).toContainText("Bunch Audit Power");
+  await expect(history(page)).toContainText("4/5");
+  await expect(history(page).getByRole("button", { name: "Close", exact: true }).first()).toBeFocused({ timeout: 2000 });
+  const remove = history(page).getByRole("button", { name: "Delete this rep", exact: true });
+  await remove.click();
+  const confirm = page.getByRole("dialog", { name: "Delete Rep", exact: true });
+  await confirm.getByRole("button", { name: "Keep", exact: true }).click();
+  await expect(confirm).toBeHidden();
+  await expect(remove).toBeFocused();
+  expect((await savedRecords(page))[target.id].logs).toHaveLength(1);
+  const beforeEscape = await page.evaluate(() => ({
+    fullscreen: document.fullscreenElement?.id || null,
+    layer: getActiveLayerState()?.id || null,
+  }));
+  expect(beforeEscape.layer).toBe("playReadinessModalOverlay");
+  await page.keyboard.press("Escape");
+  await expect(history(page)).toBeHidden();
+  await expect(historyLaunch).toBeFocused();
+  const afterEscape = await page.evaluate(() => ({
+    fullscreen: document.fullscreenElement?.id || null,
+    layer: getActiveLayerState()?.id || null,
+  }));
+  expect(afterEscape.layer).toBe("play-presentation");
+  await info.attach("Readiness Escape transition", {
+    contentType: "application/json",
+    body: JSON.stringify({ beforeEscape, afterEscape }),
+  });
+
+  const logLaunch = coachingCard.getByRole("button", { name: "Log Rep", exact: true });
+  await logLaunch.click();
+  await expect(log(page).getByLabel("Practice type")).toBeFocused();
+  await log(page).getByLabel("Practice type").selectOption("live");
+  await score(log(page), 2).press("Enter");
+  await log(page).locator("summary").press("Enter");
+  await log(page).getByLabel("Notes").fill("Only the Bunch call in Swipe View.");
+  await page.screenshot({ path: info.outputPath("swipe-view-log-rep.png"), animations: "disabled", scale: "css" });
+  await log(page).getByRole("button", { name: "Save Rep", exact: true }).click({ timeout: 4000 });
+  await expect(log(page)).toBeHidden();
+  await expect(logLaunch).toBeFocused();
+  await expect(swipe(page)).toBeVisible();
+  expect((await savedRecords(page))[target.id].logs[0]).toMatchObject({
+    score: 2, type: "live", notes: "Only the Bunch call in Swipe View.",
+  });
+  await historyLaunch.click();
+  const loggedRep = history(page).locator(".play-readiness-history-row").filter({ hasText: "Only the Bunch call in Swipe View." });
+  const rescore = loggedRep.getByRole("button", { name: "Update to 3/5", exact: true });
+  await rescore.click({ timeout: 4000 });
+  await expect(rescore).toHaveAttribute("aria-pressed", "true");
+  await expect(rescore).toBeFocused();
+  await history(page).getByRole("button", { name: "Close", exact: true }).first().click({ timeout: 4000 });
+  await expect(historyLaunch).toBeFocused();
+
+  await swipe(page).getByRole("button", { name: "Minimum", exact: true }).press("Enter");
+  const minimum = swipe(page).getByRole("group", { name: "Score this play 1 to 5" });
+  await score(minimum, 1).press("Enter");
+  await expect(score(minimum, 1)).toBeFocused();
+  await swipe(page).getByRole("button", { name: "Undo", exact: true }).click();
+  await expect(score(minimum, 1)).toHaveAttribute("aria-pressed", "false");
+  await score(minimum, 5).press("Enter");
+  await expect(score(minimum, 5)).toHaveAttribute("aria-pressed", "true");
+  await expect(score(minimum, 5)).toBeFocused();
+  await page.screenshot({ path: info.outputPath("swipe-view-minimum-score.png"), animations: "disabled", scale: "css" });
+  const records = await savedRecords(page);
+  expect(Object.keys(records)).toEqual([target.id]);
+  expect(records[target.id].logs.map(({ score, type, notes }) => [score, type, notes])).toEqual([
+    [5, "scout", ""], [3, "live", "Only the Bunch call in Swipe View."], [4, "scout", ""],
+  ]);
+  const lastUndo = swipe(page).locator(".toast").filter({ hasText: "5/5" });
+  await expect(lastUndo).toBeVisible();
+  await swipe(page).getByRole("button", { name: "Close presentation" }).click();
+  await expect(swipe(page)).toBeHidden();
+  await expect(lastUndo).toBeHidden();
+  await expect(lastUndo).toHaveCount(0, { timeout: 5500 });
 });

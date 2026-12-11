@@ -27,9 +27,9 @@
   contain-intrinsic-size: auto 600px;
 }
 
-/* WebKit can keep a skipped table at zero height when scrolling moves from
-   the compact desktop document back into the Playbook pane. */
-@media (max-width: 768px) and (pointer: fine) {
+/* WebKit can keep a skipped table at zero height after a desktop reload or
+   when the compact desktop shell restores the Playbook scroll pane. */
+@media (pointer: fine) {
   #playbookContainer {
     content-visibility: visible;
     contain-intrinsic-size: none;
@@ -6286,7 +6286,7 @@ body.shell-tablet #playbook .pb-card-actions {
 
 .pb-recovery-modal { max-width: 1240px; }
 
-.pb-recovery-summary { grid-template-columns: repeat(3, minmax(140px, 1fr)); }
+.pb-recovery-summary { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 
 .pb-recovery-toolbar,
 .pb-recovery-footer {
@@ -6415,6 +6415,13 @@ body.shell-tablet #playbook .pb-card-actions {
   border-color: var(--color-primary);
   outline: 2px solid color-mix(in srgb, var(--color-primary) 20%, transparent);
   outline-offset: 1px;
+}
+
+.pb-recovery-search input:disabled,
+.pb-recovery-card-body select:disabled {
+  background: var(--color-bg-light);
+  color: var(--color-text-secondary);
+  cursor: not-allowed;
 }
 
 .pb-recovery-search-results {

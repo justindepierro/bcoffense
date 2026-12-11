@@ -3329,12 +3329,16 @@ function handlePlayPresentationKeydown(event) {
   // discussion composer into presenter navigation.
   if (event.target?.closest?.("input, textarea, select, [contenteditable='true']")) return;
 
+  const detailBody = event.target?.closest?.(".pp-detail-panel-body");
   if (event.key === "Escape") {
     event.preventDefault();
     handlePlayPresentationEscape();
-  } else if ((event.key === "PageUp" || event.key === "PageDown") && event.target?.closest?.(".pp-detail-panel-body")) {
-    // The focused Details body owns paging through its scrollable contents.
-    return;
+  } else if (detailBody && (event.key === "PageUp" || event.key === "PageDown")) {
+    // Finish paging within this slide before a navigation key can replace it.
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    event.preventDefault();
+    const distance = event.key === "PageDown" ? detailBody.clientHeight : -detailBody.clientHeight;
+    detailBody.scrollBy({ top: distance, behavior: "instant" });
   } else if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "z" && playPresentationTeleEnabled) {
     event.preventDefault();
     if (event.shiftKey) redoPlayPresentationTele();
@@ -3411,6 +3415,8 @@ document.addEventListener("fullscreenchange", () => {
     // WebKit can consume Escape to leave fullscreen before dispatching keydown.
     const layer = typeof getActiveLayerState === "function" ? getActiveLayerState() : null;
     if (leftNativeFullscreen && ["play-clip-viewer", "play-tutorial-viewer", "play-presentation-setup"].includes(layer?.id)) {
+      layer.onEscape?.();
+    } else if (browserExitedFullscreen && layer?.id === "playReadinessModalOverlay") {
       layer.onEscape?.();
     } else if (browserExitedFullscreen && layer?.element === overlay && isPlayPresentationDetailPanelTopmost()) {
       closePlayPresentationDetailPanel();

@@ -43,6 +43,7 @@ const _PR_LEGACY_TYPE_MAP = {
 
 let playReadinessHistoryContext = null;
 let playReadinessPlaybookReturn = null;
+let playReadinessPresentationReturn = null;
 let openScriptReadinessPlay = null;
 
 function isCoachGradingTestEnabled() {
@@ -560,7 +561,9 @@ function refreshPlayReadinessSurfaces(source = "") {
     overlay?.classList.contains("show") &&
     typeof renderPlayPresentation === "function"
   ) {
+    const focusedControl = getPlayReadinessPresentationControlSelector(document.activeElement);
     renderPlayPresentation();
+    if (focusedControl) focusLayerElement(overlay.querySelector(focusedControl));
   }
   if (source === "playbook") {
     renderSelectedPlaybookReadinessPanel(selectedRowIndex);
@@ -937,12 +940,22 @@ function getPlayReadinessDefaultRepCount(play) {
 function closePlayReadinessModal(options = {}) {
   playReadinessHistoryContext = null;
   const playbookReturn = playReadinessPlaybookReturn;
+  const presentationReturn = playReadinessPresentationReturn;
   playReadinessPlaybookReturn = null;
+  playReadinessPresentationReturn = null;
   const overlay = document.getElementById("playReadinessModalOverlay");
   if (!overlay) return;
   closeLayer(overlay, options);
   overlay.remove();
-  if (options.returnFocus === false || !playbookReturn) return;
+  if (options.returnFocus === false) return;
+  if (presentationReturn && document.activeElement === document.body &&
+      getPlayReadinessCurrentPresentationPlay() === presentationReturn.play) {
+    const presentation = getActiveLayerState()?.element;
+    if (presentation?.id === "playPresentationOverlay") {
+      focusLayerElement(presentation.querySelector(presentationReturn.selector));
+    }
+  }
+  if (!playbookReturn) return;
   requestAnimationFrame(() => {
     if (currentActiveTab !== "playbook" || document.activeElement !== document.body || hasBlockingAppLayer()) return;
     const index = filteredPlays.findIndex((play) => getPlayReadinessKey(play) === playbookReturn.key);
@@ -958,6 +971,11 @@ function openPlayReadinessLayer(overlay, initialFocus, trigger, play) {
   const current = getActiveLayerState();
   const replacing = current?.element.id === overlay.id;
   const returnFocus = replacing ? current.returnFocus : trigger || document.activeElement;
+  const mount = (replacing && current.element.isConnected && current.element.parentElement) ||
+    returnFocus?.closest("#playPresentationOverlay") || document.fullscreenElement || document.body;
+  const presentationSelector = getPlayReadinessPresentationControlSelector(returnFocus);
+  const presentationReturn = replacing ? playReadinessPresentationReturn :
+    presentationSelector ? { selector: presentationSelector, play } : null;
   const playbookReturn = replacing
     ? playReadinessPlaybookReturn
     : returnFocus?.closest("#playbook") && returnFocus.dataset.action
@@ -965,7 +983,8 @@ function openPlayReadinessLayer(overlay, initialFocus, trigger, play) {
       : null;
   closePlayReadinessModal({ returnFocus: false });
   playReadinessPlaybookReturn = playbookReturn;
-  document.body.appendChild(overlay);
+  playReadinessPresentationReturn = presentationReturn;
+  mount.appendChild(overlay);
   openLayer(overlay, {
     exclusive: false,
     scrollElement: overlay.querySelector(".modal-content"),
@@ -1120,8 +1139,19 @@ function getPlayReadinessCurrentPresentationPlay() {
   return item?.play || null;
 }
 
-function openPlayReadinessPresentationLogModal() {
-  openPlayReadinessLogModalForPlay(getPlayReadinessCurrentPresentationPlay(), { source: "presentation" });
+function getPlayReadinessPresentationControlSelector(control) {
+  const action = control?.dataset.action;
+  if (!action) return "";
+  const region = [".pp-coach-section-readiness", ".pp-readiness-score-rail", ".pp-minimum-readiness-dock"]
+    .find((selector) => control.closest(selector));
+  if (!region) return "";
+  const arg = control.dataset.arg;
+  const argSelector = arg === undefined ? "" : `[data-arg="${CSS.escape(arg)}"]`;
+  return `${region} [data-action="${CSS.escape(action)}"]${argSelector}`;
+}
+
+function openPlayReadinessPresentationLogModal(trigger) {
+  openPlayReadinessLogModalForPlay(getPlayReadinessCurrentPresentationPlay(), { source: "presentation", trigger });
 }
 
 // Backward-compat stubs (delegated actions in old HTML may still reference these)
@@ -1187,7 +1217,7 @@ function quickScorePlayReadiness(play, rawScore, context = {}) {
       refreshPlayReadinessSurfaces(context.source);
       showToast("Rep removed", { duration: 1400 });
     },
-    4000,
+    { duration: 4000, mount: context.source === "presentation" ? context.element?.closest("#playPresentationOverlay") : null },
   );
 }
 
@@ -1279,6 +1309,7 @@ async function deletePlayReadinessReport(element) {
     cancelText: "Keep",
     danger: true,
     returnFocus: button,
+    mount: button.closest("#playPresentationOverlay") || document.fullscreenElement,
   });
   if (!ok) return;
   const record = updatePlayReadinessRecordByKey(playKey, (draft) => {
@@ -1385,21 +1416,26 @@ function showPlayReadinessPlaybookHistory(index, trigger) {
   showPlayReadinessHistoryForPlay(getPlayReadinessPlaybookPlay(index), trigger);
 }
 
-function showPlayReadinessPresentationHistory() {
-  showPlayReadinessHistoryForPlay(getPlayReadinessCurrentPresentationPlay());
+function showPlayReadinessPresentationHistory(trigger) {
+  showPlayReadinessHistoryForPlay(getPlayReadinessCurrentPresentationPlay(), trigger);
 }
 
 // ── Readiness panel toggle (script inline widget) ──────────────────────────
 
 function toggleScriptReadinessPanel(idx) {
+  return openScriptReadinessPanel(idx, { toggle: true });
+}
+
+function openScriptReadinessPanel(idx, { toggle = false } = {}) {
+  if (!isPlayReadinessCoachRole()) return null;
   const idxNum = parseInt(idx, 10);
   const item = document.querySelector(`#scriptPlays .script-item[data-idx="${idxNum}"]`);
   const play = getPlayReadinessScriptPlay(idxNum);
-  if (!item || !play) return;
+  if (!item || !play || !item.querySelector(".play-readiness-widget")) return null;
   const wasOpen = item.classList.contains("script-item--readiness-open");
   closeAllScriptReadinessPanels();
   const badge = item.querySelector(".play-readiness-badge--script");
-  if (wasOpen) {
+  if (wasOpen && toggle) {
     focusLayerElement(badge);
     return;
   }
@@ -1407,6 +1443,7 @@ function toggleScriptReadinessPanel(idx) {
   item.classList.add("script-item--readiness-open");
   badge?.setAttribute("aria-expanded", "true");
   focusLayerElement(item.querySelector(".play-readiness-score-btn"));
+  return item;
 }
 
 function closeAllScriptReadinessPanels() {

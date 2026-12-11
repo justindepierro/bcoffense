@@ -1022,6 +1022,19 @@
     }, { verifiedCorrect: 0, conflicts: 0, duplicateCopies: 0 });
   }
 
+  function _miLegacyRecoveryBlocked(asset) {
+    return Boolean(asset.verifiedCanonicalTarget || asset.checksumConflict || asset.targetContentMismatch || asset.duplicateArchiveCopy);
+  }
+
+  function _miSelectedLegacyAssets(state) {
+    return state.assets.filter((asset) => !_miLegacyRecoveryBlocked(asset) && state.selected.has(asset.sourceKey) && state.targets.get(asset.sourceKey));
+  }
+
+  function _miLegacyRecoveryTargetAvailable(sourceKey) {
+    const asset = legacyRecoveryState?.assets.find((item) => item.sourceKey === sourceKey);
+    return asset && !_miLegacyRecoveryBlocked(asset);
+  }
+
   function _miApplyLegacyDuplicateAnalysis(analysis) {
     if (!legacyRecoveryState || !analysis?.groups) return;
     const state = legacyRecoveryState;
@@ -1067,8 +1080,9 @@
       });
     });
     state.allAssets = _miArray(state.allAssets).map((asset) => ({ ...asset, ...(annotations.get(asset.sourceKey) || {}) }));
-    state.allAssets.forEach((asset) => {
-      if (asset.verifiedCanonicalTarget || asset.checksumConflict || asset.targetContentMismatch || asset.duplicateArchiveCopy) state.selected.delete(asset.sourceKey);
+    state.allAssets.filter(_miLegacyRecoveryBlocked).forEach(({ sourceKey }) => {
+      state.selected.delete(sourceKey);
+      state.targetQueries.delete(sourceKey);
     });
     state.duplicateAnalysis = analysis;
     state.showExcluded = false;
@@ -1078,7 +1092,7 @@
 
   async function _miAnalyzeLegacyDuplicateGroups() {
     const state = legacyRecoveryState;
-    if (!state || state.analyzingDuplicates) return;
+    if (!state || state.analyzingDuplicates || state.recovering) return;
     state.analyzingDuplicates = true;
     state.duplicateAnalysisError = "";
     _miRenderLegacyRecoveryWizard();
@@ -1088,17 +1102,21 @@
         cache: "no-store",
       });
       const payload = await response.json().catch(() => null);
+      if (state !== legacyRecoveryState) return;
       if (!response.ok || !payload?.ok) throw new Error(payload?.error || "Archived duplicate analysis could not be completed.");
       _miApplyLegacyDuplicateAnalysis(payload);
       if (payload.truncated && typeof showToast === "function") {
         showToast("Duplicate analysis reached its archive safety limit; only the scanned objects were grouped.", { type: "warning", duration: 6000 });
       }
     } catch (err) {
+      if (state !== legacyRecoveryState) return;
       state.duplicateAnalysisError = err?.message || "Archived duplicate analysis could not be completed.";
-      if (typeof showToast === "function") showToast(state.duplicateAnalysisError, { type: "error", duration: 6000 });
     } finally {
-      if (legacyRecoveryState) legacyRecoveryState.analyzingDuplicates = false;
-      _miRenderLegacyRecoveryWizard();
+      if (state === legacyRecoveryState) {
+        state.analyzingDuplicates = false;
+        const action = state.duplicateAnalysis ? "toggle-excluded" : "analyze-duplicates";
+        _miRenderLegacyRecoveryWizard(`[data-recovery-action="${action}"]`);
+      }
     }
   }
 
@@ -1209,12 +1227,12 @@
   function _miRenderLegacyRecoveryWizard(focusSelector) {
     const body = document.getElementById("legacyDiagramRecoveryBody");
     if (!body || !legacyRecoveryState) return;
-    const { report, assets, allAssets, selected, targets, targetQueries, duplicateAnalysis, showExcluded, analyzingDuplicates, duplicateAnalysisError } = legacyRecoveryState;
+    const { report, assets, allAssets, selected, targets, targetQueries, duplicateAnalysis, showExcluded, analyzingDuplicates, duplicateAnalysisError, recovering } = legacyRecoveryState;
     const totalPages = Math.max(1, Math.ceil(assets.length / LEGACY_RECOVERY_PAGE_SIZE));
     legacyRecoveryState.page = Math.max(0, Math.min(legacyRecoveryState.page, totalPages - 1));
     const start = legacyRecoveryState.page * LEGACY_RECOVERY_PAGE_SIZE;
     const pageItems = assets.slice(start, start + LEGACY_RECOVERY_PAGE_SIZE);
-    const selectedCount = [...selected].filter((sourceKey) => targets.get(sourceKey)).length;
+    const selectedCount = _miSelectedLegacyAssets(legacyRecoveryState).length;
     const duplicateCounts = _miDuplicateReviewCounts(allAssets);
     body.innerHTML = `
       <div class="pb-health-summary pb-recovery-summary">
@@ -1223,20 +1241,20 @@
         ${_miRenderCard(duplicateAnalysis ? duplicateCounts.conflicts : 0, duplicateAnalysis ? "Cross-play checksum conflicts" : "Duplicate analysis")}
         ${_miRenderCard(selectedCount, "Ready to recover")}
       </div>
-      <div class="pb-health-guidance">Every card is an archived Cloudflare image. Exact suggestions are preselected, but you can inspect the thumbnail and change or uncheck any mapping. Duplicate analysis hides an image only when its checksum is already attached to that same permanent play. If identical bytes belong to a different play, the card stays visible as a blocked cross-play conflict for review. A recovery copies confirmed bytes into the permanent team store; it never deletes the archive.</div>
+      <div class="pb-health-guidance">Every card is an archived Cloudflare image. Exact suggestions are preselected. Inspect the thumbnails and change or uncheck any available mapping. Duplicate analysis hides verified matches and extra archive copies. Conflicts stay visible with recovery disabled. Recovery copies confirmed bytes into the permanent team store and keeps the archive.</div>
       <div class="pb-recovery-toolbar">
         <button type="button" class="btn btn-sm" data-recovery-action="select-exact">Select exact suggestions</button>
         <button type="button" class="btn btn-sm btn-outline" data-recovery-action="clear-selection">Clear selection</button>
-        ${duplicateAnalysis ? `<button type="button" class="btn btn-sm" data-recovery-action="toggle-excluded">${showExcluded ? "Hide verified / duplicate copies" : `Show ${Math.max(0, allAssets.length - assets.length)} verified / duplicate copies`}</button>` : `<button type="button" class="btn btn-sm btn-primary" data-recovery-action="analyze-duplicates"${analyzingDuplicates ? " disabled" : ""}>${analyzingDuplicates ? "Analyzing archived bytes…" : "Analyze duplicate archived images"}</button>`}
+        ${duplicateAnalysis ? `<button type="button" class="btn btn-sm" data-recovery-action="toggle-excluded">${showExcluded ? "Hide verified / duplicate copies" : `Show ${Math.max(0, allAssets.length - assets.length)} verified / duplicate copies`}</button>` : `<button type="button" class="btn btn-sm btn-primary" data-recovery-action="analyze-duplicates"${analyzingDuplicates || recovering ? " disabled" : ""}>${analyzingDuplicates ? "Analyzing archived bytes…" : "Analyze duplicate archived images"}</button>`}
         <span>Showing ${assets.length ? start + 1 : 0}–${Math.min(start + LEGACY_RECOVERY_PAGE_SIZE, assets.length)} of ${assets.length}${duplicateAnalysis ? ` · ${Number(duplicateAnalysis?.counts?.uniqueGroups || 0)} unique byte groups` : ""}</span>
       </div>
-      ${duplicateAnalysisError ? `<div class="pb-health-empty">${_miEscape(duplicateAnalysisError)}</div>` : ""}
+      ${duplicateAnalysisError ? `<div class="pb-health-empty" role="alert">${_miEscape(duplicateAnalysisError)}</div>` : ""}
       <div class="pb-recovery-grid">
         ${pageItems.map((asset) => {
           const target = targets.get(asset.sourceKey) || "";
-          const blocked = Boolean(asset.verifiedCanonicalTarget || asset.checksumConflict || asset.targetContentMismatch || asset.duplicateArchiveCopy);
+          const blocked = _miLegacyRecoveryBlocked(asset);
           const isSelected = !blocked && selected.has(asset.sourceKey) && Boolean(target);
-          const query = targetQueries.get(asset.sourceKey) || "";
+          const query = blocked ? "" : targetQueries.get(asset.sourceKey) || "";
           const searchResults = query ? _miSearchRecoveryPlayCandidates(report, query) : { total: 0, items: [] };
           return `<article class="pb-recovery-card${asset.exact ? " is-exact" : ""}${asset.verifiedCanonicalTarget || asset.duplicateArchiveCopy ? " is-excluded" : ""}${asset.checksumConflict || asset.targetContentMismatch ? " is-conflict" : ""}">
             <img class="pb-recovery-preview" src="${_miEscape(_miLegacyPreviewUrl(asset.sourceKey))}" alt="Archived diagram preview" loading="lazy">
@@ -1245,7 +1263,7 @@
               <strong>${asset.exact ? "Exact archived match" : "Choose the correct play"}</strong>
               <code title="${_miEscape(asset.sourceKey)}">${_miEscape(asset.sourceKey)}</code>
               ${asset.verifiedCanonicalTarget ? `<div class="pb-recovery-duplicate-note is-canonical">Verified correct target: ${_miEscape(asset.canonicalLabels.join(" · ") || asset.canonicalMediaIds.join(" · "))}</div>` : asset.targetContentMismatch ? `<div class="pb-recovery-duplicate-note is-conflict">Target has a different current diagram · archive suggests ${_miEscape(asset.proposedLabel || asset.proposedMediaId)}</div>` : asset.checksumConflict ? `<div class="pb-recovery-duplicate-note is-conflict">Cross-play checksum conflict · bytes already belong to ${_miEscape(asset.canonicalLabels.join(" · ") || asset.canonicalMediaIds.join(" · "))}${asset.proposedLabel ? `, while this archive suggests ${_miEscape(asset.proposedLabel)}` : ""}</div>` : asset.duplicateArchiveCopy ? `<div class="pb-recovery-duplicate-note">Duplicate archive copy · grouped with ${asset.duplicateGroupSize} identical bytes</div>` : asset.duplicateGroupSize > 1 ? `<div class="pb-recovery-duplicate-note is-primary">Representative of ${asset.duplicateGroupSize} identical archive copies</div>` : ""}
-              <label class="pb-recovery-search"><span>Search plays</span><input type="search" data-recovery-target-search="${_miEscape(asset.sourceKey)}" value="${_miEscape(query)}" placeholder="Type a play name or partial call…" autocomplete="off" aria-label="Search plays for this archived diagram"></label>
+              <label class="pb-recovery-search"><span>Search plays</span><input type="search" data-recovery-target-search="${_miEscape(asset.sourceKey)}" value="${_miEscape(query)}" placeholder="Type a play name or partial call…" autocomplete="off" aria-label="Search plays for this archived diagram"${blocked ? " disabled" : ""}></label>
               ${query ? `<div class="pb-recovery-search-results" role="listbox" aria-label="Play search results">
                 <span>${searchResults.total ? `${searchResults.total} fuzzy match${searchResults.total === 1 ? "" : "es"} · all results shown` : "No matching plays"}</span>
                 ${searchResults.items.map((item) => `<button type="button" role="option" data-recovery-action="choose-target" data-recovery-source-key="${_miEscape(asset.sourceKey)}" data-recovery-media-id="${_miEscape(item.mediaId)}"><strong>${_miEscape(item.label)}</strong>${item.metadata.length ? `<small>${_miEscape(item.metadata.slice(0, 5).join(" · "))}</small>` : ""}</button>`).join("")}
@@ -1254,7 +1272,7 @@
                 <option value="">Keep archived / do not map yet</option>
                 ${_miRecoveryPlayOptions(report, target)}
               </select>
-              <small>${asset.verifiedCanonicalTarget ? "This checksum is verified on the same proposed permanent play, so no recovery is needed." : asset.targetContentMismatch ? "The archive and this play’s current canonical diagram have different bytes. It remains visible for comparison, but automatic recovery is disabled." : asset.checksumConflict ? "Automatic recovery is disabled: identical bytes on a different play are evidence to review, not proof that this play should receive them." : asset.duplicateArchiveCopy ? "Shown for inspection only. Use the representative archive copy if this image is the correct one." : `${asset.exact ? `Suggested: ${_miEscape(asset.proposedLabel)}` : "No safe automatic match was found."} ${query ? "Search uses call, formation, tags, back, motion, protection, base call, one word, situation, and defensive metadata." : ""}`}</small>
+              <small>${asset.verifiedCanonicalTarget ? "This checksum is verified on the same proposed permanent play, so no recovery is needed." : asset.targetContentMismatch ? "The archive and this play’s current canonical diagram have different bytes. The card is available for comparison and recovery is disabled." : asset.checksumConflict ? "Recovery is disabled because these bytes already belong to a different play." : asset.duplicateArchiveCopy ? "Shown for inspection only. Use the representative archive copy if this image is the correct one." : `${asset.exact ? `Suggested: ${_miEscape(asset.proposedLabel)}` : "No safe automatic match was found."} ${query ? "Search uses call, formation, tags, back, motion, protection, base call, one word, situation, and defensive metadata." : ""}`}</small>
             </div>
           </article>`;
         }).join("") || `<div class="pb-health-empty">No unrecovered archived diagrams were found.</div>`}
@@ -1265,7 +1283,11 @@
         <button type="button" class="btn btn-sm" data-recovery-action="next"${legacyRecoveryState.page >= totalPages - 1 ? " disabled" : ""}>Next →</button>
       </div>`;
     const promote = document.getElementById("legacyDiagramRecoveryPromoteBtn");
-    if (promote) promote.textContent = selectedCount ? `Recover ${selectedCount} confirmed diagram${selectedCount === 1 ? "" : "s"}` : "Recover selected diagrams";
+    if (promote) {
+      promote.disabled = analyzingDuplicates || recovering;
+      if (recovering) promote.textContent = "Verifying archived diagrams…";
+      else promote.textContent = selectedCount ? `Recover ${selectedCount} confirmed diagram${selectedCount === 1 ? "" : "s"}` : "Recover selected diagrams";
+    }
     const status = document.getElementById("legacyDiagramRecoveryStatus");
     if (status) status.textContent = selectedCount ? `${selectedCount} confirmed mapping${selectedCount === 1 ? "" : "s"} ready.` : "Select a diagram and its correct play to recover it.";
     if (focusSelector) {
@@ -1277,7 +1299,7 @@
   function _miBindLegacyRecoveryWizard(overlay) {
     overlay.addEventListener("input", (event) => {
       const sourceKey = event.target?.dataset?.recoveryTargetSearch;
-      if (!sourceKey || !legacyRecoveryState) return;
+      if (!sourceKey || !_miLegacyRecoveryTargetAvailable(sourceKey)) return;
       legacyRecoveryState.targetQueries.set(sourceKey, event.target.value || "");
       const cursor = event.target.selectionStart;
       _miRenderLegacyRecoveryWizard();
@@ -1291,7 +1313,7 @@
     });
     overlay.addEventListener("change", (event) => {
       const sourceKey = event.target?.dataset?.recoverySelect || event.target?.dataset?.recoveryTarget;
-      if (!sourceKey || !legacyRecoveryState) return;
+      if (!sourceKey || !_miLegacyRecoveryTargetAvailable(sourceKey)) return;
       if (event.target.dataset.recoverySelect) {
         if (event.target.checked && legacyRecoveryState.targets.get(sourceKey)) legacyRecoveryState.selected.add(sourceKey);
         else legacyRecoveryState.selected.delete(sourceKey);
@@ -1311,7 +1333,7 @@
         const button = event.target.closest("[data-recovery-action]");
         const sourceKey = String(button?.dataset?.recoverySourceKey || "");
         const mediaId = String(button?.dataset?.recoveryMediaId || "");
-        if (!sourceKey || !mediaId) return;
+        if (!sourceKey || !mediaId || !_miLegacyRecoveryTargetAvailable(sourceKey)) return;
         legacyRecoveryState.targets.set(sourceKey, mediaId);
         legacyRecoveryState.targetQueries.delete(sourceKey);
         legacyRecoveryState.selected.add(sourceKey);
@@ -1330,7 +1352,7 @@
       if (action === "next") legacyRecoveryState.page += 1;
       if (action === "clear-selection") legacyRecoveryState.selected.clear();
       if (action === "select-exact") {
-        legacyRecoveryState.assets.filter((asset) => asset.exact && !asset.verifiedCanonicalTarget && !asset.checksumConflict && !asset.targetContentMismatch && !asset.duplicateArchiveCopy && legacyRecoveryState.targets.get(asset.sourceKey))
+        legacyRecoveryState.assets.filter((asset) => asset.exact && !_miLegacyRecoveryBlocked(asset) && legacyRecoveryState.targets.get(asset.sourceKey))
           .forEach((asset) => legacyRecoveryState.selected.add(asset.sourceKey));
       }
       _miRenderLegacyRecoveryWizard(`[data-recovery-action="${action}"]:not(:disabled)`);
@@ -1363,6 +1385,7 @@
       duplicateAnalysis: null,
       duplicateAnalysisError: "",
       analyzingDuplicates: false,
+      recovering: false,
       showExcluded: false,
       page: 0,
     };
@@ -1388,9 +1411,8 @@
 
   window.recoverSelectedLegacyDiagrams = async function () {
     const state = legacyRecoveryState;
-    if (!state || (typeof isAdminUser === "function" && !isAdminUser())) return;
-    const selectedItems = state.assets
-      .filter((asset) => state.selected.has(asset.sourceKey) && state.targets.get(asset.sourceKey))
+    if (!state || state.analyzingDuplicates || state.recovering || (typeof isAdminUser === "function" && !isAdminUser())) return;
+    const selectedItems = _miSelectedLegacyAssets(state)
       .map((asset) => ({ sourceKey: asset.sourceKey, mediaId: state.targets.get(asset.sourceKey) }));
     if (!selectedItems.length) {
       if (typeof showToast === "function") showToast("Select at least one confirmed diagram mapping first.", { type: "warning" });
@@ -1399,9 +1421,9 @@
     const proceed = typeof showConfirm === "function"
       ? await showConfirm(`Recover ${selectedItems.length} confirmed diagram${selectedItems.length === 1 ? "" : "s"}? Each archived image will be checksum-verified and copied into canonical Cloudflare storage. The archived originals remain untouched.`, { title: "Recover Diagrams", icon: "🗂️", confirmText: "Recover", cancelText: "Review" })
       : true;
-    if (!proceed || state !== legacyRecoveryState) return;
-    const button = document.getElementById("legacyDiagramRecoveryPromoteBtn");
-    if (button) { button.disabled = true; button.textContent = "Verifying archived diagrams…"; }
+    if (!proceed || state !== legacyRecoveryState || state.analyzingDuplicates || state.recovering) return;
+    state.recovering = true;
+    _miRenderLegacyRecoveryWizard();
     try {
       const items = [];
       for (const item of selectedItems) {
@@ -1430,7 +1452,12 @@
       }
     } catch (err) {
       if (typeof showToast === "function") showToast(err?.message || "Diagram recovery could not be completed.", { type: "error" });
-      if (button) { button.disabled = false; button.textContent = "Recover selected diagrams"; }
+    } finally {
+      if (state === legacyRecoveryState) {
+        state.recovering = false;
+        _miRenderLegacyRecoveryWizard();
+        focusLayerElement(document.getElementById("legacyDiagramRecoveryPromoteBtn"));
+      }
     }
   };
 

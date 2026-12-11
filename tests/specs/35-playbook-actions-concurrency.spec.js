@@ -1,8 +1,9 @@
 const { test, expect } = require("@playwright/test");
 const { login, dismissFirstUse, goToTab } = require("./helpers");
 
-test.beforeEach(async ({ page }) => {
+test.beforeEach(async ({ page }, testInfo) => {
   test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Requires isolated local storage.");
+  test.skip(testInfo.tags.includes("@chromium-desktop") && testInfo.project.name !== "chromium-desktop", "Requires the desktop Playbook.");
   await login(page, { role: "coach", username: "coach" });
   await dismissFirstUse(page);
   await goToTab(page, "playbook");
@@ -13,8 +14,7 @@ test.beforeEach(async ({ page }) => {
   });
 });
 
-test("desktop collections keep keyboard focus through nested delete and dismissal", async ({ page }, testInfo) => {
-  test.skip(testInfo.project.name !== "chromium-desktop", "Requires the desktop shell.");
+test("desktop collections keep keyboard focus through nested delete and dismissal", { tag: "@chromium-desktop" }, async ({ page }) => {
   const filters = page.locator("#pbFilterToggleBtn");
   await filters.click();
   const drawer = page.locator("#pbFilterDrawer");
@@ -428,8 +428,7 @@ test("column changes survive restoration and reset removes the preference", asyn
   }))).toEqual({ stored: null, visible: true });
 });
 
-test("optional playbook columns support keyboard entry, sorting, and legacy preferences", async ({ page }, testInfo) => {
-  test.skip(testInfo.project.name !== "chromium-desktop", "Requires the desktop Playbook table.");
+test("optional playbook columns support keyboard entry, sorting, and legacy preferences", { tag: "@chromium-desktop" }, async ({ page }) => {
   await page.evaluate(() => {
     plays = [
       { id: "a", play: "Alpha", personnel: "21", keyPlayer1: "X", keyPlayerName1: "Kai", notes: "Read <Mike>" },

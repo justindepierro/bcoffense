@@ -80,6 +80,7 @@ const SPLIT_BY_PROJECT_SPECS = [
   "specs/35-pending-workspace-ledger.spec.js",
   "specs/35-playbook-key-player-roster.spec.js",
   "specs/34-formatting-and-callsheet-switch.spec.js",
+  "specs/41-team-stream.spec.js",
   "specs/35-playbook-actions-concurrency.spec.js",
 ];
 
@@ -95,8 +96,9 @@ function readPartition(args) {
 
 function buildSmokeRuns(partition) {
   // Distribute the four Call Sheet shards and both workspace ledger
-  // orientations to different runners first, then round-robin the other
-  // batches. Every partition uses the same plan as the full local run.
+  // orientations first. The Bulletin Board orientations land with the
+  // ledgers, freeing the formatter and Call Sheet partitions from that job.
+  // Every partition uses the same plan as the full local run.
   const slowSpecs = [CALL_SHEET_SPEC, ...SPLIT_BY_PROJECT_SPECS].filter((spec) => REQUIRED_SPECS.includes(spec));
   const orderedSpecs = [...slowSpecs, ...REQUIRED_SPECS.filter((spec) => !slowSpecs.includes(spec))];
   const runs = orderedSpecs.flatMap((spec) => {

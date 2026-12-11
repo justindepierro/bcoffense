@@ -284,7 +284,7 @@ process.exit(tests.some((t) => t.failing) || (mode === "crash" && targets.some((
     return { out, invocations, flakeLog, all: out.stdout + out.stderr };
   };
 
-  const expectedBatches = 34;
+  const expectedBatches = 35;
   let launched = launch("pass");
   assert.equal(launched.out.status, 0, launched.all);
   assert.equal(launched.invocations.length, expectedBatches, "a clean run runs every batch exactly once");
@@ -311,6 +311,14 @@ process.exit(tests.some((t) => t.failing) || (mode === "crash" && targets.some((
   ]);
   assert(callSheetShards.every(({ args }) => args.includes("--fully-parallel") && acrossProjects.every((project) => args.includes(project))),
     "Call Sheet shards partition tests across both iPad projects");
+  const bulletinFile = "specs/41-team-stream.spec.js";
+  const bulletinPartitions = partitions.filter(({ invocations }) => invocations.some(({ args }) => args.includes(bulletinFile)));
+  assert.equal(bulletinPartitions.length, 2, "each Bulletin Board orientation uses a different CI runner");
+  const bulletinBatches = fullRun.filter(({ args }) => args.includes(bulletinFile));
+  assert.deepEqual(bulletinBatches.map(({ args }) => args.filter((arg) => arg.startsWith("--project="))).sort(),
+    acrossProjects.map((project) => [project]).sort(), "each Bulletin Board batch covers exactly one iPad project");
+  assert(bulletinPartitions.every(({ invocations }) => !invocations.some(({ args }) => args.includes(heavyBatchFiles[0]))),
+    "the long Bulletin Board batches stay off Call Sheet shard runners");
 
   for (const args of [["--partition=0/6"], ["--partition=7/6"], ["--partition=1/5"], ["--partition=1/6", "--partition=2/6"], ["--grep=anything"]]) {
     const invalid = launch("pass", ...args);

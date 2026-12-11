@@ -42,6 +42,9 @@ Use `npm run test:e2e:local -- specs/<file>.spec.js` for the loopback browser ru
   - [x] Open managed Player Accounts through Header Players and More, and open Legacy Diagram Recovery from the admin Playbook Analytics report.
   - [x] Exercise both Vision toggle routes, Playbook row Readiness, Swipe View Details, and the Media Inventory route from a partial publish receipt.
   - [x] Open the Saved Scripts publish-status cards from Workspace Tools and Field Load. Exercise the compact Play Discussion reaction and reply overlays and their wider alternatives.
+  - [x] Open duplicate analysis, excluded copies, and both manual target selectors in Legacy Diagram Recovery.
+  - [x] Open Diagram Health from compact Playbook Actions. Record the coach's review route, the admin's recovery control, and the standard desktop and player availability.
+  - [x] Enable grading through Settings. Open Readiness from the Play Editor and Swipe View Coaches and Minimum.
   - [ ] Confirm reachability of the remaining source-only candidates and alternate role and data states.
 - [ ] **05. Record control coverage.** Track alternate entry points, role restrictions, visible and disabled states, and outcomes using the evidence fields above.
   - [x] Record the Script More Tools, Cloud Script History Restore, and advanced print outcomes exercised in batch 34.
@@ -55,6 +58,9 @@ Use `npm run test:e2e:local -- specs/<file>.spec.js` for the loopback browser ru
   - [x] Record rep-weighted Picture counts, exact Readiness changes, Details for the selected play and role, and the committed publish receipt and missing diagram.
   - [x] Verify the Call Sheet note and approved personnel both persist when the next paint is delayed, and preserve the exact pending announcement intent through managed and staff startup.
   - [x] Record empty and populated Saved Scripts status, exact active player release records, compact reaction selection, and the reply Cancel, Discard, and submit outcomes.
+  - [x] Verify duplicate analysis preserves selection on failure and retry. Record the exact recovery mapping, blocked checksum conflict, and canceled write.
+  - [x] Verify Diagram Health counts, Edit for the chosen duplicate call, and exact recovery upload scope. Escape and Cancel restore Playbook Actions focus.
+  - [x] Verify editor Readiness opens the correct Script row or direct Log a Rep. Check exact Swipe View scores and Undo, keyboard return, and full coach visibility.
   - [ ] Map the remaining inventory entries to verified outcomes or explicit gaps.
 - [x] **06. Establish the automated baseline.** Run quick checks, the static UI audit, and focused local desktop browser specs. Record results with the tested commit.
 - [x] **07. Capture visual baselines.** Capture representative tabs, layers, and populated, empty, selected, and error states with deterministic fixtures.
@@ -198,6 +204,8 @@ Use `npm run test:e2e:local -- specs/<file>.spec.js` for the loopback browser ru
   - [x] Retest Vision Pulse totals and role visibility, Readiness History focus and exact edits, Swipe View Details dismissal and scroll, and the publish status guidance in both desktop engines.
   - [x] Retest the formatter before the next paint in both desktop engines and iPad orientations. Replay the v1 announcement ledger check through both startup roles in iPad WebKit.
   - [x] Retest the four Saved Scripts statuses and both compact discussion overlays in Chromium and desktop WebKit. Verify the exact active practice in the release projection.
+  - [x] Confirm Collections and Columns still pass in desktop Chromium and skip before sign-in in both iPad orientations. Verify the Linux Bulletin Board partitions cover both orientations on separate runners.
+  - [x] Retest archive recovery, compact Diagram Health, and Readiness in both desktop engines. Verify the rendered WebKit Playbook table after reload and use real pointer actions on the Swipe View Readiness layers.
   - [ ] Reconcile the remaining unverified inventory variants and link their outcomes.
 
 ## Pinned visual baseline
@@ -763,6 +771,17 @@ Use the log for scope, evidence, and confirmed defects. Prioritize data loss, wr
 | 04–05, 41–42, 77–78, 100 | Empty coach Saved Scripts shows all four publish-status cards. The populated fixture reports two confirmed active practices and two configured quiz sources. Diagrams and Clips show the last receipts. Pending, coach-only, period-only, and archived practices do not inflate the player count. The release projector does not let a newer archived copy replace an active one. A period-only practice asks the coach to add plays. A confirmed loopback retry updates the count from zero to one. See [Saved Scripts status](tests/specs/157-desktop-publish-status.spec.js) and [release projection](tests/player-release-contract.test.mjs). |
 | 04–05, 20, 24, 76, 82, 84, 100 | The compact reaction and reply backdrops sit above the presentation and return focus to the right trigger. Reaction arrows skip collapsed choices, labels fit, and the selected post receives the exact reaction. Keep Writing preserves the draft and Discard clears it without a write. The reply fields stay visible on immediate reopen in WebKit. A submitted reply updates only its selected thread. Wider inline replies and player role restrictions also passed. See [Compact Play Discussion](tests/specs/158-desktop-compact-discussion.spec.js). |
 | 04–05, 97, 100 | Remaining evidence includes alternate role and data states and live invitation receipt. The physical 4×6 duplex test remains deferred. See `.gate-artifacts/desktop-audit/batch-forty-one-control-evidence/`. |
+
+### Forty-second fix batch
+
+| Point | Fix and verification |
+| --- | --- |
+| 06, 24, 27, 31, 100 | Desktop-only Collections and Columns skip before login on iPad. Four earlier skipped traces navigated to the workspace. Four updated traces made zero navigations. The desktop cases passed, and the adjacent restore case passed in Chromium and both iPad orientations. The Linux plan runs one Bulletin Board orientation per runner and keeps both off Call Sheet shard runners. The launcher contract verifies the complete 35-batch plan. See [Playbook controls](tests/specs/35-playbook-actions-concurrency.spec.js) and [launcher contract](tests/release-gate-parallel-contract.test.mjs). |
+| 04–05, 20–23, 33, 90, 100 | Legacy Diagram Recovery preserves the exact suggestion during duplicate analysis and clears the inline error on retry. Search, the native target dropdown, and the recovery request enforce the same exclusion rules. Review cancels without checksumming or writing. Confirm recovers exactly the eligible archive to the manually selected play. Both desktop engines verified the checksum, target, and receipt. See [legacy recovery checks](tests/specs/151-desktop-legacy-diagram-recovery.spec.js). |
+| 04–05, 10, 20, 24, 29, 75, 90, 100 | Compact Playbook Diagram Health reports one ready, one missing, two needing reattach, and two unsafe keys in the fixture. Edit opens the second Twin Wheel, Escape returns to Actions, and Cancel sends no upload. Admin All Local verifies the exact eligible play and checksum through one repair request. Ambiguous and orphaned keys stay local. The full coach can review without recovery upload, while the normal-width desktop and player fixtures omit the compact launcher. See [Diagram Health checks](tests/specs/159-desktop-diagram-health.spec.js). |
+| 04–05, 10, 15, 20, 24, 28–29, 38, 76, 100 | The admin Settings toggle enables Play Editor Readiness. Matching plays open the exact Script row widget, including from Basic mode. A play outside the Script opens Log a Rep and saves only against that play. Full coaches have no grading controls. Swipe View Coaches and Minimum keep the exact score and trigger focused. History, Save, and Undo work above the presentation in native and in-app fullscreen. The wide WebKit Playbook table renders its rows after reload. See [Readiness checks](tests/specs/153-desktop-play-readiness.spec.js). |
+| 18, 24, 76, 100 | PageDown finishes scrolling the focused Swipe View Details drawer on the current play. ArrowRight shows the next play with its details at the top and leaves the main presentation scroll unchanged. Chromium and desktop WebKit each passed three repetitions of both the coach and player cases. See [Swipe View Details checks](tests/specs/154-desktop-swipe-details.spec.js). |
+| 04–05, 97, 100 | Remaining named controls include Account Security password change, custom Script period colors, and player practice alert actions. Live invitation receipt remains open. The physical 4×6 duplex test remains deferred. See `.gate-artifacts/desktop-audit/batch-forty-two-control-evidence/`. |
 
 ### Open desktop findings
 

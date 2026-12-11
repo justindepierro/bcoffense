@@ -944,12 +944,14 @@ function _populateEditorForm(play, isNew, options = {}) {
   const icon = document.getElementById("playEditorIcon");
   const deleteBtn = document.getElementById("playEditorDeleteBtn");
   const saveAddAnotherBtn = document.getElementById("playEditorSaveAddAnotherBtn");
+  const readinessBtn = document.getElementById("playEditorReadinessBtn");
   const phoneEditor = document.body.classList.contains("is-phone-screen");
 
   title.textContent = isNew ? "New Play" : "Edit Play";
   icon.innerHTML = communicationIcon(isNew ? "plus" : "pencil");
   deleteBtn.style.display = isNew ? "none" : "";
   if (saveAddAnotherBtn) saveAddAnotherBtn.style.display = isNew ? "" : "none";
+  if (readinessBtn) readinessBtn.hidden = isNew || !isPlayReadinessCoachRole();
 
   const posEl = document.getElementById("playEditorPos");
   const prevBtn = document.getElementById("playEditorPrev");
@@ -1785,31 +1787,30 @@ function openPlayEditorForPlay(play, options = {}) {
   _populateEditorForm(canonicalPlay, false, options);
 }
 
-// From inside the play editor — jump to script readiness panel for this play
+// Open a practice widget when available, otherwise log directly against the play.
 function openReadinessFromPlayEditor() {
-  if (_playEditorSaving || _playEditorWaitForMedia()) return;
+  if (!isPlayReadinessCoachRole() || _playEditorSaving || _playEditorWaitForMedia()) return;
   if (_playEditorHasUnsavedChanges()) {
     showToast("Save your play edits before opening readiness.", { type: "warning", duration: 5000 });
     return;
   }
   const play = _editingMasterIdx >= 0 ? plays[_editingMasterIdx] : null;
   if (!play) return;
-  const scriptIdx = Array.isArray(script)
-    ? script.findIndex((sp) => !sp.isSeparator && samePlayRef(sp, play))
-    : -1;
-  closePlayEditor();
-  if (scriptIdx >= 0 && typeof toggleScriptReadinessPanel === "function") {
-    if (currentActiveTab !== "script" && typeof showTab === "function") showTab("script");
-    setTimeout(() => {
-      toggleScriptReadinessPanel(scriptIdx);
-      const _si = document.querySelector(`.script-item[data-idx="${scriptIdx}"]`);
-      if (_si) scrollElementWithinPanel(_si, { block: "center", behavior: "smooth" });
-    }, 150);
-  } else if (typeof openPlayReadinessRepModalForPlay === "function") {
-    openPlayReadinessRepModalForPlay(play, { source: "editor" });
-  } else {
-    showToast("This play isn\u2019t in the script yet", { duration: 2500 });
+  const trigger = getActiveLayerState()?.returnFocus;
+  const scriptPlay = script[_editingScriptNavIndexes[_editingScriptNavPosition]];
+  const scriptIdx = scriptPlay && samePlayRef(scriptPlay, play)
+    ? script.indexOf(scriptPlay)
+    : script.findIndex((candidate) => !candidate.isSeparator && samePlayRef(candidate, play));
+  closePlayEditor({ returnFocus: false });
+  if (scriptIdx >= 0 && getScriptControlsMode() !== "field") {
+    if (currentActiveTab !== "script") showTab("script");
+    const item = openScriptReadinessPanel(scriptIdx);
+    if (item) {
+      scrollElementWithinPanel(item, { block: "center", behavior: "smooth" });
+      return;
+    }
   }
+  openPlayReadinessLogModalForPlay(play, { source: "editor", trigger });
 }
 
 function togglePlaybookGamePlan(filteredIdx) {
