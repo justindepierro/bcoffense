@@ -2,14 +2,18 @@ const { test, expect } = require("@playwright/test");
 const { readFile } = require("node:fs/promises");
 const { login, dismissFirstUse, goToTab } = require("./helpers");
 
-test.beforeEach(async ({ page }) => {
+test.beforeEach(async ({ page }, testInfo) => {
+  const project = testInfo.project.name;
+  test.skip(testInfo.tags.includes("@chromium-desktop") && project !== "chromium-desktop", "Requires the Chromium desktop project.");
+  test.skip(testInfo.tags.includes("@desktop") && !["chromium-desktop", "desktop-webkit"].includes(project), "Requires a desktop project.");
+  test.skip(testInfo.tags.includes("@iphone") && project !== "iphone", "Requires the iPhone project.");
   await login(page, { role: "coach", username: "coach" });
   await dismissFirstUse(page);
   await goToTab(page, "callsheet");
 });
 
-test("desktop WebKit category headers and controls retain layout after a reload", async ({ playwright }, testInfo) => {
-  test.skip(testInfo.project.name !== "chromium-desktop" || process.env.BCOFFENSE_E2E_LOCAL !== "1", "Local desktop WebKit regression.");
+test("desktop WebKit category headers and controls retain layout after a reload", { tag: "@chromium-desktop" }, async ({ playwright }) => {
+  test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Local desktop WebKit regression.");
   const browser = await playwright.webkit.launch();
   try {
     const page = await browser.newPage({ viewport: { width: 1179, height: 780 } });
@@ -38,8 +42,7 @@ test("desktop WebKit category headers and controls retain layout after a reload"
   }
 });
 
-test("category actions work with a keyboard and preserve collapse state", async ({ page }, testInfo) => {
-  test.skip(testInfo.project.name !== "chromium-desktop", "Desktop category grid.");
+test("category actions work with a keyboard and preserve collapse state", { tag: "@chromium-desktop" }, async ({ page }) => {
   const category = page.locator('.callsheet-category[data-category="2nd-medium"]');
   const collapse = category.locator('[data-action="toggleCategoryCollapse"]');
   await collapse.focus();
@@ -185,8 +188,8 @@ test("picker duplicates retain their category badges with approved personnel var
   await expect(badges).toHaveText(["×2", "×2"]);
 });
 
-test("the Call Sheet picker offers the linked Wristband's effective personnel and formation", async ({ page }, testInfo) => {
-  test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1" || !["chromium-desktop", "desktop-webkit"].includes(testInfo.project.name), "Uses a disposable desktop picker.");
+test("the Call Sheet picker offers the linked Wristband's effective personnel and formation", { tag: "@desktop" }, async ({ page }, testInfo) => {
+  test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Uses a disposable desktop picker.");
   await page.evaluate(async () => {
     plays = [
       {
@@ -325,8 +328,7 @@ const callSheetNumberedWristband = {
 };
 
 for (const [numberStyle, expectedNumber] of [["letters", "B11"], [undefined, "51"]]) {
-  test(`the Call Sheet picker and print retain saved wristband number #${expectedNumber}`, async ({ page }, testInfo) => {
-    test.skip(testInfo.project.name !== "chromium-desktop", "Desktop Call Sheet toolbar.");
+  test(`the Call Sheet picker and print retain saved wristband number #${expectedNumber}`, { tag: "@chromium-desktop" }, async ({ page }) => {
     await page.evaluate((wristband) => {
       storageManager.set(STORAGE_KEYS.SAVED_WRISTBANDS, [wristband]);
     }, { ...callSheetNumberedWristband, numberStyle });
@@ -3127,8 +3129,7 @@ test("save failures remain visible after cell, sort, and layout actions", async 
   expect(result.pending).toBe(false);
 });
 
-test("phone category menu edits name and note and saves them", async ({ page }, testInfo) => {
-  test.skip(testInfo.project.name !== "iphone", "Phone category cards.");
+test("phone category menu edits name and note and saves them", { tag: "@iphone" }, async ({ page }) => {
   const category = page.locator('.cs-mobile-situation-card[data-category="2nd-medium"]');
   await category.locator('[data-action="openCategoryMenu"]').click();
   await page.locator('.cs-context-menu [data-action="editCategoryName"]').click();

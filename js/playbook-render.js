@@ -1127,7 +1127,7 @@ function renderPlayerPlaybookSummary({ searchTerm = "", filteredCount = 0, curre
     `${filteredCount} showing`,
     diagramsChecking
       ? (_playbookMediaFilterRetryRequired ? "Diagram check unavailable" : "Checking diagrams…")
-      : `${diagramCount} diagrams ready`,
+      : `${diagramCount} diagram${diagramCount === 1 ? "" : "s"} ready`,
     `${notesCount} coach notes`,
     loadedScriptStats
       ? `${loadedScriptStats.playCount} practice plays loaded`

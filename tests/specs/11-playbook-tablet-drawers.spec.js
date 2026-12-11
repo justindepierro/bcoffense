@@ -29,7 +29,7 @@ test.describe("Playbook tablet drawers", () => {
 
     for (const viewport of TABLET_LANDSCAPE_VIEWPORTS) {
       await page.setViewportSize(viewport);
-      await page.waitForTimeout(180);
+      await expect(page.locator("body")).toHaveAttribute("data-shell-width", String(viewport.width));
       await goToTab(page, "playbook");
 
       const toggle = page.locator("#pbFilterToggleBtn");
@@ -38,7 +38,10 @@ test.describe("Playbook tablet drawers", () => {
       await expect(toggle).toBeVisible();
       await toggle.click();
       await expect(drawer).toBeVisible();
-      await page.waitForTimeout(260);
+      await expect(toggle).toHaveAttribute("aria-expanded", "true");
+      await expect.poll(() => drawer.evaluate((element) => element.getBoundingClientRect().right - window.innerWidth), {
+        message: "The open filter drawer clears its offscreen position",
+      }).toBeLessThanOrEqual(0);
 
       const geometry = await page.evaluate(() => {
         const body = document.body;

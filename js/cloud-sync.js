@@ -3268,6 +3268,7 @@
       });
       return false;
     }
+    const focusedTrigger = document.querySelector('[data-cloud-sync-action="rebuild-release"]:focus');
     let requestStarted = false;
     let busy = false;
     try {
@@ -3276,6 +3277,7 @@
         assertWorkspaceAuthContext(authContext);
         setCloudSyncBusy(true);
         busy = true;
+        document.querySelector(".toast[data-rebuild-release-error]")?.remove();
         updateCloudSyncModalStatus("Rebuilding the player release from recovery data...", "info");
         requestStarted = true;
         const response = await workspaceFetchWithTimeout("/admin/player-release", {
@@ -3320,11 +3322,20 @@
         return false;
       }
       if (err?.code === "BC_WORKSPACE_AUTH_CONTEXT_CHANGED") return false;
-      updateCloudSyncModalStatus(err.message || "Player release rebuild failed.", "error");
-      showToast(err.message || "Player release rebuild failed.", { type: "error", duration: 5000 });
+      const message = err.message || "Player release rebuild failed.";
+      const previousToast = document.querySelector(".toast");
+      updateCloudSyncModalStatus(message, "error");
+      const toast = showToast(message, { type: "error", duration: 5000 });
+      if (toast?.dataset && toast !== previousToast) toast.dataset.rebuildReleaseError = "true";
       return false;
     } finally {
-      if (busy) setCloudSyncBusy(false);
+      if (busy) {
+        setCloudSyncBusy(false);
+        if (focusedTrigger?.isConnected && document.activeElement === document.body &&
+            isWorkspaceAuthContextCurrent(authContext) && getActiveLayerState()?.id === "cloudSyncOverlay") {
+          focusLayerElement(focusedTrigger);
+        }
+      }
     }
   }
 

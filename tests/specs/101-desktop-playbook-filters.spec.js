@@ -1,4 +1,4 @@
-const { test, expect } = require("@playwright/test");
+const { test: baseTest, expect } = require("@playwright/test");
 const { assertNoHorizontalOverflow, dismissFirstUse, goToTab, login } = require("./helpers");
 
 const calls = [
@@ -24,18 +24,28 @@ const [variant, base, scout, tagged] = calls;
 const names = calls.map((call) => call.play);
 const opponent = "Audit Opponent";
 
+const test = baseTest.extend({
+  failInitialDiagramCheck: [false, { option: true }],
+  diagramManifests: async ({ failInitialDiagramCheck }, use) => {
+    await use({ available: !failInitialDiagramCheck, batches: [] });
+  },
+});
+
 test.use({ serviceWorkers: "block", viewport: { width: 1440, height: 900 } });
 
-test.beforeEach(async ({ page }, info) => {
+test.beforeEach(async ({ page, diagramManifests }, info) => {
   test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1" || !["chromium-desktop", "desktop-webkit"].includes(info.project.name),
     "Uses disposable local Playbook, Game Plan, and media fixtures.");
   const hasDiagram = new Set([`play:${variant.id}`, `play:${base.id}`]);
   const manifest = (sig) => ({ ok: true, sig, published: hasDiagram.has(sig), available: hasDiagram.has(sig), version: "audit", contentType: "image/png" });
   await page.route((url) => url.pathname === "/images/batch-manifest", (route) => {
     const { sigs } = route.request().postDataJSON();
+    diagramManifests.batches.push({ sigs, available: diagramManifests.available });
+    if (!diagramManifests.available) return route.fulfill({ status: 503, json: { ok: false } });
     return route.fulfill({ json: { ok: true, manifests: Object.fromEntries(sigs.map((sig) => [sig, manifest(sig)])) } });
   });
   await page.route((url) => url.pathname === "/images/manifest", (route) => {
+    if (!diagramManifests.available) return route.fulfill({ status: 503, json: { ok: false } });
     return route.fulfill({ json: manifest(new URL(route.request().url()).searchParams.get("sig")) });
   });
   await page.route((url) => url.pathname === "/clips/sigs", (route) => route.fulfill({
@@ -231,6 +241,40 @@ test("Combining diagram and clip filters preserves the active chip state and cle
   await expectCalls(page, names);
   await expect(noDiagram).toHaveAttribute("aria-pressed", "false");
   await expect(clips).toHaveAttribute("aria-pressed", "false");
+});
+
+test.describe("with an unavailable diagram manifest", () => {
+  test.use({ failInitialDiagramCheck: true });
+
+  for (const [label, restoredRows] of [
+    ["Has Diagram", [variant.play, base.play]],
+    ["No Diagram", [scout.play, tagged.play]],
+  ]) {
+    test(`Coach ${label} retries from its failure pill and keeps the filter focused`, async ({ page, diagramManifests }, info) => {
+      await openFilters(page);
+      const chip = drawer(page).getByRole("button", { name: label, exact: true });
+      const failure = drawer(page).locator(".pb-pill").filter({ hasText: "Diagram check unavailable" });
+      const retry = failure.getByRole("button", { name: "Retry", exact: true });
+      const sigs = calls.map(({ id }) => `play:${id}`);
+      await chip.press("Enter");
+      await expect(retry).toBeVisible();
+      await expectCalls(page, names);
+      await expect(chip).toHaveAttribute("aria-pressed", "true");
+      expect(diagramManifests.batches).toContainEqual({ sigs, available: false });
+      await page.screenshot({ path: info.outputPath("coach-diagrams-retry.png"), animations: "disabled", scale: "css" });
+
+      diagramManifests.available = true;
+      await retry.press("Enter");
+      await expect(failure).toHaveCount(0);
+      await expectCalls(page, restoredRows);
+      await expect(chip).toHaveAttribute("aria-pressed", "true");
+      await expect(chip).toBeFocused();
+      const recoveredBatches = diagramManifests.batches.filter(({ available }) => available);
+      expect(recoveredBatches.length).toBeGreaterThan(0);
+      for (const batch of recoveredBatches) expect(batch.sigs).toEqual(sigs);
+      await page.screenshot({ path: info.outputPath("coach-diagrams-recovered.png"), animations: "disabled", scale: "css" });
+    });
+  }
 });
 
 test("Short desktop lets the last advanced filter clear without leaving a stale indicator", async ({ page }, info) => {

@@ -378,6 +378,105 @@ for (const explicitLibrary of [false, true]) {
   });
 }
 
+test("Rebuild player release reports the exact retry result through Recovery", async ({ page }, info) => {
+  const workspace = await installWorkspace(page);
+  const held = [deferred(), deferred()];
+  const attempts = [];
+  const rejected = "Fixture could not rebuild the player release";
+  const receipt = { teamId, revision: publishedRelease, scriptCount: 2, diagramCount: 3 };
+  await page.route("**/admin/player-release", async (route) => {
+    const { pathname } = new URL(route.request().url());
+    const request = route.request();
+    const headers = request.headers();
+    attempts.push({ pathname, method: request.method(), body: request.postData(),
+      accept: headers.accept, authMode: headers["x-bc-auth-mode"] });
+    const index = attempts.length - 1;
+    if (index >= held.length) return route.fulfill({ status: 405 });
+    await held[index].promise;
+    if (index === 0) return route.fulfill({ status: 503, json: { ok: false, error: rejected } });
+    workspace.release = receipt.revision;
+    return route.fulfill({ json: { ok: true, release: receipt, workspaceRevision: initialRevision, playerReleaseRevision: receipt.revision } });
+  });
+
+  await openSettings(page);
+  const launch = settings(page).locator('.team-settings-surface-nav [data-action="openCloudSyncModal"]');
+  const recovery = dialog(page, "Save & Recovery");
+  const status = recovery.locator("#cloudSyncModalStatus");
+  const rebuild = recovery.getByRole("button", { name: "Rebuild player release", exact: true });
+  const close = recovery.getByRole("button", { name: "Close", exact: true });
+  const failedToast = page.locator(".toast").filter({ hasText: rejected });
+  await launch.press("Enter");
+  await expect(rebuild).toBeHidden();
+  await recovery.getByText("Advanced administrator tools", { exact: true }).press("Enter");
+  try {
+    await rebuild.press("Enter");
+    await expect.poll(() => attempts.length).toBe(1);
+    await expect(status).toHaveText("Rebuilding the player release from recovery data...");
+    await expect(rebuild).toBeDisabled();
+    await expect(recovery.getByRole("button", { name: "Republish local workspace", exact: true })).toBeDisabled();
+    await expect(close).toBeEnabled();
+    const bounds = await rebuild.boundingBox();
+    await page.mouse.click(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
+    expect(attempts).toHaveLength(1);
+    expect(workspace.release).toBe(initialRelease);
+    await page.screenshot({ path: info.outputPath("rebuild-pending.png"), animations: "disabled", scale: "css" });
+
+    held[0].resolve();
+    await expect(status).toHaveText(rejected);
+    await expect(failedToast).toBeVisible();
+    await expect(rebuild).toBeEnabled();
+    await expect(rebuild).toBeFocused();
+    expect(workspace.release).toBe(initialRelease);
+    await page.screenshot({ path: info.outputPath("rebuild-error.png"), animations: "disabled", scale: "css" });
+
+    await page.keyboard.press("Enter");
+    await expect.poll(() => attempts.length).toBe(2);
+    await expect(status).toHaveText("Rebuilding the player release from recovery data...");
+    await expect(failedToast).toHaveCount(0);
+    await close.focus();
+    held[1].resolve();
+    await expect(status).toHaveText("Player release rebuilt: 2 scripts and 3 diagram references are ready.");
+    await expect(page.locator(".toast-success")).toHaveText("Player release rebuilt");
+    await expect(rebuild).toBeEnabled();
+    await expect(close).toBeFocused();
+    expect(workspace.release).toBe(publishedRelease);
+    expect(workspace.writes).toEqual([]);
+    expect(attempts).toEqual(Array.from({ length: 2 }, () => ({
+      pathname: "/admin/player-release", method: "POST", body: null, accept: "application/json", authMode: "json",
+    })));
+    expect(await page.evaluate(() => plays.map(({ id, mediaId }) => ({ id, mediaId })))).toEqual([{ id: play.id, mediaId: play.mediaId }]);
+    await page.screenshot({ path: info.outputPath("rebuild-complete.png"), animations: "disabled", scale: "css" });
+    await close.press("Enter");
+    await expect(recovery).toBeHidden();
+    await expect(launch).toBeFocused();
+    await recordEvidence(info, "rebuild-receipt.json", { attempts, receipt, workspaceWrites: workspace.writes });
+  } finally {
+    held.forEach(({ resolve }) => resolve());
+  }
+});
+
+test("Recovery and player release rebuild are absent from the coach workspace", async ({ page }, info) => {
+  await installWorkspace(page, { ...actor, role: "coach", username: "coach", d1UserId: "fixture-coach" });
+  const attempts = [];
+  await page.route("**/admin/player-release", (route) => {
+    attempts.push(route.request().method());
+    return route.fulfill({ status: 403 });
+  });
+  await page.goto("/", { waitUntil: "domcontentloaded" });
+  await page.waitForFunction(() => document.body.classList.contains("app-ready"));
+  await dismissFirstUse(page);
+  await expect(page.locator('.app-header-actions > [data-action="showUpload"]')).toBeHidden();
+  await page.getByRole("button", { name: "Search", exact: true }).press("Enter");
+  const search = dialog(page, "Search app and commands");
+  await search.getByRole("searchbox").fill("Recovery");
+  await expect(search.getByText("Open Recovery Power", { exact: true })).toBeVisible();
+  await expect(search.getByText("Recovery Tools", { exact: true })).toHaveCount(0);
+  await expect(dialog(page, "Save & Recovery")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Rebuild player release", exact: true })).toHaveCount(0);
+  expect(attempts).toEqual([]);
+  await page.screenshot({ path: info.outputPath("coach-recovery-unavailable.png"), animations: "disabled", scale: "css" });
+});
+
 test("legacy Admin Security submits and reissues only its intercepted fixture invitation", async ({ page }, info) => {
   await installWorkspace(page, { ...actor, d1UserId: null });
   const pending = deferred();

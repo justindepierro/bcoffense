@@ -79,11 +79,16 @@ async function openPlayer(page, state = { release: buildRelease() }) {
     return { ok: true, published, available: published, version: "audit-v1",
       contentType: "image/png", size: imageBytes.length };
   };
-  await page.route((url) => url.pathname === "/images/manifest", (route) =>
-    route.fulfill({ json: manifest(new URL(route.request().url()).searchParams.get("sig")) }));
-  await page.route((url) => url.pathname === "/images/batch-manifest", (route) => route.fulfill({
-    json: { manifests: Object.fromEntries(route.request().postDataJSON().sigs.map((sig) => [sig, manifest(sig)])) },
-  }));
+  await page.route((url) => url.pathname === "/images/manifest", (route) => {
+    if (state.failDiagramManifest) return route.fulfill({ status: 503, json: { ok: false } });
+    return route.fulfill({ json: manifest(new URL(route.request().url()).searchParams.get("sig")) });
+  });
+  await page.route((url) => url.pathname === "/images/batch-manifest", (route) => {
+    const { sigs } = route.request().postDataJSON();
+    state.diagramBatches?.push({ sigs, failed: Boolean(state.failDiagramManifest) });
+    if (state.failDiagramManifest) return route.fulfill({ status: 503, json: { ok: false } });
+    return route.fulfill({ json: { manifests: Object.fromEntries(sigs.map((sig) => [sig, manifest(sig)])) } });
+  });
   await page.route((url) => url.pathname === "/images/file", (route) => sendRange(route, imageBytes, "image/png"));
   await page.route((url) => url.pathname === "/clips/sigs", (route) => route.fulfill({
     json: { ok: true, sigs: state.release?.media.clipSigs || [] },
@@ -340,6 +345,40 @@ test("Player Playbook keeps combined results, pressed states, and filter focus",
   await expect(summary).toContainText("3 showing");
   await expect(mainFilter).toBeFocused();
   await assertNoHorizontalOverflow(page);
+});
+
+test("Player Playbook retries the diagram summary and keeps its published diagram filter", async ({ page }, info) => {
+  await page.route(/^https?:\/\/(?!127\.0\.0\.1:)/, (route) => route.abort());
+  const state = await openPlayer(page, { release: buildRelease(), failDiagramManifest: true, diagramBatches: [] });
+  await goToTab(page, "playbook");
+  const summary = book(page).locator("#playerPlaybookSummary");
+  const diagrams = summary.getByRole("button", { name: "Diagrams", exact: true });
+  const retry = summary.getByRole("button", { name: "Retry Diagrams", exact: true });
+  const rows = book(page).locator("#playbookTable tbody tr[data-idx] .play-cell strong");
+  const sigs = [counter.mediaId, power.mediaId, toss.mediaId];
+
+  await expect(retry).toBeVisible();
+  await diagrams.press("Enter");
+  await expect(summary).toContainText("Diagram check unavailable");
+  await expect(summary).toContainText("3 showing");
+  await expect(rows).toHaveText([counter.play, power.play, toss.play]);
+  await expect(diagrams).toHaveAttribute("aria-pressed", "true");
+  expect(state.diagramBatches).toContainEqual({ sigs, failed: true });
+  await page.screenshot({ path: info.outputPath("player-diagrams-retry.png"), animations: "disabled", scale: "css" });
+
+  state.failDiagramManifest = false;
+  await retry.press("Enter");
+  await expect(retry).toHaveCount(0);
+  await expect(summary).not.toContainText("Diagram check unavailable");
+  await expect(summary).toContainText("1 diagram ready");
+  await expect(summary).toContainText("1 showing");
+  await expect(rows).toHaveText([counter.play]);
+  await expect(diagrams).toHaveAttribute("aria-pressed", "true");
+  await expect(summary.getByRole("button", { name: "Filters", exact: true })).toBeFocused();
+  const recoveredBatches = state.diagramBatches.filter(({ failed }) => !failed);
+  expect(recoveredBatches.length).toBeGreaterThan(0);
+  for (const batch of recoveredBatches) expect(batch.sigs).toEqual(sigs);
+  await page.screenshot({ path: info.outputPath("player-diagrams-recovered.png"), animations: "disabled", scale: "css" });
 });
 
 test("Desktop Signals retries a clip list, plays published video, and removes withdrawn detail", async ({ page }, testInfo) => {

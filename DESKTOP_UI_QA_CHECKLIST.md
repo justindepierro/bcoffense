@@ -24,6 +24,17 @@ The [surface inventory](UI_SURFACE_INVENTORY.md) defines layer and scroll owners
 
 Use `npm run test:e2e:local -- specs/<file>.spec.js` for the loopback browser run. See the [repo workflow](AGENTS.md#workflow) and the [release gate](scripts/release-quality-gate.sh).
 
+## Closeout for the last four points
+
+| Point | Condition for checking it off |
+| --- | --- |
+| 04 · Reachable controls | Give every applicable source candidate a current UI route, link equivalent bindings to the same behavior, and record evidence for internal or inapplicable candidates. Include distinct roles and data states. This point can close on its own. |
+| 05 · Control outcomes | Link exact browser assertions to the applicable routes and variants. Resolve the remaining gaps and verify actual invitation delivery when a live test is authorized. The user chose sandboxed browser checks for now. |
+| 97 · Print | Verify duplex registration on actual 4×6 stock. Digital and native print checks are recorded below. The physical check stays deferred at the user's request. |
+| 100 · Final reconciliation | Resolve the remaining inventory entries, link the before and after results for fixes, and verify the exact closing build. |
+
+The v2169 closeout worklist starts in `.gate-artifacts/desktop-audit/batch-forty-six-closeout/README.md`. Its first shell and Settings review documents 25 binding pairs and identifies specific missing variants. A candidate without a recorded trace still needs review against existing assertions before adding a browser case.
+
 ## 01–07 · Audit setup
 
 - [x] **01. Pin the build.** Record the commit, browser version, viewport, zoom, theme, role, and fixture for each run.
@@ -54,6 +65,7 @@ Use `npm run test:e2e:local -- specs/<file>.spec.js` for the loopback browser ru
   - [x] Open Review Legacy Recovery through Settings and from Save & Recovery. Exercise Discard this draft and Discard all legacy drafts.
   - [x] Activate both recommended Diagram Health Recovery Upload choices when Current Playbook and Player Visible are each offered.
   - [x] Open the real image chooser by keyboard from Swipe View Discussion. Activate Retry and Remove attachment on the visible composer.
+  - [x] Trace the first 25 shell and Settings bindings against their current launchers and existing assertions. Activate Rebuild player release and both Playbook diagram retry routes.
   - [ ] Confirm reachability of the remaining source-only candidates and alternate role and data states.
 - [ ] **05. Record control coverage.** Track alternate entry points, role restrictions, visible and disabled states, and outcomes using the evidence fields above.
   - [x] Record the Script More Tools, Cloud Script History Restore, and advanced print outcomes exercised in batch 34.
@@ -80,6 +92,7 @@ Use `npm run test:e2e:local -- specs/<file>.spec.js` for the loopback browser ru
   - [x] Verify targeted and bulk legacy draft discard. Confirm the saved Script and blocked editor copy survive reload and no discard request goes to the server.
   - [x] Match Current Playbook and Player Visible recovery receipts to the exact diagram IDs and checksums. Verify a repeated canonical recovery preserves the local bytes and the earlier unmatched-diagram warning stays visible.
   - [x] Verify Discussion Retry uses the same file and upload ID, Remove leaves the text draft, and a late upload cannot attach to another play.
+  - [x] Verify Rebuild player release failure, identical retry, receipt counts, and admin-only launch. Check the exact diagram filter rows and keyboard return after retry for coach and player.
   - [ ] Map the remaining inventory entries to verified outcomes or explicit gaps.
 - [x] **06. Establish the automated baseline.** Run quick checks, the static UI audit, and focused local desktop browser specs. Record results with the tested commit.
 - [x] **07. Capture visual baselines.** Capture representative tabs, layers, and populated, empty, selected, and error states with deterministic fixtures.
@@ -232,6 +245,7 @@ Use `npm run test:e2e:local -- specs/<file>.spec.js` for the loopback browser ru
   - [x] Retest both Diagram Health receipt regressions and the repeat repair from a partial result in Chromium and desktop WebKit.
   - [x] Retest Discussion image selection, replacement, and exact attachment ownership when navigating away and back. Replay the adjacent markup and viewer flows in both desktop engines.
   - [x] Hold the initial Player Home release response until the player workspace opens. Verify the completed waiting state appears while Quiz is loading and the released practice then replaces it.
+  - [x] Retest Rebuild player release and Playbook diagram retry in Chromium and desktop WebKit. Verify supported Call Sheet profiles and the measured filter drawer bounds in iPad WebKit.
   - [ ] Reconcile the remaining unverified inventory variants and link their outcomes.
 
 ## Pinned visual baseline
@@ -841,6 +855,15 @@ Use the log for scope, evidence, and confirmed defects. Prioritize data loss, wr
 | 04–05, 20–24, 75–76, 82, 100 | Swipe View Discussion opens the native image chooser by keyboard, retries the exact upload, and exposes the failure and ready states beside the thumbnail. Removing a failed replacement preserves the text draft. A held upload retires with its original composer when the coach changes plays. Posting on the next play and returning to the original play leave the retired attachment out of both posts. All eight attachment and markup cases passed across both desktop engines. See [Discussion media checks](tests/specs/150-desktop-discussion-media.spec.js). |
 | 15, 77–78, 91, 100 | A startup check that finishes after Player Home first renders now replaces Checking for coach updates with the completed no-practice state while Quiz is still loading. The exact published practice appears as soon as the next check succeeds. The held-response case reproduced the stale Home card in Chromium and iPad WebKit. See [season release checks](tests/specs/season-release.spec.js). |
 | 04–05, 88, 97, 100 | The control inventory still needs reconciliation for remaining source-only candidates and role or data variants. Live invitation mailbox delivery remains open. The physical 4×6 duplex check remains deferred at the user's request. See `.gate-artifacts/desktop-audit/batch-forty-five-control-evidence/`. |
+
+### Forty-sixth fix batch
+
+| Point | Fix and verification |
+| --- | --- |
+| 04–05, 97, 100 | The closeout worklist indexes the v2169 declarations with links to earlier traces and the open review queue by source file. The first shell and Settings review links 25 binding pairs to existing evidence or an exact gap. The live invitation check stays open under the user's sandbox-only choice. The physical 4×6 duplex check stays deferred. See `.gate-artifacts/desktop-audit/batch-forty-six-closeout/`. |
+| 04–05, 10, 21, 23–24, 90–91, 100 | Admin Rebuild player release now restores focus after failure and clears its own stale error when retry starts. The fixture confirms one held POST, an identical explicit retry, two scripts and three diagram references in the receipt, and no full-coach launcher. Forty-two focused and adjacent cases passed across both desktop engines. See [Recovery actions](tests/specs/146-desktop-recovery-actions.spec.js). |
+| 04–05, 22–26, 75, 77, 100 | After a failed diagram check, staff Retry returns focus to the active Has Diagram or No Diagram chip and restores the exact filtered rows. The player Retry Diagrams summary retains the chosen filter and shows the exact published result. Thirty focused and adjacent cases passed across both desktop engines. See [staff filters](tests/specs/101-desktop-playbook-filters.spec.js) and [player workspace](tests/specs/74-desktop-player-workspace.spec.js). |
+| 06, 18–20, 24, 100 | The Call Sheet fixture skips desktop-only cases before iPad sign-in. The landscape Playbook filter drawer test waits for the open position and retains the original geometry assertions. See [Call Sheet setup](tests/specs/36-callsheet-save-safety.spec.js) and [tablet drawer checks](tests/specs/11-playbook-tablet-drawers.spec.js). |
 
 ### Open desktop findings
 

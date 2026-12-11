@@ -854,6 +854,7 @@ function updateActiveFilterBar() {
   if (!bar || !pills) return;
   const focused = document.activeElement;
   const focusedPill = pills.contains(focused) && focused.matches('[data-action="removeFilter"]') ? focused : null;
+  const focusedRetry = pills.contains(focused) && focused.matches('[data-action="retryPlaybookMediaFilter"]');
   const focusedIndex = focusedPill
     ? Array.from(pills.querySelectorAll('[data-action="removeFilter"]')).indexOf(focusedPill)
     : -1;
@@ -980,11 +981,14 @@ function updateActiveFilterBar() {
     moreBadge.hidden = moreCount === 0;
   }
 
-  if (focusedPill || (focused === clearBtn && clearBtn?.hidden)) {
+  if (focusedPill || focusedRetry || (focused === clearBtn && clearBtn?.hidden)) {
     const buttons = Array.from(pills.querySelectorAll('[data-action="removeFilter"]'));
     const same = focusedPill && buttons.find((button) => button.dataset.layer === focusedPill.dataset.layer &&
       button.dataset.filterValue === focusedPill.dataset.filterValue);
-    const target = same || buttons[Math.min(focusedIndex, buttons.length - 1)] ||
+    const retryFilter = focusedRetry && document.querySelector(
+      '#pbMediaFilterRow :is([data-pb-media-filter="hasDiagram"], [data-pb-media-filter="noDiagram"])[aria-pressed="true"]',
+    );
+    const target = retryFilter || same || buttons[Math.min(focusedIndex, buttons.length - 1)] ||
       (focusedPill && document.getElementById(focusedPill.dataset.layer));
     if (focusLayerElement(target)) {
       scrollElementWithinPanel(target, { block: "nearest", behavior: "auto" });
