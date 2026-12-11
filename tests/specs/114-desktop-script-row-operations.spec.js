@@ -149,6 +149,79 @@ test("period selection, sort and move keep exactly the checked reps through hist
   await expect(teamMenu.locator("summary")).toBeFocused();
 });
 
+test("period Preferred and Copy use the chosen period and preserve existing metadata", async ({ page }) => {
+  await page.evaluate(() => {
+    Object.assign(script[0], { hideProtection: true });
+    Object.assign(script[1], {
+      hash: "L", preferredHash: "R", practiceFront: "Odd", practiceCoverage: "Cover 3",
+      practiceStunt: "Twist", practiceBlitz: "Sam", protection: "Slide", tempo: "Quick",
+    });
+    Object.assign(script[2], { preferredHash: "M", defCoverage: "Cover 2", practiceCoverage: "Cover 0" });
+    Object.assign(script[5], { preferredHash: "R", practiceFront: "Even" });
+    window.auditPeriodClipboard = [];
+    navigator.clipboard.writeText = async (text) => { window.auditPeriodClipboard.push(text); };
+    renderScript();
+  });
+
+  const fields = () => page.evaluate(() => Object.fromEntries(script.filter((item) => !item.isSeparator).map((item) => [
+    item.id, [item.hash, item.defFront, item.defCoverage, item.defStunt, item.defBlitz].map((value) => value || ""),
+  ])));
+  const initial = await fields();
+  const menu = header(page, first).locator(".period-tools-menu");
+  const preferred = menu.getByRole("button", { name: `Apply preferred metadata to ${first}` });
+  const confirm = page.getByRole("dialog", { name: "Apply Preferred" });
+  await menu.locator("summary").press("Enter");
+  await preferred.press("Enter");
+  await expect(confirm).toContainText(`Apply preferred metadata to 3 play(s) in ${first}?`);
+  await confirm.getByRole("button", { name: "Cancel", exact: true }).press("Enter");
+  await expect(preferred).toBeFocused();
+  expect(await fields()).toEqual(initial);
+
+  await preferred.press("Enter");
+  await confirm.getByRole("button", { name: "Apply", exact: true }).press("Enter");
+  await expect(page.locator("#scriptSortStatus")).toHaveText(`${first}: 2 play(s) updated`);
+  await expect(preferred).toBeFocused();
+  expect(await fields()).toEqual({
+    ...initial, counter: ["L", "Odd", "Cover 3", "Twist", "Sam"], power: ["M", "", "Cover 2", "", ""],
+  });
+
+  const copy = menu.getByRole("button", { name: `Copy ${first} as text` });
+  await copy.press("Enter");
+  await expect(page.locator(".toast.show")).toContainText("3 plays copied");
+  const expectedText = [first, "─".repeat(first.length),
+    "1. Zulu Counter  [Run | L | Quick]", "2. Alpha Power  [Run | M]", "3. Mike Slice  [Run]"].join("\n");
+  expect(await page.evaluate(() => window.auditPeriodClipboard)).toEqual([expectedText]);
+  await page.evaluate(() => {
+    navigator.clipboard.writeText = async () => { throw new Error("Denied by the sandbox fixture"); };
+  });
+  await copy.press("Enter");
+  await expect(page.locator(".toast.show")).toContainText("Clipboard not available");
+  await expect(copy).toBeFocused();
+  expect(await page.evaluate(() => window.auditPeriodClipboard)).toEqual([expectedText]);
+});
+
+test("period Reverse retains selection and returns keyboard focus to the same period", async ({ page }) => {
+  const before = await rowOrder(page);
+  await row(page, "Zulu Counter").getByRole("checkbox").check();
+  await row(page, "Trips Mesh").getByRole("checkbox").check();
+  const menu = header(page, first).locator(".period-tools-menu");
+  const launcher = menu.locator("summary");
+  await launcher.press("Enter");
+  await menu.getByRole("button", { name: `Reverse play order in ${first}` }).press("Enter");
+  const reversed = [first, "Mike Slice", "Alpha Power", "Zulu Counter", ...before.slice(4)];
+  await expect.poll(() => rowOrder(page)).toEqual(reversed);
+  await expect(selected(page)).toHaveText(["Zulu Counter", "Trips Mesh"]);
+  await expect(page.locator("#scriptSortStatus")).toHaveText(`${first} reversed`);
+  await expect(launcher).toBeFocused();
+
+  const tools = await openHistory(page);
+  await tools.getByRole("button", { name: "Undo", exact: true }).press("Enter");
+  await expect.poll(() => rowOrder(page)).toEqual(before);
+  await expect(selected(page)).toHaveText(["Zulu Counter", "Trips Mesh"]);
+  await tools.getByRole("button", { name: "Redo", exact: true }).press("Enter");
+  await expect.poll(() => rowOrder(page)).toEqual(reversed);
+});
+
 test("Backspace edits text while bulk deletion and row More actions target the exact reps", async ({ page }, info) => {
   await row(page, "Zulu Counter").getByRole("checkbox").check();
   await row(page, "Trips Mesh").getByRole("checkbox").check();

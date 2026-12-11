@@ -35,6 +35,87 @@ async function openCell(page, index) {
 const cellText = (page, index) =>
   page.locator(`#wristbandGrid [data-drag='wbCell'][data-cell-idx='${index}'] .cell-play-text`);
 
+test("phone Wristband Library and Builder keep the active card and return to the added cell", async ({ page }, testInfo) => {
+  test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1" || !/phone/.test(testInfo.project.name),
+    "Uses the disposable phone Wristband library fixture.");
+  await page.route(/https:\/\/fonts\.(?:googleapis|gstatic)\.com\//, (route) =>
+    route.fulfill({ body: "", contentType: "text/css" }));
+  await login(page, { role: "coach", username: "coach", password: "password" });
+  await dismissFirstUse(page);
+  await goToTab(page, "wristband");
+  await page.locator('#wbTypeChoice [data-action="startClassicWristband"][data-arg="2"]').tap();
+  await page.evaluate(() => {
+    wristbandCards = ["Opening", "Closing"].map((name) => {
+      const data = createEmptyWristbandCardData();
+      data[0] = { id: `phone-view-${name}`, play: `${name} Sweep`, type: "Run" };
+      return { id: `phone-view-card-${name}`, name, data };
+    });
+    currentCardIndex = 1;
+    refreshWristbandCardView();
+  });
+
+  const toggle = page.getByRole("group", { name: "Wristband mobile view" });
+  const libraryButton = toggle.getByRole("button", { name: "Library", exact: true });
+  const builderButton = toggle.getByRole("button", { name: "Builder", exact: true });
+  const library = page.getByRole("region", { name: "Wristband play library" });
+  const preview = page.locator("#wristband .wristband-preview");
+  const closing = page.getByRole("tab", { name: /^Closing/ });
+  const search = library.getByRole("textbox", { name: "Search available plays" });
+
+  await expect(builderButton).toHaveAttribute("aria-pressed", "true");
+  await expect(library).toBeHidden();
+  await expect(closing).toHaveAttribute("aria-selected", "true");
+  await libraryButton.tap();
+  await expect(libraryButton).toHaveAttribute("aria-pressed", "true");
+  await expect(builderButton).toHaveAttribute("aria-pressed", "false");
+  await expect(library).toBeVisible();
+  await expect(preview).toBeHidden();
+  await search.fill("Four Verts");
+  const add = library.getByRole("button", { name: "Add Four Verts to next empty cell", exact: true });
+  await expect(library.locator(".wb-library-row")).toHaveCount(1);
+  await expect(add).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath("phone-wristband-library.png"), animations: "disabled", scale: "css" });
+
+  await builderButton.tap();
+  await expect(builderButton).toHaveAttribute("aria-pressed", "true");
+  await expect(libraryButton).toHaveAttribute("aria-pressed", "false");
+  await expect(library).toBeHidden();
+  await expect(closing).toHaveAttribute("aria-selected", "true");
+  await expect(preview.getByRole("gridcell", { name: /Closing Sweep/ })).toBeVisible();
+  await libraryButton.tap();
+  await expect(search).toHaveValue("Four Verts");
+  await add.press("Enter");
+
+  await expect(builderButton).toHaveAttribute("aria-pressed", "true");
+  await expect(libraryButton).toHaveAttribute("aria-pressed", "false");
+  await expect(library).toBeHidden();
+  await expect(closing).toHaveAttribute("aria-selected", "true");
+  const added = preview.getByRole("gridcell", { name: /Four Verts/ });
+  await expect(added).toBeInViewport();
+  await expect(added).toHaveAttribute("data-cell-idx", "1");
+  await expect.poll(() => added.evaluate((cell) => {
+    const rect = cell.getBoundingClientRect();
+    return cell.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
+  })).toBe(true);
+  const focusedAfterAdd = await added.evaluate((cell) => cell === document.activeElement);
+  await page.screenshot({ path: testInfo.outputPath("phone-wristband-builder.png"), animations: "disabled", scale: "css" });
+
+  const savedName = "Phone library view audit";
+  await page.getByTestId("save-wristband").tap();
+  const save = page.getByRole("dialog", { name: "Save Wristband As", exact: true });
+  await save.getByRole("textbox").fill(savedName);
+  await save.getByRole("button", { name: "OK", exact: true }).tap();
+  await expect(save).toBeHidden();
+  const savedSlots = await page.evaluate((name) => storageManager.get(STORAGE_KEYS.SAVED_WRISTBANDS, [])
+    .find((record) => record.title === name).cards.map(({ data }) => data.flatMap((play, index) =>
+      play ? [{ index, play: play.play }] : [])), savedName);
+  expect(savedSlots).toEqual([
+    [{ index: 0, play: "Opening Sweep" }],
+    [{ index: 0, play: "Closing Sweep" }, { index: 1, play: "Four Verts" }],
+  ]);
+  expect(focusedAfterAdd, "Adding from Library returns keyboard focus to the new cell").toBe(true);
+});
+
 test("the phone editor lists three-column slots in numeric order and previews the selected print card", async ({ page }, testInfo) => {
   test.skip(!/phone/.test(testInfo.project.name), "The phone editor shows one column of calls.");
   await login(page, { role: "coach", username: "coach", password: "password" });

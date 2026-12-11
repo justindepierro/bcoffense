@@ -246,7 +246,9 @@ function syncWristbandLibraryRailChrome() {
   const collapsedClass = isTabletRail
     ? "wb-tablet-library-collapsed"
     : "wb-library-collapsed";
-  const isOpen = !panel.classList.contains(collapsedClass);
+  const isOpen = window.matchMedia("(max-width: 640px)").matches
+    ? wbMobileView === "library"
+    : !panel.classList.contains(collapsedClass);
 
   pane.setAttribute("aria-hidden", isOpen ? "false" : "true");
   if (toggle) {
@@ -439,6 +441,8 @@ function _addPlayToNextEmpty(playIndex) {
     return;
   }
 
+  const library = document.getElementById("wbLibraryPane");
+  const hadLibraryFocus = library?.contains(document.activeElement);
   saveWristbandState();
   setCurrentCardData(emptyIdx, play);
   recordRecentWristbandPlays([play]);
@@ -446,6 +450,11 @@ function _addPlayToNextEmpty(playIndex) {
   renderWristbandGrid();
   renderWristbandPlays();
   setWristbandMobileView("builder");
+
+  if (hadLibraryFocus && !library.getClientRects().length) {
+    const cell = document.querySelector(`#wristbandGrid [data-cell-idx="${emptyIdx}"]`);
+    if (focusLayerElement(cell)) scrollElementWithinPanel(cell, { behavior: "auto", block: "center" });
+  }
 }
 
 function addPlayToNextEmpty(playIndex, opts = {}) {
@@ -624,8 +633,13 @@ function selectAllWbLibraryPlays() {
 }
 
 function clearWbLibrarySelection() {
+  const hadClearFocus = document.activeElement?.id === "wbClearSelectionBtn";
   wbLibrarySelected.clear();
   renderWristbandPlays();
+  if (hadClearFocus) {
+    const nextAction = document.querySelector("#wbSelectAllBtn:enabled") || document.getElementById("wbLibrarySelectToggle");
+    focusLayerElement(nextAction);
+  }
 }
 
 // Adds the selected plays in the order the library shows them, into the empty

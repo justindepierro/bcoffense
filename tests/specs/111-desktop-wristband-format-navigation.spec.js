@@ -82,6 +82,100 @@ async function closePrint(page) {
   await expect(printPreview(page)).toBeHidden();
 }
 
+test("Clear library selection clears hidden choices and keeps the saved cards", async ({ page }, testInfo) => {
+  await landing(page).locator('[data-action="startClassicWristband"][data-arg="2"]').press("Enter");
+  await seedCards(page);
+  const name = "Wristband selection audit";
+  await saveAndReload(page, name);
+
+  const snapshot = () => page.evaluate((savedName) => ({
+    current: getWristbandState(),
+    saved: storageManager.get(STORAGE_KEYS.SAVED_WRISTBANDS, []).find((record) => record.title === savedName),
+  }), name);
+  const before = await snapshot();
+  expect(before.saved.cards.map(({ data }) => data.filter(Boolean).map(({ play }) => play))).toEqual([
+    ["Opening Sweep"], ["Closing Power", "Closing Detour"], [],
+  ]);
+
+  const library = page.getByRole("region", { name: "Wristband play library" });
+  const selectMode = library.getByRole("button", { name: "Select", exact: true });
+  await selectMode.press("Enter");
+  const search = library.getByRole("textbox", { name: "Search available plays" });
+  const buck = library.getByRole("checkbox", { name: "Select Buck Sweep", exact: true });
+  const verts = library.getByRole("checkbox", { name: "Select Four Verts", exact: true });
+  const clear = library.getByRole("button", { name: "Clear", exact: true });
+  await buck.press("Space");
+  await search.fill("Four Verts");
+  await expect(buck).toHaveCount(0);
+  await verts.press("Space");
+  await expect(verts).toBeChecked();
+  await expect(library.getByRole("button", { name: "Add selected (2)" })).toBeEnabled();
+
+  await clear.press("Enter");
+  await expect(verts).not.toBeChecked();
+  await expect(library.getByRole("button", { name: "Add selected (0)" })).toBeDisabled();
+  await expect(clear).toBeDisabled();
+  const focusRestored = await library.getByRole("button", { name: "Select all 1", exact: true })
+    .evaluate((button) => button === document.activeElement);
+  await page.screenshot({ path: testInfo.outputPath("wristband-library-clear.png"), animations: "disabled", scale: "css" });
+  await search.fill("");
+  await expect(buck).not.toBeChecked();
+  await expect(verts).not.toBeChecked();
+  expect(await snapshot()).toEqual(before);
+  expect(focusRestored, "Clear returns focus to the remaining selection action").toBe(true);
+
+  await buck.press("Space");
+  await search.fill("No matching fixture call");
+  await expect(buck).toHaveCount(0);
+  await expect(library.getByRole("button", { name: "Select all 0", exact: true })).toBeDisabled();
+  await clear.press("Enter");
+  await expect(clear).toBeDisabled();
+  await expect(selectMode).toBeFocused();
+  await search.fill("");
+  await expect(buck).not.toBeChecked();
+  expect(await snapshot()).toEqual(before);
+});
+
+test("a desktop-collapsed Library can still open below the phone breakpoint", async ({ page }, testInfo) => {
+  await landing(page).locator('[data-action="startClassicWristband"][data-arg="2"]').press("Enter");
+  await seedCards(page);
+  await tab(page, /^Closing/).press("Enter");
+  const library = page.locator("#wbLibraryPane");
+  const search = library.getByRole("textbox", { name: "Search available plays" });
+  const railToggle = page.locator("#wbLibraryRailToggle");
+  await search.fill("Four Verts");
+  await expect(library.locator(".wb-library-row")).toHaveCount(1);
+  await railToggle.press("Enter");
+  await expect(library).toBeHidden();
+
+  await page.setViewportSize({ width: 550, height: 850 });
+  const views = page.getByRole("group", { name: "Wristband mobile view" });
+  const mobileLibrary = views.getByRole("button", { name: "Library", exact: true });
+  const mobileBuilder = views.getByRole("button", { name: "Builder", exact: true });
+  await expect(mobileBuilder).toHaveAttribute("aria-pressed", "true");
+  await mobileLibrary.press("Enter");
+  await expect(mobileLibrary).toHaveAttribute("aria-pressed", "true");
+  await expect(grid(page)).toBeHidden();
+  await expect(library).toBeVisible({ timeout: 3000 });
+  await expect(library).toHaveAttribute("aria-hidden", "false");
+  await expect(search).toHaveValue("Four Verts");
+  await expect(library.getByRole("button", { name: "Add Four Verts to next empty cell", exact: true })).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath("wristband-library-after-resize.png"), animations: "disabled", scale: "css" });
+  await mobileBuilder.press("Enter");
+  await expect(library).toBeHidden();
+  await expect(library).toHaveAttribute("aria-hidden", "true");
+  await expect(tab(page, /^Closing/)).toHaveAttribute("aria-selected", "true");
+  await expect(cell(page, 0)).toContainText("Closing Power");
+
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await expect(views).toBeHidden();
+  await expect(library).toBeHidden();
+  await expect(railToggle).toHaveAttribute("aria-expanded", "false");
+  await railToggle.press("Enter");
+  await expect(search).toHaveValue("Four Verts");
+  await expect(tab(page, /^Closing/)).toHaveAttribute("aria-selected", "true");
+});
+
 test("Three-column Classic and Player preserve the active card, exact calls, and default preview", async ({ page }, testInfo) => {
   await expect(zoom(page, "Fit")).toBeHidden();
   await landing(page).getByRole("button", { name: /3-Column Wristband/ }).press("Enter");

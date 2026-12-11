@@ -24,11 +24,10 @@ The [surface inventory](UI_SURFACE_INVENTORY.md) defines layer and scroll owners
 
 Use `npm run test:e2e:local -- specs/<file>.spec.js` for the loopback browser run. See the [repo workflow](AGENTS.md#workflow) and the [release gate](scripts/release-quality-gate.sh).
 
-## Closeout for the last four points
+## Closeout for the last three points
 
 | Point | Condition for checking it off |
 | --- | --- |
-| 04 · Reachable controls | Give every applicable source candidate a current UI route, link equivalent bindings to the same behavior, and record evidence for internal or inapplicable candidates. Include distinct roles and data states. This point can close on its own. |
 | 05 · Control outcomes | Link exact browser assertions to the applicable routes and variants. Resolve the remaining gaps and verify actual invitation delivery when a live test is authorized. The user chose sandboxed browser checks for now. |
 | 97 · Print | Verify duplex registration on actual 4×6 stock. Digital and native print checks are recorded below. The physical check stays deferred at the user's request. |
 | 100 · Final reconciliation | Resolve the remaining inventory entries, link the before and after results for fixes, and verify the exact closing build. |
@@ -37,6 +36,8 @@ The v2169 closeout worklist starts in `.gate-artifacts/desktop-audit/batch-forty
 
 The v2171 inventory with batch 47 evidence is in `.gate-artifacts/desktop-audit/batch-forty-seven-closeout/README.md`. It includes 62 additional route reviews. The queue of binding pairs with neither a manual review nor a literal browser trace fell from 408 to 344.
 
+Batch 48 closed the control inventory. The worklist in `.gate-artifacts/desktop-audit/batch-forty-eight-closeout/README.md` covers all 1,303 literal bindings, 12 generated declarations, the historical exceptions, and the 129 registered surfaces. Direct outcome checks for the remaining role, data, and launcher variants are tracked under point 05.
+
 ## 01–07 · Audit setup
 
 - [x] **01. Pin the build.** Record the commit, browser version, viewport, zoom, theme, role, and fixture for each run.
@@ -44,7 +45,7 @@ The v2171 inventory with batch 47 evidence is in `.gate-artifacts/desktop-audit/
 - [x] **03. Run the desktop matrix.** Cover the viewport, theme, zoom, and browser combinations in the test approach. Record engine or environment gaps.
   - [x] Verify native Chromium tab zoom at 100%, 125%, and 200%, including the short desktop layout in Dark mode.
   - [x] Verify Firefox 162 at 1920 × 1080, 1280 × 800, and 1181 × 630 in both themes.
-- [ ] **04. Inventory reachable controls.** Reconcile the named surface registry, source handlers, and rendered UI. Include toolbar and row actions, menus, headers, links, pickers, shortcuts, and drag handles.
+- [x] **04. Inventory reachable controls.** Reconcile the named surface registry, source handlers, and rendered UI. Include toolbar and row actions, menus, headers, links, pickers, shortcuts, and drag handles.
   - [x] Capture opened desktop navigation, header and workbench menus, Search by button and shortcut, and the distinct Full Sheet and Index Card Actions menus.
   - [x] Capture additional nested workbench controls, Settings and Recovery states, and exact player study and communication entry points.
   - [x] Index all registered surfaces with their known source, rendered, and input evidence. Record distinct controls and arguments exercised in the batch 36 fixtures.
@@ -69,7 +70,8 @@ The v2171 inventory with batch 47 evidence is in `.gate-artifacts/desktop-audit/
   - [x] Open the real image chooser by keyboard from Swipe View Discussion. Activate Retry and Remove attachment on the visible composer.
   - [x] Trace the first 25 shell and Settings bindings against their current launchers and existing assertions. Activate Rebuild player release and both Playbook diagram retry routes.
   - [x] Review Call Sheet formatting, sorting, and saves, Quiz settings, rewards, and Homework, and My Questions and Bulletin Board thread declarations. Open Holding Auto-route from Game Plan's wide header and compact More, and reach both keyboard placement controls in Call Sheet Reorder Categories.
-  - [ ] Confirm reachability of the remaining source-only candidates and alternate role and data states.
+  - [x] Inventory the rendered Script From Call Sheet modal and its category controls. Exercise the Wristband Clear button and the narrow Library and Builder switches, including after resize from the collapsed desktop rail.
+  - [x] Reconcile the 344 remaining source candidates and the named surface inventory. Record each route's applicable roles and data states, shared bindings, and evidence for retained controls without a normal launcher.
 - [ ] **05. Record control coverage.** Track alternate entry points, role restrictions, visible and disabled states, and outcomes using the evidence fields above.
   - [x] Record the Script More Tools, Cloud Script History Restore, and advanced print outcomes exercised in batch 34.
   - [x] Record the additional verified workbench, player study, roster, and recovery outcomes in batch 35.
@@ -97,6 +99,8 @@ The v2171 inventory with batch 47 evidence is in `.gate-artifacts/desktop-audit/
   - [x] Verify Discussion Retry uses the same file and upload ID, Remove leaves the text draft, and a late upload cannot attach to another play.
   - [x] Verify Rebuild player release failure, identical retry, receipt counts, and admin-only launch. Check the exact diagram filter rows and keyboard return after retry for coach and player.
   - [x] Verify exact Call Sheet category order, category color, and Reset Default cancel and apply. Verify Game Plan Auto-route rule priority, type fallback, duplicate and personnel variant handling, focus, and retry after a save failure. Confirm Bulletin Thread Retry restores heading focus and respects a move to Search.
+  - [x] Verify Script period Reverse, Preferred, Copy, and From Call Sheet. Compare exact order and selection history, metadata, clipboard contents, imported rows, and keyboard dismissal and return.
+  - [x] Verify Wristband Clear, compact pane switching, and the exact saved phone add. Verify Smart Game Plan Builder Board saves the two top picks only after retry confirms the write.
   - [ ] Map the remaining inventory entries to verified outcomes or explicit gaps.
 - [x] **06. Establish the automated baseline.** Run quick checks, the static UI audit, and focused local desktop browser specs. Record results with the tested commit.
 - [x] **07. Capture visual baselines.** Capture representative tabs, layers, and populated, empty, selected, and error states with deterministic fixtures.
@@ -252,6 +256,7 @@ The v2171 inventory with batch 47 evidence is in `.gate-artifacts/desktop-audit/
   - [x] Retest Rebuild player release and Playbook diagram retry in Chromium and desktop WebKit. Verify supported Call Sheet profiles and the measured filter drawer bounds in iPad WebKit.
   - [x] Retest Bulletin Board Edit closure after a lost save response and feed refresh replace the original Post options button. Verify focus on the same post, retained correction, and exactly one alert after retry.
   - [x] Reproduce and retest Bulletin Thread Retry with a held response in both desktop engines and both iPad WebKit orientations. Retest Call Sheet placement and Game Plan Auto-route with before and after browser evidence in both desktop engines.
+  - [x] Retest Script period focus and Call Sheet import, Wristband focus and responsive pane visibility, and Smart Builder Board receipts in both desktop browser engines. Replay the phone Builder add in Chromium and WebKit.
   - [ ] Reconcile the remaining unverified inventory variants and link their outcomes.
 
 ## Pinned visual baseline
@@ -880,6 +885,16 @@ Use the log for scope, evidence, and confirmed defects. Prioritize data loss, wr
 | 05, 20, 23–24, 81–82, 100 | Bulletin Thread Retry passes keyboard focus to Close thread while the read is pending. The returned thread gets heading focus when the reader stays there. Search keeps focus when the reader moves to it. The exact comment and neighboring feed cards remain correct. All 16 focused and adjacent cases passed across both desktop engines and both iPad orientations. See [Bulletin Board checks](tests/specs/41-team-stream.spec.js). |
 | 04–05, 19–20, 24, 52–53, 100 | Call Sheet Place At End Of Back returns focus to Pick Up on the moved category. The test checks both full category orders, saved color, Reset Default cancellation, applied default order after reload, and the original calls. All eight layout and sorting cases passed in both desktop engines. See [Call Sheet layout checks](tests/specs/54-desktop-callsheet-layout.spec.js). |
 | 04–05, 20, 23–24, 61–63, 100 | Game Plan Holding Auto-route restores focus through its wide and compact controls and reports a failed save accurately. The verified retry saves the exact route. Other checks confirm first visible rule priority, type fallback, exact duplicate retention, and a distinct personnel variant. All 18 bucket structure cases passed in both desktop engines. See [Game Plan structure checks](tests/specs/58-desktop-gameplan-structure.spec.js). |
+
+### Forty-eighth fix batch
+
+| Point | Fix and verification |
+| --- | --- |
+| 04 | The final 344 source candidates now have a route, a trace, or a documented disposition. The 12 generated declarations resolve to their current handlers, and the three historical scanner exceptions have source and browser references. The named-surface crosswalk includes the new Script import picker. See `.gate-artifacts/desktop-audit/batch-forty-eight-closeout/`. |
+| 04–05, 20, 24, 35–39, 100 | Practice Script Reverse returns focus to the same period, with exact selection and Undo and Redo. Preferred fills only empty metadata in the chosen period. Copy produces the exact scoped text and reports denied clipboard access. From Call Sheet takes keyboard focus, supports category Select All and Clear, and returns focus on Cancel, Escape, backdrop click, and successful import. See [row operations](tests/specs/114-desktop-script-row-operations.spec.js) and [Script handoffs](tests/specs/122-desktop-script-handoffs.spec.js). |
+| 04–05, 18, 23–24, 44–49, 100 | Wristband Clear returns focus to an enabled control and preserves both working and saved cards. The phone Library and Builder remain usable after a resize from a collapsed desktop rail. Adding Four Verts from the phone Library focuses the exact new cell. Eight focused and adjacent cases passed. See [desktop navigation](tests/specs/111-desktop-wristband-format-navigation.spec.js) and [phone editor](tests/specs/39-wristband-cell-display.spec.js). |
+| 05, 23, 61–63, 100 | Smart Game Plan Builder Board reports a refused save with focus on Board. One keyboard retry saves the two exact Openers IDs, and repeating the action leaves the assignments intact. Eight smart and neighboring cases passed across both desktop engines. See [Smart Builder checks](tests/specs/60-desktop-gameplan-smart.spec.js). |
+| 06, 19, 100 | The iPad Playbook filter test samples the target viewport and all drawer bounds together while opening. Three relevant profiles passed locally, and the separate Linux season release retry passed all eight cases on v2172. See [tablet drawer checks](tests/specs/11-playbook-tablet-drawers.spec.js). |
 
 ### Open desktop findings
 

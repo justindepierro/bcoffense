@@ -39,11 +39,8 @@ test.describe("Playbook tablet drawers", () => {
       await toggle.click();
       await expect(drawer).toBeVisible();
       await expect(toggle).toHaveAttribute("aria-expanded", "true");
-      await expect.poll(() => drawer.evaluate((element) => element.getBoundingClientRect().right - window.innerWidth), {
-        message: "The open filter drawer clears its offscreen position",
-      }).toBeLessThanOrEqual(0);
 
-      const geometry = await page.evaluate(() => {
+      const readGeometry = () => page.evaluate(() => {
         const body = document.body;
         const rail = document.getElementById("ipadRail")?.getBoundingClientRect();
         const drawer = document.getElementById("pbFilterDrawer")?.getBoundingClientRect();
@@ -72,23 +69,28 @@ test.describe("Playbook tablet drawers", () => {
         };
       });
 
-      expect(geometry.classes).toContain("shell-tablet");
-      expect(geometry.classes).toContain("is-landscape-screen");
-      expect(geometry.rail?.width).toBeGreaterThanOrEqual(78);
-      expect(geometry.drawer?.left).toBeGreaterThanOrEqual(geometry.rail?.right || 0);
-      expect(geometry.drawer?.right).toBeLessThanOrEqual(geometry.viewport.width);
-      expect(geometry.drawer?.top).toBeGreaterThan(0);
-      expect(geometry.drawer?.bottom).toBeLessThanOrEqual(geometry.viewport.height);
-      expect(geometry.overlapsRail).toBe(false);
-      expect(geometry.overflow).toBe(false);
-      expect(geometry.close?.width).toBeGreaterThanOrEqual(TAP_TARGET_MIN);
-      expect(geometry.close?.height).toBeGreaterThanOrEqual(TAP_TARGET_MIN);
-      expect(geometry.printClose?.width).toBeGreaterThanOrEqual(TAP_TARGET_MIN);
-      expect(geometry.collectionsClose?.height).toBeGreaterThanOrEqual(TAP_TARGET_MIN);
-      // The iPad filter rail is contextual, not a phone-style modal sheet.
-      expect(geometry.layerOpen).toBe(false);
-      expect(geometry.bodyLocked).toBe(false);
-      expect(geometry.actionSheetDisplay).toBe("none");
+      // Sample the drawer and viewport together while the opening transition settles.
+      await expect(async () => {
+        const geometry = await readGeometry();
+        expect(geometry.viewport).toEqual(viewport);
+        expect(geometry.classes).toContain("shell-tablet");
+        expect(geometry.classes).toContain("is-landscape-screen");
+        expect(geometry.rail?.width).toBeGreaterThanOrEqual(78);
+        expect(geometry.drawer?.left).toBeGreaterThanOrEqual(geometry.rail?.right || 0);
+        expect(geometry.drawer?.right).toBeLessThanOrEqual(geometry.viewport.width);
+        expect(geometry.drawer?.top).toBeGreaterThan(0);
+        expect(geometry.drawer?.bottom).toBeLessThanOrEqual(geometry.viewport.height);
+        expect(geometry.overlapsRail).toBe(false);
+        expect(geometry.overflow).toBe(false);
+        expect(geometry.close?.width).toBeGreaterThanOrEqual(TAP_TARGET_MIN);
+        expect(geometry.close?.height).toBeGreaterThanOrEqual(TAP_TARGET_MIN);
+        expect(geometry.printClose?.width).toBeGreaterThanOrEqual(TAP_TARGET_MIN);
+        expect(geometry.collectionsClose?.height).toBeGreaterThanOrEqual(TAP_TARGET_MIN);
+        // The iPad filter rail is contextual, not a phone-style modal sheet.
+        expect(geometry.layerOpen).toBe(false);
+        expect(geometry.bodyLocked).toBe(false);
+        expect(geometry.actionSheetDisplay).toBe("none");
+      }).toPass({ timeout: 10_000 });
 
       await close.click();
       await expect(toggle).toHaveAttribute("aria-expanded", "false");

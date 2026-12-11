@@ -3560,6 +3560,10 @@ body[data-print-mode="playerCards"] > *:not(.player-card-print) {
     display: none;
   }
 
+  #wristband.wb-mobile-view-library .wristband-plays {
+    display: block;
+  }
+
   .wristband-container {
     gap: var(--space-md);
   }

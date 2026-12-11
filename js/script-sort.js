@@ -141,7 +141,10 @@ function sortPeriod(separatorIndex) {
   );
 }
 
-function reversePeriod(separatorIndex) {
+function reversePeriod(separatorIndex, trigger) {
+  const separator = script[separatorIndex];
+  if (!separator?.isSeparator) return;
+
   let endIndex = separatorIndex + 1;
   while (endIndex < script.length && !script[endIndex].isSeparator) {
     endIndex++;
@@ -158,8 +161,15 @@ function reversePeriod(separatorIndex) {
     ...periodPlays,
   );
   requestRenderScript();
+  if (trigger === document.activeElement) {
+    requestAnimationFrame(() => {
+      if (trigger.isConnected || document.activeElement !== document.body) return;
+      const periodId = getPeriodSelectorId(separator.id);
+      focusLayerElement(document.querySelector(`#scriptPlays [data-separator-id="${periodId}"] .period-tools-menu > summary`));
+    });
+  }
 
-  const periodLabel = script[separatorIndex].label || "Period";
+  const periodLabel = separator.label || "Period";
   setScriptToolbarStatus(`${periodLabel} reversed`, "success");
 }
 

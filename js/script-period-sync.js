@@ -297,7 +297,7 @@ async function pushPeriodToCallSheet(separatorIndex, trigger) {
 
 const _scriptCallSheetImports = new WeakMap();
 
-async function importFromCallSheet(separatorIndex) {
+async function importFromCallSheet(separatorIndex, trigger) {
   if (!script[separatorIndex]?.isSeparator) {
     showToast("That period is no longer available.", { type: "warning" });
     return;
@@ -320,6 +320,7 @@ async function importFromCallSheet(separatorIndex) {
 
   const periodLabel = script[separatorIndex].label || "Period";
   const overlay = document.createElement("div");
+  overlay.id = "scriptCallSheetImportOverlay";
   overlay.className = "period-create-overlay";
   wireScriptOverlayDismiss(overlay);
   _scriptCallSheetImports.set(overlay, {
@@ -351,8 +352,8 @@ async function importFromCallSheet(separatorIndex) {
     .join("");
 
   overlay.innerHTML = `
-    <div class="period-create-modal cs-import-modal">
-      <h4>📋 Import from Call Sheet → ${escapeHtml(periodLabel)}</h4>
+    <div class="period-create-modal cs-import-modal" role="dialog" aria-modal="true" aria-labelledby="scriptCallSheetImportTitle">
+      <h4 id="scriptCallSheetImportTitle">📋 Import from Call Sheet → ${escapeHtml(periodLabel)}</h4>
       <p class="cs-import-hint">Select categories to import plays from. Duplicates will be skipped.</p>
       <div class="cs-import-actions-top">
         <button class="btn btn-sm" data-action="csImportSelectAll">Select All</button>
@@ -368,6 +369,13 @@ async function importFromCallSheet(separatorIndex) {
     </div>
   `;
   document.body.appendChild(overlay);
+  openLayer(overlay, {
+    exclusive: false,
+    initialFocus: '[data-action="csImportSelectAll"]',
+    returnFocus: trigger,
+    scrollElement: overlay.querySelector(".cs-import-modal"),
+    onEscape: () => closePeriod(overlay),
+  });
 }
 
 function doImportFromCallSheet(separatorIndex, modal) {
@@ -378,7 +386,7 @@ function doImportFromCallSheet(separatorIndex, modal) {
       snapshot.script !== script || snapshot.scriptState !== JSON.stringify(script) ||
       snapshot.revision !== scriptEditorRevision || snapshot.activeId !== activeScriptSaveId ||
       !script[separatorIndex]?.isSeparator) {
-    if (overlay) overlay.remove();
+    closePeriod(overlay);
     _csTransferChanged();
     return;
   }
@@ -441,13 +449,18 @@ function doImportFromCallSheet(separatorIndex, modal) {
     });
   });
 
-  overlay.remove();
+  closePeriod(overlay);
+  const focusedImport = document.activeElement?.matches('.period-tools-menu [data-action="importFromCallSheet"]');
 
   if (toImport.length) {
     saveScriptState();
     script.splice(insertAt, 0, ...toImport);
   }
+  const periodId = getPeriodSelectorId(script[separatorIndex].id);
   renderScript();
+  if (focusedImport && document.activeElement === document.body) {
+    focusLayerElement(document.querySelector(`#scriptPlays [data-separator-id="${periodId}"] .period-tools-menu > summary`));
+  }
   if (toImport.length && _storageArtifactHeldForReview("script", true)) return;
   showToast(
     `📋 Imported ${imported} play(s) from call sheet${skipped > 0 ? `, ${skipped} duplicates skipped` : ""}`,

@@ -1177,7 +1177,7 @@ function addSmartGamePlanTopPicks() {
   }
   let added = 0;
   let skipped = 0;
-  _gpUpdateBoard((board) => {
+  const saved = _gpUpdateBoard((board) => {
     entries.forEach((entry) => {
       const group = entry.group;
       if (!group?.targetId) return;
@@ -1198,6 +1198,10 @@ function addSmartGamePlanTopPicks() {
       added += 1;
     });
   });
+  if (!saved) {
+    showToast("Could not save the top picks. Try again.", { type: "warning", duration: 4500, persistent: false });
+    return;
+  }
   requestRenderGamePlan();
   showToast(
     added > 0

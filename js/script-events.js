@@ -160,7 +160,7 @@ function initScriptEvents() {
           sortPeriod(idx);
           break;
         case "reversePeriod":
-          reversePeriod(idx);
+          reversePeriod(idx, el);
           break;
         case "openSmartScriptForPeriod":
           openSmartScriptForPeriod(idx, el);
@@ -178,7 +178,7 @@ function initScriptEvents() {
           resetScriptPlayerOverrides(idx);
           break;
         case "importFromCallSheet":
-          importFromCallSheet(idx);
+          importFromCallSheet(idx, el);
           break;
         case "copyPeriodAsText":
           copyPeriodAsText(idx);

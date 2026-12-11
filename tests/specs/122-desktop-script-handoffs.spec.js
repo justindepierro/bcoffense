@@ -176,6 +176,57 @@ test("Call Sheet append, category replacement, and period Push keep intended cal
     .toEqual({ right: [], other: untouched.play });
 });
 
+test("period Call Sheet import uses the chosen categories and restores keyboard focus", async ({ page }) => {
+  const toolName = `Import call sheet plays into ${otherPeriod}`;
+  const opener = button(periods(page, otherPeriod), toolName);
+  const picker = page.locator(".cs-import-modal");
+  const selectAll = button(picker, "Select All");
+  const clear = button(picker, "Clear");
+  const importSelected = button(picker, "Import Selected");
+  const categories = picker.getByRole("checkbox");
+  const checkedCategories = picker.locator(".cs-import-cat-cb:checked");
+  const practiceRows = () => page.evaluate(() => script.map((entry) => entry.isSeparator ? entry.label : entry.play));
+  const initial = await practiceRows();
+
+  await usePeriodTool(page, otherPeriod, toolName);
+  await expect(picker).toBeVisible();
+  await expect(selectAll).toBeFocused();
+  await expect(picker).toHaveRole("dialog");
+  await expect(picker).toHaveAccessibleName(`📋 Import from Call Sheet → ${otherPeriod}`);
+  await expect(page.locator("body")).toHaveClass(/app-layer-locked/);
+  await expect(categories).toHaveCount(2);
+  await selectAll.press("Enter");
+  await expect(checkedCategories).toHaveCount(2);
+  await clear.press("Enter");
+  await expect(checkedCategories).toHaveCount(0);
+  await importSelected.press("Enter");
+  await expect(page.locator(".toast.show")).toContainText("Select at least one category");
+  await expect(importSelected).toBeFocused();
+  expect(await practiceRows()).toEqual(initial);
+  await page.keyboard.press("Escape");
+  await expect(picker).toHaveCount(0);
+  await expect(opener).toBeFocused();
+
+  await opener.press("Enter");
+  await button(picker, "Cancel").press("Enter");
+  await expect(picker).toHaveCount(0);
+  await expect(opener).toBeFocused();
+  await opener.press("Enter");
+  await page.locator("#scriptCallSheetImportOverlay").click({ position: { x: 8, y: 8 } });
+  await expect(picker).toHaveCount(0);
+  await expect(opener).toBeFocused();
+  expect(await practiceRows()).toEqual(initial);
+
+  await opener.press("Enter");
+  await picker.locator('input[value="1st-down"]').check();
+  await importSelected.press("Enter");
+  await expect(picker).toHaveCount(0);
+  await expect(page.locator(".toast.show")).toContainText("Imported 1 play(s) from call sheet");
+  expect(await practiceRows()).toEqual([...initial, sentinel.play]);
+  await expect(periods(page, otherPeriod).locator(".period-tools-menu > summary")).toBeFocused();
+  await expect(page.locator("body")).not.toHaveClass(/app-layer-locked/);
+});
+
 test("Script Index Card hydrates the saved Sheet and groups both approved reps", async ({ page }, info) => {
   await usePeriodTool(page, period, `Select or deselect plays in ${period}`);
   await openHandoff(page, "Index Card");

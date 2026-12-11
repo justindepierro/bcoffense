@@ -172,3 +172,48 @@ test("Game Plan Smart Builder and Suggest use the displayed source and destinati
   await goToTab(page, "gameplan");
   await expect(page.locator('#gpBoxes [data-box-drop="Openers"]')).toContainText("Audit Fill Power");
 });
+
+test("Smart Builder Board reports a refused save and retries the same top picks once", async ({ page }) => {
+  await page.evaluate(() => {
+    plays = [
+      { id: "audit-opening-zulu", type: "Run", formation: "Ace", play: "Zulu Audit Opener", preferredDown: "1" },
+      { id: "audit-opening-alpha", type: "Run", formation: "Ace", play: "Alpha Audit Opener", preferredDown: "1" },
+    ];
+    invalidatePlaybookRuntimeIndex();
+  });
+  await page.getByRole("button", { name: "Build Plan", exact: true }).press("Enter");
+  const builder = page.getByRole("dialog", { name: "Smart Game Plan Builder" });
+  const board = builder.locator(".gp-smart-builder-push").getByRole("button", { name: /Board$/ });
+  await expect(builder.locator(".gp-smart-builder-push")).toContainText("2 unique calls");
+  await expect(builder.getByText("Ace Alpha Audit Opener", { exact: true })).toBeVisible();
+  await expect(builder.getByText("Ace Zulu Audit Opener", { exact: true })).toBeVisible();
+
+  const saved = () => page.evaluate(() => Object.fromEntries(Object.entries(_gpLoadBoards()).map(([opponent, value]) => [
+    opponent, Object.fromEntries(Object.entries(value.assignments).map(([bucket, entries]) => [bucket, entries.map(({ id }) => id)])),
+  ])));
+  const before = await saved();
+  await page.evaluate(() => {
+    const set = storageManager.set;
+    storageManager.set = function (key, ...args) {
+      if (key === STORAGE_KEYS.GAME_PLAN_BOARDS) {
+        storageManager.set = set;
+        return false;
+      }
+      return set.call(this, key, ...args);
+    };
+  });
+
+  await board.press("Enter");
+  expect(await saved()).toEqual(before);
+  await expect(page.locator(".toast.show")).toContainText("Could not save the top picks");
+  await expect(board).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page.locator(".toast.show")).toContainText("Added 2 top picks to the board");
+  const expected = {
+    ...before, "Audit Owls": { ...before["Audit Owls"], Openers: ["audit-opening-alpha", "audit-opening-zulu"] },
+  };
+  expect(await saved()).toEqual(expected);
+  await board.press("Enter");
+  await expect(page.locator(".toast.show")).toContainText("No top picks added");
+  expect(await saved()).toEqual(expected);
+});

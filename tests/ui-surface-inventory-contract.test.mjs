@@ -120,6 +120,7 @@ const UI_SURFACES = Object.freeze({
   savedScriptsArchiveOverlay: { owner: "js/script-storage.js", pattern: "blocking-layer", scrollOwner: "layer" },
   scoutPresentOverlay: { owner: "js/tendencies.js", pattern: "blocking-layer", scrollOwner: "layer" },
   scriptCallOverrideModalOverlay: { owner: "js/script-shared.js", pattern: "blocking-layer", scrollOwner: "layer" },
+  scriptCallSheetImportOverlay: { owner: "js/script-period-sync.js", pattern: "blocking-layer", scrollOwner: "layer" },
   scriptDisplayOverlay: { owner: "index.html", pattern: "nonblocking-drawer", scrollOwner: "panel" },
   scriptPeriodManagerModal: { owner: "js/script-periods.js", pattern: "blocking-layer", scrollOwner: "layer" },
   scriptPeriodColorModalOverlay: { owner: "js/script-periods.js", pattern: "blocking-layer", scrollOwner: "layer" },
