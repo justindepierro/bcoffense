@@ -589,8 +589,10 @@ async function renderDiscussionSection(play, container, options = {}) {
     `<div class="disc-body"><p class="disc-loading">Loading…</p></div>`;
   container.appendChild(section);
 
+  const body = section.querySelector(".disc-body");
+  _discMarkupPlayByScope.set(body, play);
   await _discEnsureUserId();
-  return _discLoadBody(playId, playSig, section.querySelector(".disc-body"), options);
+  return _discLoadBody(playId, playSig, body, options);
 }
 
 async function _discLoadBody(playId, playSig, bodyEl, options = {}) {
@@ -892,7 +894,7 @@ function _discMergeThread(bodyEl, data) {
 function _discAttachmentsHtml(attachments) {
   if (!attachments || attachments.length === 0) return "";
   const items = attachments.map((a) => {
-    const src = `/api/attachments/${escapeHtml(a.id)}`;
+    const src = `/api/attachments/${encodeURIComponent(a.id)}`;
     const caption = a.caption ? `<span class="disc-attachment-caption">${escapeHtml(a.caption)}</span>` : "";
     const badge = a.type === "markup"
       ? `<span class="disc-attachment-badge disc-attachment-badge--markup">${communicationIcon("pencil")} Play Markup</span>`
@@ -900,9 +902,10 @@ function _discAttachmentsHtml(attachments) {
     return (
       `<div class="disc-attachment-item">` +
       badge +
+      `<button type="button" class="disc-attachment-trigger" aria-label="${escapeHtml(a.caption ? `Open attachment: ${a.caption}` : "Open attachment")}"` +
+      ` data-action="openDiscAttachmentViewer" data-arg="${escapeHtml(a.id)}::${escapeHtml(a.caption || "")}">` +
       `<img class="disc-attachment-thumb" src="${src}" alt="${a.caption ? escapeHtml(a.caption) : "Attachment"}"` +
-      ` data-action="openDiscAttachmentViewer" data-arg="${escapeHtml(a.id)}::${escapeHtml(a.caption || "")}"` +
-      ` loading="lazy">` +
+      ` loading="lazy"></button>` +
       caption +
       `</div>`
     );
@@ -1231,7 +1234,7 @@ function _discComposerHtml(playId, playSig, parentPostId = null, periodName) {
   // Coach-only attachment buttons (hidden input + markup overlay trigger)
   const attachBtns = isStaff
     ? `<div class="disc-composer-attach-row">` +
-    `<button class="btn btn-xs disc-attach-btn" data-action="discOpenMarkupOverlay"` +
+    `<button class="btn btn-xs disc-attach-btn" data-action="discOpenMarkup"` +
     ` data-play-id="${escapeHtml(playId)}" title="Annotate play diagram">` +
     `${communicationIcon("pencil")} Mark Up Play</button>` +
     `<label class="btn btn-xs disc-attach-btn" title="Attach image">` +
@@ -2775,6 +2778,7 @@ async function openPresentationDiscussion(options = {}) {
   const playId = getPlayThreadId(play);
   const playSig = [play.formation, play.play].filter(Boolean).join(" ");
 
+  _discMarkupPlayByScope.set(body, play);
   const periodName = playPresentationState.source === "script" ? item.context || "" : "";
   _discSetPresentationPeriod(body, periodName);
   const isCurrent = () => request === _ppDiscussionRequest && !drawer.hidden &&

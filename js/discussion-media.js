@@ -191,6 +191,8 @@ function _discWireAttachmentInputs(container) {
 
 // ── Mark Up Play overlay ──────────────────────────────────────────────────────
 
+const _discMarkupPlayByScope = new WeakMap();
+
 /**
  * State for the markup overlay.
  * @type {{ strokes: Array, currentTool: string, color: string, lineWidth: number, canvas: HTMLCanvasElement|null, baseImg: HTMLImageElement|null, composerId: string, playId: string }}
@@ -206,14 +208,19 @@ const _discMarkup = {
   playId: "",
   drawing: false,
   currentPath: null,
+  revision: 0,
+  attaching: false,
 };
 
 /** Open the play markup overlay for the composer that initiated it. */
-async function discOpenMarkupOverlay(arg, el) {
+async function discOpenMarkup(arg, el) {
   const trigger = el instanceof Element ? el : (arg instanceof Element ? arg : null);
-  const composerId = _discComposerKey(trigger?.closest(".disc-composer"));
+  const composer = trigger?.closest(".disc-composer");
+  const composerId = _discComposerKey(composer);
   const playId = trigger?.dataset?.playId || "";
   if (!composerId || !playId) return;
+  const play = _discMarkupPlayByScope.get(_discScopeRoot(composer));
+  const revision = ++_discMarkup.revision;
 
   _discMarkup.composerId = composerId;
   _discMarkup.playId = playId;
@@ -223,13 +230,21 @@ async function discOpenMarkupOverlay(arg, el) {
   _discMarkup.lineWidth = 5;
   _discMarkup.drawing = false;
   _discMarkup.currentPath = null;
+  _discMarkup.baseImg = null;
+  _discMarkup.attaching = false;
 
   // Get or build the overlay
   let overlay = document.getElementById("discMarkupOverlay");
   if (!overlay) {
     overlay = _discBuildMarkupOverlay();
-    document.body.appendChild(overlay);
   }
+  const host = document.fullscreenElement || trigger.closest("#playPresentationOverlay") || document.body;
+  if (overlay.parentElement !== host) host.appendChild(overlay);
+  discMarkupTool("pen");
+  discMarkupColor("#ffd400");
+  overlay.querySelector("#discMarkupWidth").value = "5";
+  const attach = overlay.querySelector('[data-action="discMarkupAttach"]');
+  attach.disabled = Boolean(play);
   overlay.classList.add("visible");
   overlay.setAttribute("aria-hidden", "false");
   if (typeof openLayer === "function") {
@@ -239,35 +254,35 @@ async function discOpenMarkupOverlay(arg, el) {
       blocking: true,
       exclusive: false,
       safeArea: true,
+      initialFocus: overlay.querySelector('[data-action="discMarkupClose"]'),
+      returnFocus: trigger,
+      onEscape: discMarkupClose,
     });
   }
 
-  // Load the play image (use play-images.js if available)
-  const img = new Image();
-  img.crossOrigin = "anonymous";
-  _discMarkup.baseImg = img;
-
-  // Try to find the play image from IndexedDB via playImages
-  const canvas = document.getElementById("discMarkupCanvas");
+  const canvas = overlay.querySelector("canvas");
   _discMarkup.canvas = canvas;
-
-  // Load play image from play-images.js if the function exists
-  if (typeof playImages !== "undefined" && typeof playImages.getImage === "function") {
-    const playImgData = await playImages.getImage(playId).catch(() => null);
-    if (playImgData) {
-      img.src = playImgData;
-    } else {
-      img.src = ""; // blank canvas — coach can still draw freely
-    }
-  } else {
-    img.src = "";
-  }
-
-  img.onload = () => _discMarkupRedraw();
-  img.onerror = () => { _discMarkup.baseImg = null; _discMarkupRedraw(); };
-
-  // Immediately redraw (may be blank initially)
+  canvas.width = 800;
+  canvas.height = 450;
   _discMarkupRedraw();
+
+  if (!play) return;
+  const imageUrl = await ensurePlayImageUrl(play).catch(() => null);
+  if (revision !== _discMarkup.revision) return;
+  if (imageUrl) {
+    const img = new Image();
+    img.src = imageUrl;
+    await img.decode().catch(() => {});
+    if (revision !== _discMarkup.revision) return;
+    if (img.naturalWidth > 0) {
+      const scale = Math.min(1, 1200 / Math.max(img.naturalWidth, img.naturalHeight));
+      canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
+      canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
+      _discMarkup.baseImg = img;
+      _discMarkupRedraw();
+    }
+  }
+  attach.disabled = false;
 }
 
 function _discBuildMarkupOverlay() {
@@ -471,7 +486,9 @@ function _discDrawStroke(ctx, stroke, W, H) {
 function discMarkupTool(tool) {
   _discMarkup.currentTool = String(tool);
   document.querySelectorAll(".disc-markup-tool").forEach((btn) => {
-    btn.classList.toggle("active", btn.dataset.arg === tool);
+    const selected = btn.dataset.arg === tool;
+    btn.classList.toggle("active", selected);
+    btn.setAttribute("aria-pressed", String(selected));
   });
 }
 
@@ -479,7 +496,9 @@ function discMarkupTool(tool) {
 function discMarkupColor(color) {
   _discMarkup.color = String(color);
   document.querySelectorAll(".disc-markup-color-swatch").forEach((btn) => {
-    btn.classList.toggle("active", btn.dataset.arg === color);
+    const selected = btn.dataset.arg === color;
+    btn.classList.toggle("active", selected);
+    btn.setAttribute("aria-pressed", String(selected));
   });
 }
 
@@ -504,6 +523,7 @@ function discMarkupClear() {
 function discMarkupClose() {
   const overlay = document.getElementById("discMarkupOverlay");
   if (!overlay) return;
+  _discMarkup.revision += 1;
   if (typeof closeLayer === "function") closeLayer(overlay);
   overlay.classList.remove("visible");
   overlay.setAttribute("aria-hidden", "true");
@@ -514,25 +534,27 @@ function discMarkupClose() {
  * data-action="discMarkupAttach"
  */
 async function discMarkupAttach() {
-  const canvas = document.getElementById("discMarkupCanvas");
-  if (!canvas) return;
+  const { canvas, composerId, playId, revision } = _discMarkup;
+  const button = canvas?.closest("#discMarkupOverlay")?.querySelector('[data-action="discMarkupAttach"]');
+  if (!button || button.disabled || _discMarkup.attaching) return;
+  const isCurrent = () => revision === _discMarkup.revision &&
+    _discComposerForKey(composerId)?.querySelector('[data-action="discOpenMarkup"]')?.dataset.playId === playId;
+  _discMarkup.attaching = true;
+  try {
+    focusLayerElement(button);
+    const caption = await showPrompt("Add a caption for this markup (optional):", "", {
+      title: "Caption", iconName: "pencil", mount: button.closest("#discMarkupOverlay"),
+    });
+    if (caption === null || !isCurrent()) return;
 
-  // Prompt for optional caption
-  let caption = "";
-  if (typeof showPrompt === "function") {
-    caption = (await showPrompt("Add a caption for this markup (optional):", "", { title: "Caption", iconName: "pencil" })) || "";
-  }
-
-  showToast("Uploading markup…", { duration: 2500 });
-
-  canvas.toBlob(async (blob) => {
+    const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
+    if (!isCurrent()) return;
     if (!blob) { showToast("Could not export canvas.", { duration: 3000, type: "error" }); return; }
+    showToast("Uploading markup…", { duration: 2500 });
 
-    const result = await _discUploadAttachment(blob, "markup", caption.trim(), _discMarkup.playId);
-    if (!result) return;
-    result.sourcePlayId = _discMarkup.playId;
-
-    const composerId = _discMarkup.composerId;
+    const result = await _discUploadAttachment(blob, "markup", caption.trim(), playId);
+    if (!result || !isCurrent()) return;
+    result.sourcePlayId = playId;
     _discPendingAttachments.set(composerId, result);
 
     // Show thumbnail in composer
@@ -541,7 +563,9 @@ async function discMarkupAttach() {
 
     discMarkupClose();
     showToast("Play markup ready to post.", { duration: 2500, type: "success" });
-  }, "image/png");
+  } finally {
+    if (revision === _discMarkup.revision) _discMarkup.attaching = false;
+  }
 }
 
 // ── Attachment viewer (lightbox) ──────────────────────────────────────────────
@@ -550,7 +574,7 @@ async function discMarkupAttach() {
  * Open a full-screen image viewer. data-action="openDiscAttachmentViewer"
  * arg = "{id}::{caption}"
  */
-function openDiscAttachmentViewer(arg) {
+function openDiscAttachmentViewer(arg, trigger) {
   const sep = String(arg).indexOf("::");
   const id = sep >= 0 ? arg.slice(0, sep) : arg;
   const caption = sep >= 0 ? arg.slice(sep + 2) : "";
@@ -573,8 +597,9 @@ function openDiscAttachmentViewer(arg) {
     viewer.addEventListener("click", (e) => {
       if (e.target === viewer) closeDiscAttachmentViewer();
     });
-    document.body.appendChild(viewer);
   }
+  const host = document.fullscreenElement || trigger?.closest("#playPresentationOverlay") || document.body;
+  if (viewer.parentElement !== host) host.appendChild(viewer);
 
   const img = document.getElementById("discAttachmentViewerImg");
   const capEl = document.getElementById("discAttachmentViewerCaption");
@@ -590,6 +615,9 @@ function openDiscAttachmentViewer(arg) {
       blocking: true,
       exclusive: false,
       safeArea: true,
+      returnFocus: trigger,
+      initialFocus: viewer.querySelector('[data-action="closeDiscAttachmentViewer"]'),
+      onEscape: closeDiscAttachmentViewer,
     });
   }
 }
@@ -602,4 +630,11 @@ function closeDiscAttachmentViewer() {
   viewer.setAttribute("aria-hidden", "true");
 }
 
+document.addEventListener("fullscreenchange", () => {
+  if (document.fullscreenElement) return;
+  const layer = getActiveLayerState();
+  const media = layer?.element.closest("#discMarkupOverlay, #discAttachmentViewerOverlay");
+  // WebKit can consume Escape to exit native fullscreen before dispatching keydown.
+  if (media?.closest("#playPresentationOverlay")) layer.onEscape?.();
+});
 

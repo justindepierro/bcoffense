@@ -122,21 +122,6 @@ function getSmartScriptConfig() {
   };
 }
 
-function classifyRunPass(type) {
-  if (!type) return "either";
-  const value = type.toLowerCase().trim();
-  if (value === "run") return "run";
-  if (value === "option") return "run";
-  if (value === "drop" || value === "dropback") return "pass";
-  if (value === "quick" || value === "quick game") return "pass";
-  if (value === "screen") return "pass";
-  if (value === "play action" || value === "play pass") return "pass";
-  if (value === "movement") return "pass";
-  if (value === "rpo") return "either";
-  if (value === "tricks" || value === "trick") return "either";
-  return "either";
-}
-
 function areConstraintLinked(playA, playB) {
   if (!playA || !playB) return false;
   const aConstraints = [playA.constraint1, playA.constraint2, playA.constraint3]
@@ -516,7 +501,7 @@ function previewSmartScript() {
         <td>${num++}</td>
         <td>${escapeHtml(hash || normalizeHash(play.hash) || "-")}</td>
         <td>${escapeHtml(play.type || "")}</td>
-        <td>${runPassLabel}</td>
+        <td class="smart-preview-run-pass">${runPassLabel}</td>
         <td>${escapeHtml(play.formation || "")}</td>
         <td>${escapeHtml(play.play || "")}</td>
         <td>${escapeHtml(play.personnel || "")}</td>

@@ -89,27 +89,37 @@ async function openSettings(page, seasonId = null) {
   await expect(settings(page)).toBeVisible();
 }
 
-async function queueHeldDiagrams(page) {
-  return page.evaluate(async ({ imageBase64, team, mediaId }) => {
+async function queueHeldDiagrams(page, seasonId = null) {
+  return page.evaluate(async ({ imageBase64, team, mediaId, seasonId, revision }) => {
     const bytes = Uint8Array.from(atob(imageBase64), (character) => character.charCodeAt(0));
     const cases = [
-      ["Selected Diagram", mediaId, { teamId: team, seasonId: null }],
-      ["Neighbor Diagram", "play:recovery-neighbor", { teamId: team, seasonId: null }],
-      ["Foreign Diagram", "play:recovery-foreign", { teamId: "foreign-fixture-team", seasonId: null }],
+      ["Selected Diagram", mediaId, { teamId: team, seasonId }],
+      ["Neighbor Diagram", seasonId ? mediaId : "play:recovery-neighbor", { teamId: team, seasonId }],
+      ["Foreign Diagram", "play:recovery-foreign", { teamId: "foreign-fixture-team", seasonId }],
       ["Unknown Diagram", "play:recovery-unknown", null],
     ];
     const result = {};
+    const mirror = [];
     for (const [label, target, originEvidence] of cases) {
+      const localSig = `fixture:${label}`;
       const job = await mediaUploadOutbox.enqueue({
-        kind: "diagram", target, label, originEvidence, blocked: true, lastError: "Fixture needs review",
-        blob: new Blob([bytes], { type: "image/png" }),
-        workspaceRevisionEvidence: "a".repeat(64),
-        metadata: { createOnly: true },
+        kind: "diagram", target, label, localSig, originEvidence, blocked: true, lastError: "Fixture needs review",
+        blob: new Blob([bytes], { type: "image/png" }), workspaceRevisionEvidence: revision,
+        metadata: { createOnly: true }, preserveSeparate: true,
       });
-      result[label] = { id: job.id, generation: job.generation };
+      result[label] = { id: job.id, generation: job.generation, target };
+      mirror.push({
+        localSig, identityKey: target, outboxId: job.id, outboxGeneration: job.generation,
+        originEvidence, workspaceRevisionEvidence: revision, createOnly: true, blocked: true,
+      });
     }
+    storageManager.set(STORAGE_KEYS.DIAGRAM_UPLOAD_QUEUE, mirror, { skipCloudAutoPush: true });
     return result;
-  }, { imageBase64: image.toString("base64"), team: teamId, mediaId: play.mediaId });
+  }, { imageBase64: image.toString("base64"), team: teamId, mediaId: play.mediaId, seasonId, revision: initialRevision });
+}
+
+function diagramMirror(page) {
+  return page.evaluate(() => storageManager.get(STORAGE_KEYS.DIAGRAM_UPLOAD_QUEUE, []));
 }
 
 function heldState(page, id) {
@@ -154,114 +164,146 @@ function clipMirrorIds(page) {
   return page.evaluate(() => storageManager.get(STORAGE_KEYS.CLIP_UPLOAD_QUEUE, []).map(({ outboxId }) => outboxId));
 }
 
-test("held-media removal confirms the exact file and preserves its neighbors", async ({ page }, info) => {
-  const workspace = await installWorkspace(page);
-  const mediaWrites = [];
-  await page.route("**/images/file?*", (route) => {
-    if (route.request().method() !== "GET") mediaWrites.push(route.request().url());
-    return route.fulfill({ status: 404, json: { ok: false } });
-  });
-  await openSettings(page);
-  const jobs = await queueHeldDiagrams(page);
-  const selected = jobs["Selected Diagram"];
-  const launch = settings(page).getByRole("button", { name: "Review held media", exact: true });
-  const picker = dialog(page, "Review Held Media");
-  const preview = dialog(page, "Diagram needs review");
-  const confirmation = dialog(page, "Remove held file");
-  const selectedButton = picker.getByRole("button", { name: "Diagram: Selected Diagram", exact: true });
-  await launch.press("Enter");
-  await expect(selectedButton).toBeFocused();
-  await expect(picker.getByRole("button", { name: "Diagram: Foreign Diagram", exact: true })).toHaveCount(0);
-  await picker.getByRole("button", { name: "Diagram: Unknown Diagram", exact: true }).press("Enter");
-  await expect(preview.getByRole("button", { name: /Try uploading again/ })).toHaveCount(0);
-  await preview.getByRole("button", { name: "Keep for now", exact: true }).press("Enter");
-  await expect(preview).toBeHidden();
-  await expect(launch).toBeFocused();
-  // Continue from a fresh picker after choosing to keep the unverified file.
-  await settings(page).getByRole("button", { name: "Export Backup", exact: true }).focus();
-  await launch.click();
-  await selectedButton.press("Enter");
-  await expect(preview.getByRole("img", { name: "Pending diagram for review" })).toBeVisible();
-  await preview.getByRole("button", { name: /Remove from this device/ }).press("Enter");
-  await expect(confirmation.getByRole("button", { name: "Keep it", exact: true })).toBeFocused();
-  await page.screenshot({ path: info.outputPath("held-media-remove-confirm.png"), animations: "disabled", scale: "css" });
-  await page.keyboard.press("Escape");
-  await expect(confirmation).toBeHidden();
-  await expect(selectedButton).toBeVisible();
-  expect(await heldState(page, selected.id)).toEqual({ state: "blocked", generation: selected.generation, bytes: image.length });
-  await selectedButton.press("Enter");
-  await preview.getByRole("button", { name: /Remove from this device/ }).press("Enter");
-  await confirmation.getByRole("button", { name: "Remove for good", exact: true }).press("Enter");
-  await expect(picker.getByRole("button", { name: "Diagram: Neighbor Diagram", exact: true })).toBeVisible();
-  await expect(selectedButton).toHaveCount(0);
-  await expect.poll(() => heldState(page, selected.id)).toBeNull();
-  for (const [label, job] of Object.entries(jobs).filter(([label]) => label !== "Selected Diagram")) {
-    expect(await heldState(page, job.id), label).toEqual({ state: "blocked", generation: job.generation, bytes: image.length });
-  }
-  await page.keyboard.press("Escape");
-  await expect(picker).toBeHidden();
-  await expect(launch).toBeFocused();
-  expect(mediaWrites).toEqual([]);
-  expect(workspace.writes).toEqual([]);
-  await recordEvidence(info, "held-media-removal.json", { removed: selected, jobs, mediaWrites, workspaceWrites: workspace.writes });
-});
-
-test("held-media retry uploads only the selected diagram and records server outcome", async ({ page }, info) => {
-  const workspace = await installWorkspace(page);
-  const writes = [];
-  await page.route("**/images/file?*", async (route) => {
-    const request = route.request();
-    if (request.method() !== "PUT") return route.fulfill({ status: 404, json: { ok: false } });
-    const headers = request.headers();
-    writes.push({
-      sig: new URL(request.url()).searchParams.get("sig"),
-      team: headers["x-bc-expected-team"],
-      season: headers["x-bc-expected-workspace-season"],
-      revision: headers["x-bc-expected-workspace-revision"],
-      expectedVersion: headers["x-bc-expected-version"],
-      contentType: headers["content-type"],
-      checksum: headers["x-bc-idempotency-key"],
+for (const seasonId of [null, activeSeason]) {
+  const artifactPrefix = seasonId ? "active-season-diagram" : "held-media";
+  test(`${seasonId ? "active-season " : ""}held-media removal confirms the exact file and preserves its neighbors`, async ({ page }, info) => {
+    const workspace = await installWorkspace(page, actor, { seasonId });
+    const mediaWrites = [];
+    await page.route("**/images/file?*", (route) => {
+      if (route.request().method() !== "GET") mediaWrites.push(route.request().url());
+      return route.fulfill({ status: 404, json: { ok: false } });
     });
-    if (writes.length === 1) return route.fulfill({ status: 409, json: { error: "Fixture rejected this media attempt" } });
-    return route.fulfill({ json: { ok: true, published: true, available: true, version: "fixture-diagram-v1" } });
+    await openSettings(page, seasonId);
+    const jobs = await queueHeldDiagrams(page, seasonId);
+    const mirrorBefore = await diagramMirror(page);
+    const selected = jobs["Selected Diagram"];
+    if (seasonId) {
+      expect(jobs["Neighbor Diagram"]).toMatchObject({ target: selected.target });
+      expect(jobs["Neighbor Diagram"].id).not.toBe(selected.id);
+    }
+    const launch = settings(page).getByRole("button", { name: "Review held media", exact: true });
+    const picker = dialog(page, "Review Held Media");
+    const preview = dialog(page, "Diagram needs review");
+    const confirmation = dialog(page, "Remove held file");
+    const selectedButton = picker.getByRole("button", { name: "Diagram: Selected Diagram", exact: true });
+    await launch.press("Enter");
+    await expect(selectedButton).toBeFocused();
+    await expect(picker.getByRole("button", { name: "Diagram: Foreign Diagram", exact: true })).toHaveCount(0);
+    await picker.getByRole("button", { name: "Diagram: Unknown Diagram", exact: true }).press("Enter");
+    await expect(preview.getByRole("button", { name: /Try uploading again/ })).toHaveCount(0);
+    await preview.getByRole("button", { name: "Keep for now", exact: true }).press("Enter");
+    await expect(preview).toBeHidden();
+    await expect(launch).toBeFocused();
+    // Continue from a fresh picker after choosing to keep the unverified file.
+    await settings(page).getByRole("button", { name: "Export Backup", exact: true }).focus();
+    await launch.click();
+    await selectedButton.press("Enter");
+    await expect(preview.getByRole("img", { name: "Pending diagram for review" })).toBeVisible();
+    await preview.getByRole("button", { name: /Remove from this device/ }).press("Enter");
+    await expect(confirmation.getByRole("button", { name: "Keep it", exact: true })).toBeFocused();
+    await page.screenshot({ path: info.outputPath(`${artifactPrefix}-remove-confirm.png`), animations: "disabled", scale: "css" });
+    await page.keyboard.press("Escape");
+    await expect(confirmation).toBeHidden();
+    await expect(selectedButton).toBeVisible();
+    expect(await heldState(page, selected.id)).toEqual({ state: "blocked", generation: selected.generation, bytes: image.length });
+    expect(await diagramMirror(page)).toEqual(mirrorBefore);
+    await selectedButton.press("Enter");
+    await preview.getByRole("button", { name: /Remove from this device/ }).press("Enter");
+    await confirmation.getByRole("button", { name: "Remove for good", exact: true }).press("Enter");
+    await expect(picker.getByRole("button", { name: "Diagram: Neighbor Diagram", exact: true })).toBeVisible();
+    await expect(selectedButton).toHaveCount(0);
+    await expect.poll(() => heldState(page, selected.id)).toBeNull();
+    const mirrorAfter = await diagramMirror(page);
+    expect(mirrorAfter).toEqual(mirrorBefore.filter((entry) => entry.outboxId !== selected.id));
+    for (const [label, job] of Object.entries(jobs).filter(([label]) => label !== "Selected Diagram")) {
+      expect(await heldState(page, job.id), label).toEqual({ state: "blocked", generation: job.generation, bytes: image.length });
+    }
+    await page.keyboard.press("Escape");
+    await expect(picker).toBeHidden();
+    await expect(launch).toBeFocused();
+    expect(mediaWrites).toEqual([]);
+    expect(workspace.writes).toEqual([]);
+    await recordEvidence(info, `${artifactPrefix}-removal.json`, { seasonId, removed: selected, jobs, mirrorBefore, mirrorAfter, mediaWrites, workspaceWrites: workspace.writes });
   });
-  await openSettings(page);
-  const jobs = await queueHeldDiagrams(page);
-  const selected = jobs["Selected Diagram"];
-  const launch = settings(page).getByRole("button", { name: "Review held media", exact: true });
-  const picker = dialog(page, "Review Held Media");
-  const selectedButton = picker.getByRole("button", { name: "Diagram: Selected Diagram", exact: true });
-  const retry = dialog(page, "Diagram needs review").getByRole("button", { name: /Try uploading again/ });
-  await launch.press("Enter");
-  await selectedButton.press("Enter");
-  await retry.press("Enter");
-  const unfinished = dialog(page, "Upload not finished");
-  await expect(unfinished).toContainText("Fixture rejected this media attempt");
-  expect(await heldState(page, selected.id)).toEqual({ state: "blocked", generation: selected.generation, bytes: image.length });
-  await page.screenshot({ path: info.outputPath("held-media-retry-rejected.png"), animations: "disabled", scale: "css" });
-  await unfinished.getByRole("button", { name: "OK", exact: true }).press("Enter");
-  await selectedButton.press("Enter");
-  await retry.press("Enter");
-  await expect.poll(async () => (await heldState(page, selected.id))?.state).toBe("completed");
-  await expect(picker.getByRole("button", { name: "Diagram: Neighbor Diagram", exact: true })).toBeVisible();
-  await expect(selectedButton).toHaveCount(0);
-  await expect(page.locator(".toast")).toContainText("Diagram uploaded and saved for players.");
-  const receipt = await page.evaluate(async (id) => (await mediaUploadOutbox.get(id)).receipt, selected.id);
-  expect(receipt.manifest).toMatchObject({ version: "fixture-diagram-v1", published: true });
-  const expectedRequest = {
-    sig: play.mediaId, team: teamId, season: undefined, revision: undefined, expectedVersion: "",
-    contentType: "image/png", checksum: createHash("sha256").update(image).digest("hex"),
-  };
-  expect(writes).toEqual([expectedRequest, expectedRequest]);
-  expect(await heldState(page, jobs["Neighbor Diagram"].id)).toEqual({
-    state: "blocked", generation: jobs["Neighbor Diagram"].generation, bytes: image.length,
+
+  test(`${seasonId ? "active-season " : ""}held-media retry uploads only the selected diagram and records server outcome`, async ({ page }, info) => {
+    const workspace = await installWorkspace(page, actor, { seasonId });
+    const writes = [];
+    const manifest = {
+      ok: true, published: true, available: true, version: "fixture-diagram-v1",
+      sig: play.mediaId, checksum: createHash("sha256").update(image).digest("hex"),
+      size: image.length, contentType: "image/png",
+    };
+    await page.route("**/images/file?*", async (route) => {
+      const request = route.request();
+      if (request.method() !== "PUT") return route.fulfill({ status: 404, json: { ok: false } });
+      const headers = request.headers();
+      writes.push({
+        sig: new URL(request.url()).searchParams.get("sig"),
+        team: headers["x-bc-expected-team"],
+        actor: headers["x-bc-expected-actor"],
+        season: headers["x-bc-expected-workspace-season"],
+        revision: headers["x-bc-expected-workspace-revision"],
+        expectedVersion: headers["x-bc-expected-version"],
+        contentType: headers["content-type"],
+        checksum: headers["x-bc-idempotency-key"],
+      });
+      if (writes.length === 1) return route.fulfill({ status: 409, json: { error: "Fixture rejected this media attempt" } });
+      return route.fulfill({ json: manifest });
+    });
+    await openSettings(page, seasonId);
+    const jobs = await queueHeldDiagrams(page, seasonId);
+    const mirrorBefore = await diagramMirror(page);
+    const selected = jobs["Selected Diagram"];
+    if (seasonId) {
+      expect(jobs["Neighbor Diagram"]).toMatchObject({ target: selected.target });
+      expect(jobs["Neighbor Diagram"].id).not.toBe(selected.id);
+    }
+    const launch = settings(page).getByRole("button", { name: "Review held media", exact: true });
+    const picker = dialog(page, "Review Held Media");
+    const selectedButton = picker.getByRole("button", { name: "Diagram: Selected Diagram", exact: true });
+    const preview = dialog(page, "Diagram needs review");
+    const retry = preview.getByRole("button", { name: /Try uploading again/ });
+    await launch.press("Enter");
+    await selectedButton.press("Enter");
+    await expect(preview).toContainText(`Recorded season: ${seasonId || "Pre-season"}`);
+    await expect.poll(() => preview.getByRole("img").evaluate((element) => element.naturalWidth)).toBe(192);
+    await retry.press("Enter");
+    const unfinished = dialog(page, "Upload not finished");
+    await expect(unfinished).toContainText("Fixture rejected this media attempt");
+    expect(await heldState(page, selected.id)).toEqual({ state: "blocked", generation: selected.generation, bytes: image.length });
+    expect(await diagramMirror(page)).toEqual(mirrorBefore);
+    await page.screenshot({ path: info.outputPath(`${artifactPrefix}-retry-rejected.png`), animations: "disabled", scale: "css" });
+    if (seasonId) workspace.revision = publishedRevision;
+    await unfinished.getByRole("button", { name: "OK", exact: true }).press("Enter");
+    await selectedButton.press("Enter");
+    await retry.press("Enter");
+    await expect.poll(async () => (await heldState(page, selected.id))?.state).toBe("completed");
+    await expect(picker.getByRole("button", { name: "Diagram: Neighbor Diagram", exact: true })).toBeVisible();
+    await expect(selectedButton).toHaveCount(0);
+    await expect(page.locator(".toast")).toContainText("Diagram uploaded and saved for players.");
+    const receipt = await page.evaluate(async (id) => (await mediaUploadOutbox.get(id)).receipt, selected.id);
+    expect(receipt.manifest).toEqual(manifest);
+    const expectedRequest = {
+      sig: play.mediaId, team: teamId, actor: seasonId ? actor.d1UserId : undefined,
+      season: seasonId ? encodeURIComponent(JSON.stringify(seasonId)) : undefined,
+      revision: seasonId ? initialRevision : undefined, expectedVersion: "",
+      contentType: manifest.contentType, checksum: manifest.checksum,
+    };
+    expect(writes).toEqual([expectedRequest, { ...expectedRequest, revision: seasonId ? publishedRevision : undefined }]);
+    expect(await heldState(page, jobs["Neighbor Diagram"].id)).toEqual({
+      state: "blocked", generation: jobs["Neighbor Diagram"].generation, bytes: image.length,
+    });
+    const mirrorAfter = await diagramMirror(page);
+    expect(mirrorAfter).toEqual(mirrorBefore.filter((entry) => entry.outboxId !== selected.id));
+    expect(workspace.writes).toEqual([]);
+    await page.screenshot({ path: info.outputPath(`${artifactPrefix}-retry-receipt.png`), animations: "disabled", scale: "css" });
+    await page.keyboard.press("Escape");
+    await expect(picker).toBeHidden();
+    await expect(launch).toBeFocused();
+    await recordEvidence(info, `${artifactPrefix}-retry.json`, { seasonId, selected, writes, receipt, mirrorBefore, mirrorAfter, workspaceWrites: workspace.writes });
   });
-  expect(workspace.writes).toEqual([]);
-  await page.keyboard.press("Escape");
-  await expect(picker).toBeHidden();
-  await expect(launch).toBeFocused();
-  await recordEvidence(info, "held-media-retry.json", { selected, writes, receipt, workspaceWrites: workspace.writes });
-});
+}
 
 for (const explicitLibrary of [false, true]) {
   test(`Republish retries against the guarded revision with a ${explicitLibrary ? "stored empty" : "missing"} Script Library`, async ({ page }, info) => {
@@ -340,6 +382,7 @@ test("legacy Admin Security submits and reissues only its intercepted fixture in
   await installWorkspace(page, { ...actor, d1UserId: null });
   const pending = deferred();
   const email = "audited-admin@example.invalid";
+  const link = "/auth/accept-invite?token=disposable-fixture-token";
   const posts = [];
   let reads = 0;
   await page.route("**/auth/admin-bootstrap", async (route) => {
@@ -359,7 +402,7 @@ test("legacy Admin Security submits and reissues only its intercepted fixture in
       return route.fulfill({ status: 503, json: { error: "Fixture administrator invitation unavailable" } });
     }
     return route.fulfill({ json: {
-      ok: true, email, inviteSent: false, inviteUrl: "/auth/accept-invite?token=disposable-fixture-token",
+      ok: true, email, inviteSent: false, inviteUrl: link,
     } });
   });
 
@@ -388,7 +431,19 @@ test("legacy Admin Security submits and reissues only its intercepted fixture in
   await send.press("Enter");
   const ready = security.getByRole("heading", { name: "Create your personal admin password next" });
   await expect(ready).toBeVisible();
-  await expect(security.getByRole("button", { name: "Copy invitation link", exact: true })).toBeVisible();
+  const inviteUrl = new URL(link, page.url()).href;
+  const privateLink = security.getByRole("link", { name: inviteUrl, exact: true });
+  await expect(security).toContainText("Use the private link below to finish setup.");
+  await expect(privateLink).toHaveAttribute("href", inviteUrl);
+  await expect(privateLink).toHaveAttribute("target", "_blank");
+  await expect(privateLink).toHaveAttribute("rel", "noopener noreferrer");
+  await page.evaluate(() => Object.defineProperty(navigator, "clipboard", {
+    configurable: true,
+    value: { writeText: async (text) => { document.body.dataset.fixtureCopiedInvite = text; } },
+  }));
+  await security.getByRole("button", { name: "Copy invitation link", exact: true }).press("Enter");
+  await expect(page.locator("body")).toHaveAttribute("data-fixture-copied-invite", inviteUrl);
+  expect(posts).toEqual([{ email, displayName: "Audit Admin" }, { email, displayName: "Audit Admin" }]);
   await security.getByRole("button", { name: "Check setup again", exact: true }).press("Enter");
   const resend = security.getByRole("button", { name: "Send a fresh invitation", exact: true });
   await expect(resend).toBeVisible();
@@ -401,8 +456,80 @@ test("legacy Admin Security submits and reissues only its intercepted fixture in
   await expect(security).toHaveAttribute("aria-hidden", "true");
   await expect(security).toHaveCSS("opacity", "0");
   await expect(launch).toBeFocused();
-  await recordEvidence(info, "admin-invitation-fixture.json", { reads, posts });
+  await recordEvidence(info, "admin-invitation-fixture.json", { reads, posts, inviteUrl });
 });
+
+for (const outcome of ["accepted", "response lost"]) {
+  test(`legacy Admin Security reads the pending account after a fixture invitation ${outcome}`, async ({ page }, info) => {
+    await installWorkspace(page, { ...actor, d1UserId: null });
+    const email = "invitation-status@example.invalid";
+    const displayName = "Invitation Status Admin";
+    const firstResponse = deferred();
+    const requests = [];
+    let accountPending = false;
+    await page.route("**/auth/admin-bootstrap", async (route) => {
+      const request = route.request();
+      if (request.method() === "GET") {
+        requests.push({ method: "GET", accountPending });
+        return route.fulfill({ json: {
+          ok: true, bootstrapRequired: !accountPending, legacyStaffEnabled: true,
+          ...(accountPending ? { pendingInvite: { email, status: "invited" } } : {}),
+        } });
+      }
+      if (request.method() !== "POST") return route.fulfill({ status: 405 });
+      requests.push({ method: "POST", payload: request.postDataJSON() });
+      accountPending = true;
+      await firstResponse.promise;
+      if (outcome === "response lost") return route.abort("failed");
+      return route.fulfill({ json: {
+        ok: true, bootstrapRequired: false, inviteSent: true, emailSent: true, user: { email, displayName },
+      } });
+    });
+    await openSettings(page);
+    const launch = settings(page).locator("#adminBootstrapTrigger");
+    const security = page.locator("#adminBootstrapOverlay");
+    const send = security.getByRole("button", { name: "Send my admin invitation", exact: true });
+    const pendingTitle = security.getByRole("heading", { name: "Your administrator invitation is still pending" });
+    const copy = security.getByRole("button", { name: "Copy invitation link", exact: true });
+    const expected = [{ method: "GET", accountPending: false }, { method: "POST", payload: { email, displayName } }];
+
+    await launch.press("Enter");
+    await security.getByRole("textbox", { name: "Your email address" }).fill(email);
+    await security.getByRole("textbox", { name: "Your display name" }).fill(displayName);
+    try {
+      await send.press("Enter");
+      await expect(security.getByRole("button", { name: "Creating invitation…", exact: true })).toBeDisabled();
+      await expect.poll(() => requests).toEqual(expected);
+      await page.keyboard.press("Enter");
+    } finally {
+      firstResponse.resolve();
+    }
+
+    if (outcome === "accepted") {
+      await expect(security).toContainText(`An invitation was sent to ${email}.`);
+      await expect(security.getByRole("link")).toHaveCount(0);
+      await expect(copy).toHaveCount(0);
+      await security.getByRole("button", { name: "Check setup again", exact: true }).press("Enter");
+    } else {
+      await expect(security.getByRole("alert")).toBeVisible();
+      await security.getByRole("button", { name: "Try again", exact: true }).press("Enter");
+    }
+    await expect(pendingTitle).toBeVisible();
+    await expect(security).toContainText(email);
+    await expect(send).toHaveCount(0);
+    await expect(security.getByRole("button", { name: "Send a fresh invitation", exact: true })).toBeVisible();
+    await expect(security.getByRole("link")).toHaveCount(0);
+    await expect(copy).toHaveCount(0);
+    await page.screenshot({ path: info.outputPath("admin-invite-pending-status.png"), animations: "disabled", scale: "css" });
+    await page.keyboard.press("Escape");
+    await expect(security).toHaveAttribute("aria-hidden", "true");
+    await expect(launch).toBeFocused();
+    await launch.press("Enter");
+    await expect(pendingTitle).toBeVisible();
+    expect(requests).toEqual([...expected, { method: "GET", accountPending: true }, { method: "GET", accountPending: true }]);
+    await recordEvidence(info, "admin-invitation-status.json", { outcome, requests });
+  });
+}
 
 test("active-season held video retry preserves the scoped upload identity and selected receipt", async ({ page }, info) => {
   const workspace = await installWorkspace(page, actor, { seasonId: activeSeason });

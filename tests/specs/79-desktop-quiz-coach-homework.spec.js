@@ -42,8 +42,8 @@ async function openFixture(page, role, assignmentFixture, player = recipient, ma
     if (request.method() === "GET") {
       const assignment = state.assignment;
       if (managesHomework) return route.fulfill({ json: {
-        ok: true, role: "coach", players: [recipient, teammate],
-        assignments: [assignment, ...(state.otherAssignments || [])].filter(Boolean),
+        ok: true, role: "coach", players: state.players || [recipient, teammate],
+        assignments: [state.copiedAssignment, assignment, ...(state.otherAssignments || [])].filter(Boolean),
       } });
       const canRead = assignment?.status === "published" && assignment.recipients.some(({ userId }) => userId === d1UserId);
       const playerAssignment = canRead ? {
@@ -69,6 +69,16 @@ async function openFixture(page, role, assignmentFixture, player = recipient, ma
     }
     if (payload.action === "preview") {
       return route.fulfill({ json: { ok: true, verificationMode: "verified", questionCount: 1 } });
+    }
+    if (state.copyId) {
+      expect(payload.action).toBe("save-draft");
+      expect(payload.assignmentId).toBe(state.copiedAssignment?.id || "");
+      state.copiedAssignment = {
+        ...payload, id: state.copyId, status: "draft", verificationMode: "verified", questionCount: 3,
+        recipients: state.players.filter((entry) => payload.recipientIds.includes(entry.id))
+          .map((entry) => ({ userId: entry.id, name: entry.name })),
+      };
+      return route.fulfill({ json: { ok: true, assignment: state.copiedAssignment } });
     }
     const status = payload.action === "publish" ? "published" : "draft";
     if (status === "published") {
@@ -520,3 +530,105 @@ test("Staff manages the exact sent homework, retries its reminder, and safely ar
   ]);
   await assertNoHorizontalOverflow(page);
 });
+
+for (const flow of [
+  { action: "Duplicate", key: "duplicate", prefix: "Copy", sourcePrefix: "Copy of", includeCompleted: true },
+  { action: "Follow up", key: "follow-up", prefix: "Follow-up", sourcePrefix: "Follow-up from", includeCompleted: false },
+]) {
+  test(`Sent Homework ${flow.action} makes a private draft with the exact calls and recipients`, async ({ page }, testInfo) => {
+    const assignmentId = "audit-original-homework";
+    const copyId = `audit-homework-${flow.key}-draft`;
+    const unassigned = { id: "unassigned-audit-player", name: "Casey Audit", email: "casey@example.test", position: "WR" };
+    const items = [
+      { play: { ...power, play: "Saved Audit Power" }, period: "Install", scriptIndex: 4, sourceBox: "Original Install" },
+      { play: { ...counter, play: "Saved Audit Counter" }, period: "Team", scriptIndex: 9, sourceBox: "Original Install" },
+    ];
+    const customQuestion = { prompt: "Which landmark is in the saved packet?", options: ["Inside hip", "Far hash", "Goal line", "Sideline"], correctIndex: 1 };
+    const assignment = {
+      id: assignmentId, title: assignmentTitle, instructions, status: "published", verificationMode: "verified", questionCount: 3,
+      requiredScore: 80, dueAt: 1800000000, items, questionTypes: ["call"], customQuestions: [customQuestion],
+      recipients: [
+        { userId: recipient.id, name: recipient.name, completedAt: 1796990400, bestPercent: 100 },
+        { userId: teammate.id, name: teammate.name, startedAt: 1796990400 },
+      ],
+    };
+    const state = { writes: [], assignment, copyId, players: [recipient, teammate, unassigned] };
+    await openFixture(page, "coach", state);
+    await expect(page.locator("#startupLoader")).toBeHidden();
+    await seedCoachSources(page);
+    await goToTab(page, "quiz");
+    const setup = setupPage(page);
+    const homeworkTab = setup.getByRole("tab", { name: "Homework" });
+    await homeworkTab.press("Enter");
+    const homework = setup.locator(".coach-quiz-homework");
+    const original = homework.getByRole("article").filter({ has: page.getByText(assignmentTitle, { exact: true }) });
+    const manage = original.getByRole("button", { name: "Manage", exact: true });
+    await expect(manage).toHaveAttribute("data-arg", assignmentId);
+    await manage.press("Enter");
+    const details = page.getByRole("dialog", { name: "Homework assignment details" });
+    const action = details.getByRole("button", { name: flow.action, exact: true });
+    if (flow.includeCompleted) await action.click();
+    else await action.press("Enter");
+
+    const builder = page.getByRole("dialog", { name: "Assign quiz homework" });
+    const close = builder.getByRole("button", { name: "Close", exact: true }).first();
+    const savedTitle = `${flow.prefix} — ${assignmentTitle}`;
+    const assertSeed = async () => {
+      await expect(builder.getByLabel("Title", { exact: true })).toHaveValue(savedTitle);
+      await expect(builder.getByRole("textbox", { name: "Instructions", exact: true })).toHaveValue(instructions);
+      await expect(builder.getByLabel("Required score for verified homework")).toHaveValue("80");
+      await expect(builder.getByLabel("Due date (your local time)")).toHaveValue("");
+      await expect(builder.getByPlaceholder("Question", { exact: true })).toHaveValue(customQuestion.prompt);
+      await expect(builder.getByRole("radio", { name: "Correct answer" }).nth(1)).toBeChecked();
+      await expect(builder.getByRole("button", { name: /Avery Audit/ })).toHaveAttribute("aria-pressed", String(flow.includeCompleted));
+      await expect(builder.getByRole("button", { name: /Blake Audit/ })).toHaveAttribute("aria-pressed", "true");
+      await expect(builder.getByRole("button", { name: /Casey Audit/ })).toHaveAttribute("aria-pressed", "false");
+      await expect(builder).toContainText("2 copied plays · source stays unchanged");
+    };
+    await expect(details).toBeHidden();
+    await expect(close).toBeFocused();
+    await expect(builder).toContainText(`${flow.sourcePrefix} ${assignmentTitle}`);
+    await assertSeed();
+    const status = builder.locator("#quizAssignmentReadyCount");
+    const summary = `${flow.includeCompleted ? "2 players" : "1 player"} · 2 source plays · 1 custom question`;
+    await expect(status).toHaveText(`Not sent · ${summary}`);
+    expect(state.writes).toEqual([]);
+    await page.screenshot({ path: testInfo.outputPath(`homework-${flow.key}.png`), animations: "disabled", scale: "css" });
+
+    if (flow.includeCompleted) {
+      await builder.getByRole("button", { name: "Save draft", exact: true }).press("Enter");
+      await expect(status).toHaveText(`Draft saved · ${summary}`);
+    }
+    await page.keyboard.press("Escape");
+    await expect(builder).toBeHidden();
+    await expect(manage).toBeFocused({ timeout: 2500 });
+    const copied = homework.getByRole("article").filter({ has: page.getByText(savedTitle, { exact: true }) });
+    await expect(copied).toContainText("Draft");
+    await expect(manage).toBeFocused({ timeout: 2500 });
+    expect(state.writes[0]).toMatchObject({
+      action: "save-draft", assignmentId: "", title: savedTitle, instructions, requiredScore: 80,
+      dueAt: null, recipientIds: flow.includeCompleted ? [recipient.id, teammate.id] : [teammate.id],
+      items, questionTypes: ["call"], customQuestions: [customQuestion],
+    });
+    expect(state.writes.every(({ action, assignmentId }) => action === "save-draft" && (!assignmentId || assignmentId === copyId))).toBe(true);
+    expect(state.writes.filter(({ assignmentId }) => !assignmentId)).toHaveLength(1);
+    await expect(original).toContainText("Verified · 1/2 complete");
+
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await expect(page.locator("#startupLoader")).toBeHidden();
+    await goToTab(page, "quiz");
+    await homeworkTab.press("Enter");
+    const reopen = copied.getByRole("button", { name: "Continue draft", exact: true });
+    await expect(reopen).toHaveAttribute("data-arg", copyId);
+    await reopen.press("Enter");
+    await expect(close).toBeFocused();
+    await expect(builder).toContainText("Saved homework draft");
+    await assertSeed();
+    await expect(status).toHaveText(`Draft saved · ${summary}`);
+    await assertNoHorizontalOverflow(page);
+    await testInfo.attach(`homework-${flow.key}-fixture-receipts`, {
+      body: JSON.stringify({ originalId: assignmentId, draftId: copyId, writes: state.writes }, null, 2),
+      contentType: "application/json",
+    });
+  });
+}

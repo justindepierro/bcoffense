@@ -32,8 +32,9 @@ function buildPeriodStatsMap(scriptItems) {
 
     stats.playCount += 1;
     stats.periodReps += item.reps || 1;
-    if (item.type === "Run") stats.runCount += 1;
-    else if (item.type === "Pass") stats.passCount += 1;
+    const runPass = classifyRunPass(item.type);
+    if (runPass === "run") stats.runCount += 1;
+    else if (runPass === "pass") stats.passCount += 1;
   });
 
   return statsBySeparatorIndex;
@@ -60,8 +61,9 @@ function buildScriptRenderSummary(scriptItems) {
     summary.hasPlays = true;
     summary.playCount += 1;
     summary.totalReps += item.reps || 1;
-    if (item.type === "Run") summary.runCount += 1;
-    else if (item.type === "Pass") summary.passCount += 1;
+    const runPass = classifyRunPass(item.type);
+    if (runPass === "run") summary.runCount += 1;
+    else if (runPass === "pass") summary.passCount += 1;
   });
 
   return summary;
@@ -116,8 +118,9 @@ function getPeriodStats(separatorIndex, periodStatsMap) {
     if (item.isSeparator) break;
     stats.playCount += 1;
     stats.periodReps += item.reps || 1;
-    if (item.type === "Run") stats.runCount += 1;
-    else if (item.type === "Pass") stats.passCount += 1;
+    const runPass = classifyRunPass(item.type);
+    if (runPass === "run") stats.runCount += 1;
+    else if (runPass === "pass") stats.passCount += 1;
   }
 
   return stats;

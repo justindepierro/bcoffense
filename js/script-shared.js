@@ -2,6 +2,19 @@
 let _cachedScoutOpts = null;
 let _cachedScoutOppName = null;
 
+const SCRIPT_RUN_TYPES = new Set(["run", "option", "run option"]);
+const SCRIPT_PASS_TYPES = new Set([
+  "pass", "base pass", "drop", "drop back", "dropback", "quick", "quick game",
+  "screen", "play action", "play pass", "movement",
+]);
+
+function classifyRunPass(type) {
+  const normalized = String(type ?? "").toLowerCase().replace(/[\s-]+/g, " ").trim();
+  if (SCRIPT_RUN_TYPES.has(normalized)) return "run";
+  if (SCRIPT_PASS_TYPES.has(normalized)) return "pass";
+  return "either";
+}
+
 function invalidateScoutCache() {
   _cachedScoutOpts = null;
   _cachedScoutOppName = null;

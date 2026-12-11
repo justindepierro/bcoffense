@@ -1705,7 +1705,16 @@ body[data-keyboard-open="true"] .disc-reply-sheet.visible {
   border-color: color-mix(in srgb, var(--color-info) 25%, transparent);
 }
 
+.disc-attachment-trigger {
+  display: block;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+}
+
 .disc-attachment-thumb {
+  display: block;
   width: 180px;
   height: 120px;
   object-fit: cover;

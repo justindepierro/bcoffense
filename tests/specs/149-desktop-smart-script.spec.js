@@ -176,3 +176,69 @@ test("a stale period review cannot apply to a different practice order", async (
   expect(await liveIds(page)).toEqual(["p2", "drive", "mesh", "p1", "zone", "counter"]);
   await expect(periodTools(page)).toBeFocused();
 });
+
+test("Script totals, period ratios and Smart Script agree on legacy and current play types", async ({ page }, info) => {
+  const mixedTypes = ["Run", "Run-Option", "Option", "Pass", "  Drop  ", "RPO", "Tricks"];
+  const passTypes = ["Drop-Back", "Dropback", "Quick", " QUICK   GAME ", "Screen", "Play-Action", "Play Pass", "Movement", "Base Pass", "Uncharted"];
+  await page.evaluate(({ mixedTypes, passTypes }) => {
+    const makePeriod = (id, label, types) => [
+      { id, isSeparator: true, label, minutes: 5 },
+      ...types.map((type, index) => ({ id: `${id}-${index}`, type, play: `${label} ${index + 1}`, formation: "Trips", personnel: "11" })),
+    ];
+    script = [...makePeriod("mix", "Type Mix", mixedTypes), ...makePeriod("pass", "Pass Aliases", passTypes)];
+    renderScript();
+  }, { mixedTypes, passTypes });
+
+  const stat = (name) => page.locator(`#stat${name}`);
+  const meta = (id) => page.locator(`#scriptPlays [data-separator-id="${id}"] .ph-meta-span`);
+  await expect(stat("Run")).toBeVisible();
+  await expect.soft(stat("Run")).toHaveText("3", { timeout: 1500 });
+  await expect.soft(stat("Pass")).toHaveText("11", { timeout: 1500 });
+  await expect.soft(stat("Ratio")).toHaveText("0.3", { timeout: 1500 });
+  await expect.soft(meta("mix")).toContainText("3R/2P", { timeout: 1500 });
+  await expect.soft(meta("pass")).toContainText("0R/9P", { timeout: 1500 });
+
+  const reps = page.getByRole("spinbutton", { name: "Reps for Trips Type Mix 1", exact: true });
+  await reps.fill("3");
+  await reps.press("Tab");
+  await expect(stat("Reps")).toHaveText("19");
+  await expect.soft(meta("mix")).toHaveText("7 plays • 9 reps • 5 min • 3R/2P", { timeout: 1500 });
+  await expect.soft(stat("Pass")).toHaveText("11", { timeout: 1500 });
+  await captureReview(page, info.outputPath("script-run-pass-totals.png"));
+
+  await openTools(page);
+  await more(page).press("Enter");
+  await page.getByRole("menuitem", { name: "Smart Script All", exact: true }).press("Enter");
+  const dialog = modal(page);
+  await dialog.getByRole("button", { name: /Preview/ }).press("Enter");
+  const previewRow = (call) => dialog.getByRole("row").filter({ has: page.getByRole("cell", { name: call, exact: true }) });
+  for (const call of ["Type Mix 1", "Type Mix 2", "Type Mix 3"]) {
+    await expect.soft(previewRow(call).getByRole("cell").nth(3)).toHaveText("🏃R", { timeout: 1500 });
+  }
+  for (const call of ["Type Mix 4", "Type Mix 5", ...passTypes.slice(0, 9).map((_, index) => `Pass Aliases ${index + 1}`)]) {
+    await expect.soft(previewRow(call).getByRole("cell").nth(3)).toHaveText("🏈P", { timeout: 1500 });
+  }
+  for (const call of ["Type Mix 6", "Type Mix 7", "Pass Aliases 10"]) {
+    await expect(previewRow(call).getByRole("cell").nth(3)).toHaveText("~");
+  }
+  await expect.soft(dialog.getByText(/3R \/ 2P \(60% run\)/)).toBeVisible({ timeout: 1500 });
+  await expect.soft(dialog.getByText(/0R \/ 9P \(0% run\)/)).toBeVisible({ timeout: 1500 });
+  await captureReview(page, info.outputPath("smart-run-pass-totals.png"));
+  await page.setViewportSize({ width: 1181, height: 630 });
+  const actions = dialog.locator(".smart-script-actions").getByRole("button");
+  await expect(actions).toHaveCount(4);
+  for (const action of await actions.all()) {
+    await expect.soft(action).toBeInViewport({ ratio: 1, timeout: 1500 });
+  }
+  await captureReview(page, info.outputPath("smart-run-pass-short-desktop.png"));
+  for (const section of [dialog.locator(".smart-script-rules"), dialog.locator("#smartScriptPreview")]) {
+    await section.hover();
+    await page.mouse.wheel(0, 300);
+    await expect.poll(() => section.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
+  }
+  await expect(dialog.getByRole("button", { name: /Apply Smart Script/ })).toBeInViewport({ ratio: 1 });
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  expect(await page.evaluate(() => script.filter((row) => !row.isSeparator).map((row) => row.type)))
+    .toEqual([...mixedTypes, ...passTypes]);
+});

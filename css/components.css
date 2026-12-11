@@ -3120,8 +3120,14 @@ body.is-short-screen .auth-login-overlay--mobile .auth-login-player-shortcut,
 
 /* Smart Script Modal */
 .smart-script-modal {
+  display: flex;
+  flex-direction: column;
   max-width: 600px;
   width: 95%;
+}
+
+.smart-script-header {
+  flex: none;
 }
 
 .smart-script-header h3 {
@@ -3233,6 +3239,10 @@ input.smart-input-sm[type="number"] {
   font-size: var(--font-size-sm);
 }
 
+.smart-script-preview:empty {
+  display: none;
+}
+
 .smart-preview-table {
   width: 100%;
   border-collapse: collapse;
@@ -3254,6 +3264,10 @@ input.smart-input-sm[type="number"] {
   border-bottom: 1px solid var(--color-border-light);
 }
 
+.smart-preview-run-pass {
+  white-space: nowrap;
+}
+
 .smart-preview-table tr:nth-child(even) {
   background: var(--color-bg-light);
 }
@@ -3265,6 +3279,8 @@ input.smart-input-sm[type="number"] {
 
 .smart-script-actions {
   display: flex;
+  flex: none;
+  flex-wrap: wrap;
   gap: 8px;
   justify-content: flex-end;
   margin-top: 16px;

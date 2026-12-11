@@ -36,12 +36,16 @@ Use `npm run test:e2e:local -- specs/<file>.spec.js` for the loopback browser ru
   - [x] Capture additional nested workbench controls, Settings and Recovery states, and exact player study and communication entry points.
   - [x] Index all registered surfaces with their known source, rendered, and input evidence. Record distinct controls and arguments exercised in the batch 36 fixtures.
   - [x] Capture the opened Dashboard Fill, both Smart Script routes, sent Homework details, Conversation Alerts, and active-season video or note retry controls.
+  - [x] Exercise the Smart Script action row at a short desktop viewport, sent Homework Duplicate and Follow up, active-season diagram retry and removal, and legacy Admin Security invitation status controls.
+  - [x] Open Play Discussion markup and its posted attachment viewer from the Script presentation, including the nested caption prompt.
   - [ ] Confirm reachability of the remaining source-only candidates and alternate role and data states.
 - [ ] **05. Record control coverage.** Track alternate entry points, role restrictions, visible and disabled states, and outcomes using the evidence fields above.
   - [x] Record the Script More Tools, Cloud Script History Restore, and advanced print outcomes exercised in batch 34.
   - [x] Record the additional verified workbench, player study, roster, and recovery outcomes in batch 35.
   - [x] Record exact saved results, retry behavior, and focus outcomes for the batch 36 Script, Wristband, Game Plan, Call Sheet, and recovery controls.
   - [x] Record scoped Dashboard writes, Smart Script preview and apply, Homework reminder and archive, Conversation Alerts preferences, and active-season video and Home note outcomes.
+  - [x] Record matching Practice Script and Smart Script counts, preview action visibility, exact Homework copies, scoped diagram recovery, and invitation manual-link and status outcomes.
+  - [x] Verify drawing the selected play's diagram, canceling the caption without uploading, posting the exact image, and returning focus from the attachment viewer.
   - [ ] Map the remaining inventory entries to verified outcomes or explicit gaps.
 - [x] **06. Establish the automated baseline.** Run quick checks, the static UI audit, and focused local desktop browser specs. Record results with the tested commit.
 - [x] **07. Capture visual baselines.** Capture representative tabs, layers, and populated, empty, selected, and error states with deterministic fixtures.
@@ -178,6 +182,8 @@ Use `npm run test:e2e:local -- specs/<file>.spec.js` for the loopback browser ru
   - [x] Retest the batch 35 regressions in Chromium and desktop WebKit with focused cases for exact targets, failure and retry, and keyboard return.
   - [x] Retest the batch 36 workbench and recovery regressions in both desktop engines and link their before and after evidence.
   - [x] Retest batch 37 regressions in Chromium and desktop WebKit, including intervening edits, failed writes, exact retries, and keyboard return.
+  - [x] Retest the Script counts and short-window preview and the Homework Manage focus in both desktop engines. Verify active-season diagram retry and removal with scoped loopback responses.
+  - [x] Retest Play Discussion drawing, keyboard attachment access, and fullscreen Escape in both desktop engines.
   - [ ] Reconcile the remaining unverified inventory variants and link their outcomes.
 
 ## Pinned visual baseline
@@ -697,6 +703,18 @@ Use the log for scope, evidence, and confirmed defects. Prioritize data loss, wr
 | 05, 78–79, 82, 84 | Sent Homework Manage shows the exact recipients and completion. Cancel preserves the assignment, reminder retry targets it, and archive focuses Refresh after removing that assignment. The recipient and status text wrap with spacing. The two Conversation Alerts routes passed Follow, Mute retry, reload and Default with the expected focus and unread state. See [Staff Homework](tests/specs/79-desktop-quiz-coach-homework.spec.js) and [Bulletin Board](tests/specs/41-team-stream.spec.js). |
 | 05, 85, 90–91 | The active-season held video retry and removal target the exact job and preserve neighboring records. Earlier-season jobs keep Download and Remove, with retry withheld. Retrying a Home note save commits the offline draft and returns focus to the note. The media endpoints used disposable fixtures. See [Recovery actions](tests/specs/146-desktop-recovery-actions.spec.js). |
 | 04–05, 97, 100 | Remaining variants include active-season diagram operations, Homework Duplicate and Follow up, play discussion markup and attachments, and live invitation delivery. Physical 4×6 duplex registration remains deferred. |
+
+### Thirty-eighth fix batch
+
+| Point | Fix and verification |
+| --- | --- |
+| 04–05, 100 | The crosswalk records 154 rendered checkpoints and 1,207 trusted inputs from 23 passing scenarios per desktop engine. Each new outcome links to its browser assertions, captures, or intercepted request and receipt. See `.gate-artifacts/desktop-audit/batch-thirty-eight-control-evidence/`. |
+| 04–05, 24, 39, 41, 100 | Practice Script totals, period headers, and Smart Script previews use the same run/pass classification. The two-period fixture shows 3 runs, 11 passes, and 19 reps after a rep edit. Run Option counts as a run and legacy pass labels contribute to pass totals. RPO, tricks, and unknown labels are neutral. All four Smart Script actions stay visible with a populated preview at 1181×630 and both scroll areas respond to input. See [Smart Script](tests/specs/149-desktop-smart-script.spec.js). |
+| 04–05, 78, 100 | Homework Duplicate copies the original active recipients. Follow up selects the unfinished recipient. Both save a separate private draft with the frozen calls and questions, clear the old deadline, reopen the exact saved copy after reload, and return focus to the original Manage button. See [Staff Homework](tests/specs/79-desktop-quiz-coach-homework.spec.js). |
+| 04–05, 24, 75–76, 84, 100 | Mark Up Play opens above the Script presentation and renders the selected play's diagram. Reopening resets the tools. Canceling the caption leaves the drawing available without attaching it. The posted viewer opens the exact PNG and caption by pointer or keyboard, then restores focus to its attachment. See [Discussion media](tests/specs/150-desktop-discussion-media.spec.js). |
+| 04–05, 90–91, 100 | An active-season diagram retry preserves the bytes after a fixture conflict, uses the current revision of the same season, and stores the exact receipt. Cancel preserves the held records. Confirm removes only the chosen file and retry entry, including when a second held image belongs to the same play. See [Recovery actions](tests/specs/146-desktop-recovery-actions.spec.js). |
+| 04–05, 09, 88, 100 | Legacy Admin Security displays and copies the exact fixture manual link. Provider acceptance and a lost response after fixture commit both use one invitation POST. Check setup again and Try again fetch the pending status without resubmitting the invitation. The browser verified the displayed outcomes with intercepted responses. Live mailbox receipt remains open. See [Recovery actions](tests/specs/146-desktop-recovery-actions.spec.js). |
+| 04–05, 97, 100 | The remaining work includes source-only controls and alternate role and data states, plus live invitation receipt. The physical 4×6 check remains deferred. See `.gate-artifacts/desktop-audit/batch-thirty-eight-control-evidence/`. |
 
 ### Open desktop findings
 

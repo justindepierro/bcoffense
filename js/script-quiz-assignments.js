@@ -514,7 +514,7 @@ function _renderQuizAssignmentModal() {
   }
 }
 
-async function openQuizAssignmentManager(seed = null) {
+async function openQuizAssignmentManager(seed = null, { manageAssignmentId = "" } = {}) {
   if (!_canManageQuizHomework()) return;
   const owner = _quizAssignmentOwner();
   const refreshed = await refreshQuizAssignments({ quiet: false });
@@ -529,8 +529,12 @@ async function openQuizAssignmentManager(seed = null) {
     document.body.appendChild(overlay);
   }
   overlay.classList.remove("hidden");
-  const focusAction = seed?.assignmentId ? "editQuizAssignmentDraft" : seed?.sourceId ? "openQuizAssignmentForSource" : "openQuizAssignmentManager";
-  const focusArg = seed?.assignmentId || (seed?.sourceId ? `${seed.sourceKind}|${encodeURIComponent(seed.sourceId)}` : "");
+  const focusAction = manageAssignmentId
+    ? "openQuizAssignmentDetails"
+    : seed?.assignmentId ? "editQuizAssignmentDraft"
+      : seed?.sourceId ? "openQuizAssignmentForSource" : "openQuizAssignmentManager";
+  const focusArg = manageAssignmentId || seed?.assignmentId ||
+    (seed?.sourceId ? `${seed.sourceKind}|${encodeURIComponent(seed.sourceId)}` : "");
   const hostId = getCurrentAuthUser()?.managedCoach === true ? "managedQuizHomework" : "coachQuizSetupPage";
   overlay.dataset.returnFocus = `#${hostId} [data-action="${focusAction}"]${focusArg ? `[data-arg="${CSS.escape(focusArg)}"]` : ""}`;
   _renderQuizAssignmentModal();
@@ -691,9 +695,15 @@ function closeQuizAssignmentDetails() {
     focusLayerElement(manage || home.querySelector('[data-action="refreshQuizAssignments"]'));
   }
 }
-function duplicateQuizAssignment(id) { const assignment = _quizAssignmentById(id); if (!assignment) return; closeQuizAssignmentDetails(); openQuizAssignmentManager(_quizAssignmentSeed(assignment)); }
+function _openQuizAssignmentCopy(id, mode) {
+  const assignment = _quizAssignmentById(id);
+  if (!assignment) return;
+  closeQuizAssignmentDetails();
+  return openQuizAssignmentManager(_quizAssignmentSeed(assignment, mode), { manageAssignmentId: id });
+}
+function duplicateQuizAssignment(id) { return _openQuizAssignmentCopy(id, "duplicate"); }
 function editQuizAssignmentDraft(id) { const assignment = _quizAssignmentById(id); if (!assignment || assignment.status !== "draft") return; closeQuizAssignmentDetails(); openQuizAssignmentManager(_quizAssignmentSeed(assignment, "edit")); }
-function followUpQuizAssignment(id) { const assignment = _quizAssignmentById(id); if (!assignment) return; closeQuizAssignmentDetails(); openQuizAssignmentManager(_quizAssignmentSeed(assignment, "followup")); }
+function followUpQuizAssignment(id) { return _openQuizAssignmentCopy(id, "followup"); }
 async function resendQuizAssignment(id, trigger) {
   const assignment = _quizAssignmentById(id);
   if (assignment?.verificationMode !== "verified") return;

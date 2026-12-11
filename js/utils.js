@@ -698,7 +698,8 @@ function showPrompt(message, defaultValue = "", opts = {}) {
         </div>
       </div>
     `;
-    document.body.appendChild(overlay);
+    const mount = opts.mount instanceof HTMLElement ? opts.mount : document.body;
+    mount.appendChild(overlay);
 
     const input = overlay.querySelector(`#modalInput${mid}`);
     const confirmBtn = overlay.querySelector(`#modalConfirmBtn${mid}`);
