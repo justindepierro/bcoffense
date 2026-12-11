@@ -20,7 +20,7 @@ test.beforeEach(async ({}, info) => {
     "Uses a disposable desktop discussion on loopback.");
 });
 
-async function prepareDiscussion(page, context) {
+async function prepareDiscussion(page, context, uploadResponse) {
   const images = await page.evaluate(([firstId, secondId]) => Object.fromEntries([[firstId, "#528336"], [secondId, "#1470b8"]].map(([id, color]) => {
     const canvas = document.createElement("canvas");
     canvas.width = 360;
@@ -37,7 +37,7 @@ async function prepareDiscussion(page, context) {
     }
     return [id, canvas.toDataURL("image/png").split(",")[1]];
   })), [boundary.mediaId, field.mediaId]);
-  const data = { uploads: [], writes: [], requestedImages: [], requestedAttachments: [] };
+  const data = { uploads: [], writes: [], requestedImages: [], requestedAttachments: [], imageBytes: Buffer.from(images[field.mediaId], "base64") };
   const browserUploads = new Map();
   const posts = new Map();
   // WebKit's request interception can omit the file payload from a multipart
@@ -84,8 +84,11 @@ async function prepareDiscussion(page, context) {
       }
       const bytes = intercepted.length > 0 ? intercepted : generated;
       const upload = { id: `markup-upload-${data.uploads.length + 1}`, r2_key: "fixture/markup.png", type: form.get("type"),
-        caption: form.get("caption"), playId: form.get("playId"), contentType: file.type, sizeBytes: bytes.length, bytes };
+        caption: form.get("caption"), playId: form.get("playId"), uploadId: form.get("uploadId"),
+        fileName: file.name, contentType: file.type, sizeBytes: bytes.length, bytes };
       data.uploads.push(upload);
+      const result = await uploadResponse?.(upload, data.uploads.length);
+      if (result) return route.fulfill(result);
       return route.fulfill({ json: { ok: true, id: upload.id, r2_key: upload.r2_key, type: upload.type, sizeBytes: upload.sizeBytes } });
     }
     data.requestedAttachments.push(id);
@@ -100,7 +103,7 @@ async function prepareDiscussion(page, context) {
       const body = request.postDataJSON();
       data.writes.push({ id, body });
       const upload = data.uploads.find((item) => item.id === body.attachment?.id);
-      const post = { id: "markup-posted-note", authorId: "audit-staff", authorName: "Audit Staff", authorRole: "coach",
+      const post = { id: `markup-posted-note-${data.writes.length}`, authorId: "audit-staff", authorName: "Audit Staff", authorRole: "coach",
         body: body.body, postType: "comment", moderationStatus: "approved", createdAt: Math.floor(Date.now() / 1000),
         attachments: upload ? [{ id: upload.id, type: upload.type, caption: upload.caption }] : [], replies: [], reactions: [] };
       posts.set(id, [post]);
@@ -185,6 +188,132 @@ test("Discussion markup uses the selected image and cancels edits and caption wi
   await expect(opener).toBeFocused();
   await expect(composer(page).getByAltText("Pending attachment")).toBeHidden();
   expect(data.uploads).toHaveLength(0);
+});
+
+test("Discussion retries the exact attached image and removes a failed replacement", async ({ page, context }, info) => {
+  let finishReplacement;
+  const pendingReplacement = new Promise((resolve) => { finishReplacement = resolve; });
+  const failure = "Fixture image upload failed.";
+  const data = await prepareDiscussion(page, context, async (_upload, attempt) => {
+    if (attempt === 1 || attempt === 2) return { status: 503, json: { ok: false, error: failure } };
+    if (attempt === 5) {
+      await pendingReplacement;
+      return { status: 422, json: { ok: false, error: failure } };
+    }
+  });
+  const file = { name: "read.png", mimeType: "image/png", buffer: data.imageBytes };
+  const picker = composer(page).getByRole("button", { name: "Attach image", exact: true });
+  const retry = composer(page).getByRole("button", { name: "Retry", exact: true });
+  const remove = composer(page).getByRole("button", { name: "Remove attachment", exact: true });
+  const preview = composer(page).getByAltText("Pending attachment", { exact: true });
+  const status = composer(page).locator("[data-disc-attachment-status]");
+  const message = composer(page).getByRole("textbox");
+  const post = composer(page).getByRole("button", { name: "Post", exact: true });
+
+  await message.fill("Image after retry.");
+  const selection = page.waitForEvent("filechooser");
+  await picker.press("Enter");
+  await (await selection).setFiles(file);
+  await expect(retry).toBeVisible();
+  await expect(status).toHaveText(failure);
+  await expect(preview).toBeVisible();
+  await expect.poll(() => preview.evaluate((image) => image.naturalWidth)).toBe(360);
+  await expect(message).toHaveValue("Image after retry.");
+  await post.press("Enter");
+  await expect(retry).toBeFocused();
+  expect(data.writes).toHaveLength(0);
+  expect(data.uploads).toHaveLength(2);
+  await page.screenshot({ path: info.outputPath("image-upload-failed.png"), animations: "disabled", scale: "css" });
+
+  await retry.press("Enter");
+  await expect.poll(() => data.uploads).toHaveLength(3);
+  await expect(remove).toBeEnabled();
+  await expect(remove).toBeFocused();
+  await expect(retry).toBeHidden();
+  await expect(status).toHaveText("Image ready to post.");
+  for (const attempt of data.uploads) {
+    expect(attempt).toMatchObject({ bytes: data.imageBytes, playId: encodeURIComponent(uploadedFieldId),
+      contentType: "image/png", type: "image", uploadId: data.uploads[0].uploadId });
+  }
+  await post.press("Enter");
+  await expect(drawer(page).getByText("Image after retry.", { exact: true })).toBeVisible();
+  await expect.poll(() => data.writes).toHaveLength(1);
+  expect(data.writes[0]).toMatchObject({ id: uploadedFieldId, body: { attachment: { id: data.uploads[2].id,
+    sourcePlayId: encodeURIComponent(uploadedFieldId), type: "image" } } });
+
+  await message.fill("Text after removal.");
+  const chooseSecondImage = page.waitForEvent("filechooser");
+  await picker.click();
+  await (await chooseSecondImage).setFiles(file);
+  await expect(status).toHaveText("Image ready to post.");
+  try {
+    await composer(page).locator('input[type="file"]').setInputFiles({ ...file, name: "replacement.png" });
+    await expect(status).toHaveText("Uploading image…");
+    await expect(remove).toBeDisabled();
+    await post.press("Enter");
+    expect(data.writes).toHaveLength(1);
+    await expect.poll(() => data.uploads).toHaveLength(5);
+  } finally {
+    finishReplacement();
+  }
+  await expect(retry).toBeVisible();
+  await expect(status).toHaveText(failure);
+  expect(data.uploads[3].uploadId).not.toBe(data.uploads[0].uploadId);
+  expect(data.uploads[4]).toMatchObject({ fileName: "disc-attach.replacement.png", playId: encodeURIComponent(uploadedFieldId) });
+  await remove.press("Enter");
+  await expect(preview).toBeHidden();
+  await expect(retry).toBeHidden();
+  await expect(picker).toBeFocused();
+  await expect(message).toHaveValue("Text after removal.");
+  await post.press("Enter");
+  await expect.poll(() => data.writes).toHaveLength(2);
+  expect(data.writes[1]).toMatchObject({ id: uploadedFieldId, body: { body: "Text after removal." } });
+  expect(data.writes[1].body.attachment).toBeUndefined();
+  expect(data.uploads).toHaveLength(5);
+});
+
+test("Discussion retires a held image when Swipe View changes composers", async ({ page, context }) => {
+  let finishUpload;
+  const pendingUpload = new Promise((resolve) => { finishUpload = resolve; });
+  const data = await prepareDiscussion(page, context, async (_upload, attempt) => { if (attempt === 1) await pendingUpload; });
+  const input = composer(page).locator('input[type="file"]');
+  const file = { name: "first-play.png", mimeType: "image/png", buffer: data.imageBytes };
+  await input.setInputFiles(file);
+  const response = page.waitForResponse((result) => new URL(result.url()).pathname === "/api/attachments/upload");
+  try {
+    await expect.poll(() => data.uploads).toHaveLength(1);
+    await page.locator("#playPresentationPrev").click();
+    await expect(page.locator("#playPresentationTitle")).toHaveText("Trips Markup Boundary");
+    await expect(input).toHaveAttribute("data-play-id", encodeURIComponent("11::Trips::Markup Boundary"));
+  } finally {
+    finishUpload();
+  }
+  expect(await (await response).json()).toMatchObject({ ok: true, id: data.uploads[0].id });
+  const message = composer(page).getByRole("textbox");
+  const post = composer(page).getByRole("button", { name: "Post", exact: true });
+  await message.fill("Boundary play stays text only.");
+  await post.press("Enter");
+  await expect.poll(() => data.writes).toHaveLength(1);
+  expect(data.writes[0]).toMatchObject({ id: "11::Trips::Markup Boundary", body: { body: "Boundary play stays text only." } });
+  expect(data.writes[0].body.attachment).toBeUndefined();
+
+  await page.locator("#playPresentationNext").click();
+  await expect(input).toHaveAttribute("data-play-id", encodeURIComponent(uploadedFieldId));
+  await expect(composer(page).getByAltText("Pending attachment")).toBeHidden();
+  await message.fill("No hidden image on return.");
+  await post.press("Enter");
+  await expect.poll(() => data.writes).toHaveLength(2);
+  expect(data.writes[1]).toMatchObject({ id: uploadedFieldId, body: { body: "No hidden image on return." } });
+  expect(data.writes[1].body.attachment).toBeUndefined();
+
+  await input.setInputFiles(file);
+  await expect(composer(page).locator("[data-disc-attachment-status]")).toHaveText("Image ready to post.");
+  await message.fill("Fresh image for Wing.");
+  await post.press("Enter");
+  await expect.poll(() => data.writes).toHaveLength(3);
+  expect(data.writes[2]).toMatchObject({ id: uploadedFieldId, body: { attachment: {
+    id: data.uploads[1].id, sourcePlayId: encodeURIComponent(uploadedFieldId), type: "image",
+  } } });
 });
 
 test("Discussion posts the exact marked diagram and its viewer closes back to the attachment", async ({ page, context }, info) => {

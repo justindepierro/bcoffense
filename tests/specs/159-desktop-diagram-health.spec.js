@@ -36,6 +36,8 @@ const teamId = "desktop-diagram-health-fixture";
 const revision = "a".repeat(64);
 const image = readFileSync(join(__dirname, "../../icons/icon-192.png"));
 const checksum = createHash("sha256").update(image).digest("hex");
+const currentImage = readFileSync(join(__dirname, "../../icons/icon-512.png"));
+const currentChecksum = createHash("sha256").update(currentImage).digest("hex");
 const ready = { id: "health-ready", mediaId: "play:health-ready", play: "Ready Power", formation: "Trips", type: "Run" };
 const missing = { id: "health-missing", mediaId: "play:health-missing", play: "Missing Read", formation: "Doubles", type: "Run" };
 const shared = { formation: "Trips", play: "Twin Wheel", type: "Pass", personnel: "11" };
@@ -51,7 +53,7 @@ const sheet = (page) => page.getByRole("dialog", { name: "Playbook actions", exa
 const report = (page) => page.getByRole("dialog", { name: "Diagram Health", exact: true });
 const choice = (page) => page.getByRole("dialog", { name: "Recovery Upload", exact: true });
 
-async function openFixture(page, baseURL, role) {
+async function openFixture(page, baseURL, role, { extraDiagram = false, playerVisible = false, holdUploads } = {}) {
   const origin = new URL(baseURL).origin;
   expect(new URL(origin).hostname).toBe("127.0.0.1");
   const writes = [];
@@ -67,9 +69,13 @@ async function openFixture(page, baseURL, role) {
     headers: { ETag: `"${revision}"`, "X-BC-Workspace-Season": encodeURIComponent("null") },
     json: { ok: true, revision, seasonId: null, workspace: {
       app: "BCOffense", version: 3, playbook: JSON.stringify(playbook),
+      savedScripts: JSON.stringify([
+        { id: "health-practice", name: "Recovery Practice", playerVisible, plays: [ready, playbook[2]] },
+        { id: "health-draft", name: "Coach-only Practice", playerVisible: false, plays: [missing] },
+      ]),
     } },
   }));
-  await page.route("**/images/file?*", (route) => {
+  await page.route("**/images/file?*", async (route) => {
     const request = route.request();
     if (request.method() !== "PUT") return route.fulfill({ status: 404 });
     const sig = new URL(request.url()).searchParams.get("sig");
@@ -78,14 +84,16 @@ async function openFixture(page, baseURL, role) {
     const digest = headers["x-bc-idempotency-key"];
     if (bytes) expect(createHash("sha256").update(bytes).digest("hex")).toBe(digest);
     writes.push({ sig, team: headers["x-bc-expected-team"], recovery: headers["x-bc-recovery-upload"], digest });
-    return route.fulfill({ json: { ok: true, published: true, version: "diagram-health-fixture", sig, checksum: digest, size: bytes?.length ?? image.length } });
+    if (holdUploads) await holdUploads;
+    const size = sig === missing.mediaId ? currentImage.length : image.length;
+    return route.fulfill({ json: { ok: true, published: true, version: "diagram-health-fixture", sig, checksum: digest, size } });
   });
   await page.goto("/", { waitUntil: "domcontentloaded" });
   await expect(page.locator("body")).toHaveClass(/app-ready/);
   await dismissFirstUse(page);
   await goToTab(page, "playbook");
   if (role !== "player") {
-    expect(await page.evaluate(async ({ bytes, canonicalId }) => {
+    expect(await page.evaluate(async ({ bytes, canonicalId, currentOnly }) => {
       const twin = plays.find((play) => play.id === "health-first-wheel");
       const key = getPlayIdentityKey(twin, "tag");
       for (const sig of [canonicalId, key, "orphan-diagram-key"]) {
@@ -94,8 +102,14 @@ async function openFixture(page, baseURL, role) {
           throw new Error(`Could not seed ${sig}: ${error.message}`);
         });
       }
+      if (currentOnly) {
+        await playImages.set(currentOnly.sig, new Blob([new Uint8Array(currentOnly.bytes)], { type: "image/png" }), { emit: false });
+      }
       return key;
-    }, { bytes: [...image], canonicalId: ready.mediaId })).toBe("Trips|Twin Wheel|11|Pass");
+    }, {
+      bytes: [...image], canonicalId: ready.mediaId,
+      currentOnly: extraDiagram ? { sig: missing.mediaId, bytes: [...currentImage] } : null,
+    })).toBe("Trips|Twin Wheel|11|Pass");
   }
   return writes;
 }
@@ -177,7 +191,86 @@ test("admin recovery prompts for scope and leaves ambiguous and orphan diagrams 
   expect(writes).toEqual([{ sig: ready.mediaId, team: teamId, recovery: "1", digest: checksum }]);
   await expect(result).toContainText("1 of 3 selected diagrams uploaded. 2 need attention.");
   await expect(report(page)).toBeVisible();
+
+  await upload.press("Enter");
+  await recommended.press("Enter");
+  await expect.poll(() => writes.length).toBe(2);
+  expect(writes[1]).toEqual(writes[0]);
+  const localDigest = await page.evaluate(async (sig) => {
+    const bytes = await (await playImages.get(sig)).arrayBuffer();
+    const digest = await crypto.subtle.digest("SHA-256", bytes);
+    return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
+  }, ready.mediaId);
+  expect(localDigest).toBe(checksum);
+  const inlineReceipt = report(page).getByRole("status");
+  await expect(inlineReceipt).toHaveText("Recovery upload complete. 1 diagram uploaded.");
+  await expect(inlineReceipt).toBeInViewport();
+  await expect(result).toBeVisible();
+  const receiptBounds = await inlineReceipt.boundingBox();
+  const warningBounds = await result.boundingBox();
+  expect(receiptBounds.y + receiptBounds.height).toBeLessThan(warningBounds.y);
+  await writeFile(info.outputPath("recovery-repeat.json"), JSON.stringify({ writes, localDigest }, null, 2) + "\n");
+  await page.screenshot({ path: info.outputPath("recovery-complete-with-warning.png"), animations: "disabled", scale: "css" });
 });
+
+for (const entry of [
+  { scope: "Current Playbook (2)", playerVisible: false, targets: [[missing.mediaId, currentChecksum], [ready.mediaId, checksum]] },
+  { scope: "Player Visible (1)", playerVisible: true, targets: [[ready.mediaId, checksum]] },
+]) {
+  test(`compact admin ${entry.scope} recovery confirms the exact scoped uploads`, async ({ page, baseURL }, info) => {
+    let releaseUploads;
+    const holdUploads = new Promise((resolve) => { releaseUploads = resolve; });
+    const writes = await openFixture(page, baseURL, "admin", { extraDiagram: true, playerVisible: entry.playerVisible, holdUploads });
+    await openDiagramHealth(page, { keyboard: true });
+    const upload = report(page).getByRole("button", { name: "Admin Recovery: Upload Diagrams", exact: true });
+    await upload.press("Enter");
+    const selectedScope = choice(page).getByRole("button", { name: entry.scope, exact: true });
+    await expect(selectedScope).toBeFocused();
+    await expect(choice(page).getByRole("button", { name: "All Local (4)", exact: true })).toBeVisible();
+    await page.screenshot({ path: info.outputPath("recovery-scope.png"), animations: "disabled", scale: "css" });
+
+    const count = entry.targets.length;
+    const diagramCount = `${count} diagram${count === 1 ? "" : "s"}`;
+    const dock = page.locator("#workspaceSyncDock");
+    const receipt = page.locator(".toast-success").filter({ hasText: `Recovery upload complete. ${diagramCount} uploaded.` });
+    try {
+      await selectedScope.press("Enter");
+      await expect(choice(page)).toBeHidden();
+      await expect(upload).toBeFocused();
+      await expect(dock).toBeVisible();
+      await expect(dock).toHaveAttribute("data-sync-channel", "media");
+      await expect(dock.locator(".workspace-sync-dock__text")).toHaveText(`Uploading ${diagramCount}...`);
+      await expect.poll(() => writes.length).toBe(count);
+      await expect(receipt).toHaveCount(0);
+      if (entry.playerVisible) {
+        await report(page).getByRole("button", { name: "Done", exact: true }).click();
+        await expect(report(page)).toBeHidden();
+        await openDiagramHealth(page);
+      }
+    } finally {
+      releaseUploads();
+    }
+
+    await expect(page.locator('#workspaceSyncDock[data-sync-channel="media"][data-sync-state="syncing"]')).toBeHidden();
+    await writeFile(info.outputPath("recovery-writes.json"), JSON.stringify(writes, null, 2) + "\n");
+    expect([...writes].sort((left, right) => left.sig.localeCompare(right.sig))).toEqual(
+      entry.targets.map(([sig, digest]) => ({ sig, team: teamId, recovery: "1", digest })),
+    );
+    const readReceipts = (ids) => ids.map((id) => {
+      const play = plays.find(({ mediaId }) => mediaId === id);
+      const receipt = playImages.getCachedRemoteManifestForPlay(play);
+      return { id, checksum: receipt?.checksum, size: receipt?.size };
+    });
+    const expectedReceipts = entry.targets.map(([id, checksum]) => ({
+      id, checksum, size: id === missing.mediaId ? currentImage.length : image.length,
+    }));
+    await expect.poll(() => page.evaluate(readReceipts, entry.targets.map(([sig]) => sig))).toEqual(expectedReceipts);
+    await expect(receipt).toBeVisible();
+    await expect(report(page)).toBeVisible();
+    await expect(report(page).getByRole("status")).toBeEmpty();
+    await page.screenshot({ path: info.outputPath("recovery-complete.png"), animations: "disabled", scale: "css" });
+  });
+}
 
 test("compact coach can review Diagram Health without upload and standard desktop omits its launcher", async ({ page, baseURL }) => {
   const writes = await openFixture(page, baseURL, "coach");

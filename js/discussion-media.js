@@ -8,22 +8,21 @@
 
 // ── Discussion Visual Attachments ─────────────────────────────────────────────
 
-/**
- * Map of composerId → { id, r2_key, type, caption, sizeBytes, sourcePlayId }
- * Populated after a successful upload, consumed on post submit.
- */
-const _discPendingAttachments = new Map();
-/** Stores { file, playId } for failed uploads so the coach can retry. */
-const _discFailedUploads = new Map();
+// A discussion surface can reuse its container for another play. Keep each
+// attachment with the mounted composer that displays it.
+const _discPendingAttachments = new WeakMap();
+const _discFailedUploads = new WeakMap();
 
 /** Show/hide the uploading spinner and grey out the thumb. */
-function _discSetUploadingState(composerKey, isUploading) {
-  const composer = _discComposerForKey(composerKey);
+function _discSetUploadingState(composer, isUploading) {
   const pendingEl = composer?.querySelector("[data-disc-pending-attachment]") || null;
   const spinnerEl = composer?.querySelector(".disc-upload-spinner") || null;
   const retryEl = composer?.querySelector(".disc-upload-retry-btn") || null;
   const removeEl = composer?.querySelector(".disc-remove-attach-btn") || null;
   if (!pendingEl) return;
+  composer.querySelectorAll("[data-disc-image-picker], [data-action='discOpenMarkup']").forEach((button) => {
+    button.disabled = isUploading;
+  });
   if (isUploading) {
     pendingEl.classList.add("disc-pending--uploading");
     if (spinnerEl) spinnerEl.style.display = "inline-block";
@@ -37,8 +36,7 @@ function _discSetUploadingState(composerKey, isUploading) {
 }
 
 /** Show the retry button after a failed upload. */
-function _discShowRetryState(composerKey) {
-  const composer = _discComposerForKey(composerKey);
+function _discShowRetryState(composer) {
   const retryEl = composer?.querySelector(".disc-upload-retry-btn") || null;
   const removeEl = composer?.querySelector(".disc-remove-attach-btn") || null;
   if (retryEl) retryEl.style.display = "inline-flex";
@@ -46,28 +44,36 @@ function _discShowRetryState(composerKey) {
 }
 
 /** Clear the pending attachment thumbnail UI for a given composer. */
-function _discClearPendingAttachmentUI(composerKey) {
-  const composer = _discComposerForKey(composerKey);
+function _discClearPendingAttachmentUI(composer) {
   const pendingEl = composer?.querySelector("[data-disc-pending-attachment]") || null;
   const thumbEl = composer?.querySelector(".disc-pending-thumb") || null;
   if (pendingEl) pendingEl.style.display = "none";
-  if (thumbEl) thumbEl.src = "";
+  if (thumbEl) {
+    if (thumbEl.src.startsWith("blob:")) URL.revokeObjectURL(thumbEl.src);
+    thumbEl.removeAttribute("src");
+  }
+  const status = composer?.querySelector("[data-disc-attachment-status]");
+  if (status) status.textContent = "";
 }
 
 /** Show the pending attachment thumbnail in the composer. */
-function _discShowPendingAttachmentUI(composerKey, previewUrl) {
-  const composer = _discComposerForKey(composerKey);
+function _discShowPendingAttachmentUI(composer, previewUrl) {
   const pendingEl = composer?.querySelector("[data-disc-pending-attachment]") || null;
   const thumbEl = composer?.querySelector(".disc-pending-thumb") || null;
   if (pendingEl) pendingEl.style.display = "flex";
-  if (thumbEl) thumbEl.src = previewUrl;
+  if (thumbEl && thumbEl.src !== previewUrl) {
+    thumbEl.src = previewUrl;
+    // Keep the loaded bitmap without leaving its temporary URL alive.
+    thumbEl.decode().catch(() => {}).then(() => URL.revokeObjectURL(previewUrl));
+  }
 }
 
 /**
  * Upload a blob/file to /api/attachments/upload and return { id, r2_key, type, sizeBytes }.
- * Returns null on failure (already shows a toast).
+ * Returns null on failure after reporting the message.
  */
-async function _discUploadAttachment(blob, type, caption, sourcePlayId, uploadId = crypto.randomUUID()) {
+async function _discUploadAttachment(blob, type, caption, sourcePlayId, uploadId = crypto.randomUUID(),
+  reportFailure = (message) => showToast(message, { duration: 3500, type: "error" })) {
   let failure = "";
   for (let attempt = 0; attempt < 2; attempt += 1) {
     const formData = new FormData();
@@ -92,7 +98,7 @@ async function _discUploadAttachment(blob, type, caption, sourcePlayId, uploadId
     // second R2 object because the immutable upload ID is reused.
     if (attempt === 0) await new Promise((resolve) => setTimeout(resolve, 750));
   }
-  showToast(failure || "Attachment upload failed.", { duration: 3500, type: "error" });
+  reportFailure(failure || "Attachment upload failed.");
   return null;
 }
 
@@ -102,17 +108,18 @@ async function _discUploadAttachment(blob, type, caption, sourcePlayId, uploadId
  */
 function discRemovePendingAttachment(arg, el) {
   const button = el instanceof Element ? el : (arg instanceof Element ? arg : null);
-  const composerKey = _discComposerKey(button?.closest(".disc-composer"));
-  if (!composerKey) return;
-  _discPendingAttachments.delete(composerKey);
-  _discFailedUploads.delete(composerKey);
-  _discClearPendingAttachmentUI(composerKey);
+  const composer = button?.closest(".disc-composer");
+  if (!composer) return;
+  const restoreFocus = button === document.activeElement;
+  _discPendingAttachments.delete(composer);
+  _discFailedUploads.delete(composer);
+  _discClearPendingAttachmentUI(composer);
   // Also reset retry/spinner state in case it was showing
-  const composer = _discComposerForKey(composerKey);
-  const retryEl = composer?.querySelector(".disc-upload-retry-btn") || null;
-  const spinnerEl = composer?.querySelector(".disc-upload-spinner") || null;
+  const retryEl = composer.querySelector(".disc-upload-retry-btn");
+  const spinnerEl = composer.querySelector(".disc-upload-spinner");
   if (retryEl) retryEl.style.display = "none";
   if (spinnerEl) spinnerEl.style.display = "none";
+  if (restoreFocus) focusLayerElement(composer.querySelector("[data-disc-image-picker]"));
 }
 
 /**
@@ -121,26 +128,44 @@ function discRemovePendingAttachment(arg, el) {
  */
 async function discRetryAttachmentUpload(arg, el) {
   const button = el instanceof Element ? el : (arg instanceof Element ? arg : null);
-  const composerKey = _discComposerKey(button?.closest(".disc-composer"));
-  if (!composerKey) return;
-  const failed = _discFailedUploads.get(composerKey);
+  const composer = button?.closest(".disc-composer");
+  const failed = _discFailedUploads.get(composer);
   if (!failed) return;
-  const { file, playId, previewUrl, uploadId } = failed;
-
-  // Restore the preview and start uploading again
-  _discShowPendingAttachmentUI(composerKey, previewUrl);
-  _discSetUploadingState(composerKey, true);
-
-  const result = await _discUploadAttachment(file, "image", "", playId, uploadId);
-  _discSetUploadingState(composerKey, false);
-  if (!result) {
-    _discShowRetryState(composerKey);
-    return;
+  const restoreFocus = button === document.activeElement;
+  const ready = await _discUploadComposerImage(composer, failed);
+  const active = document.activeElement;
+  if (composer.isConnected && restoreFocus && (active === document.body || active === button)) {
+    focusLayerElement(ready ? composer.querySelector(".disc-remove-attach-btn") : button);
   }
-  _discFailedUploads.delete(composerKey);
+}
+
+async function _discUploadComposerImage(composer, upload) {
+  const { file, playId, previewUrl, uploadId } = upload;
+  const status = composer.querySelector("[data-disc-attachment-status]");
+  _discPendingAttachments.delete(composer);
+  _discFailedUploads.delete(composer);
+  _discShowPendingAttachmentUI(composer, previewUrl);
+  _discSetUploadingState(composer, true);
+  status.textContent = "Uploading image…";
+
+  const result = await _discUploadAttachment(file, "image", "", playId, uploadId, (message) => {
+    if (composer.isConnected) status.textContent = message;
+  });
+  if (!composer.isConnected) {
+    URL.revokeObjectURL(previewUrl);
+    return false;
+  }
+  if (!result) {
+    _discFailedUploads.set(composer, upload);
+    _discSetUploadingState(composer, false);
+    _discShowRetryState(composer);
+    return false;
+  }
   result.sourcePlayId = playId;
-  _discPendingAttachments.set(composerKey, result);
-  showToast("Image ready to post.", { duration: 2000, type: "success" });
+  _discPendingAttachments.set(composer, result);
+  _discSetUploadingState(composer, false);
+  status.textContent = "Image ready to post.";
+  return true;
 }
 
 // ── Image file picker upload ──────────────────────────────────────────────────
@@ -153,6 +178,11 @@ function _discWireAttachmentInputs(container) {
   container.querySelectorAll(".disc-img-file-input").forEach((input) => {
     if (input._discWired) return;
     input._discWired = true;
+    const composer = input.closest(".disc-composer");
+    const picker = composer?.querySelector("[data-disc-image-picker]");
+    if (!picker) return;
+    input.id = `disc-image-input-${crypto.randomUUID()}`;
+    picker.dataset.target = input.id;
     input.addEventListener("change", async (e) => {
       const file = e.target.files?.[0];
       if (!file) return;
@@ -161,30 +191,14 @@ function _discWireAttachmentInputs(container) {
         input.value = "";
         return;
       }
-      const composerKey = _discComposerKey(input.closest(".disc-composer"));
       const playId = input.dataset.playId;
-      if (!composerKey || !playId) return;
-      const uploadId = crypto.randomUUID();
-      // Show local preview immediately and start uploading state
-      const previewUrl = URL.createObjectURL(file);
-      _discShowPendingAttachmentUI(composerKey, previewUrl);
-      _discSetUploadingState(composerKey, true);
-      _discFailedUploads.delete(composerKey);
-
-      const result = await _discUploadAttachment(file, "image", "", playId, uploadId);
+      if (!playId || picker.disabled) return;
+      const restoreFocus = picker === document.activeElement;
       input.value = "";
-      _discSetUploadingState(composerKey, false);
-      if (!result) {
-        // Keep the preview visible but show retry — don't clear the thumb
-        _discFailedUploads.set(composerKey, { file, playId, previewUrl, uploadId });
-        _discShowRetryState(composerKey);
-        _discPendingAttachments.delete(composerKey);
-        return;
+      await _discUploadComposerImage(composer, { file, playId, previewUrl: URL.createObjectURL(file), uploadId: crypto.randomUUID() });
+      if (composer.isConnected && restoreFocus && document.activeElement === document.body) {
+        focusLayerElement(picker);
       }
-      URL.revokeObjectURL(previewUrl);
-      result.sourcePlayId = playId;
-      _discPendingAttachments.set(composerKey, result);
-      showToast("Image ready to post.", { duration: 2000, type: "success" });
     });
   });
 }
@@ -195,7 +209,7 @@ const _discMarkupPlayByScope = new WeakMap();
 
 /**
  * State for the markup overlay.
- * @type {{ strokes: Array, currentTool: string, color: string, lineWidth: number, canvas: HTMLCanvasElement|null, baseImg: HTMLImageElement|null, composerId: string, playId: string }}
+ * @type {{ strokes: Array, currentTool: string, color: string, lineWidth: number, canvas: HTMLCanvasElement|null, baseImg: HTMLImageElement|null, composer: HTMLElement|null, playId: string }}
  */
 const _discMarkup = {
   strokes: [],
@@ -204,7 +218,7 @@ const _discMarkup = {
   lineWidth: 5,
   canvas: null,
   baseImg: null,
-  composerId: "",
+  composer: null,
   playId: "",
   drawing: false,
   currentPath: null,
@@ -216,13 +230,12 @@ const _discMarkup = {
 async function discOpenMarkup(arg, el) {
   const trigger = el instanceof Element ? el : (arg instanceof Element ? arg : null);
   const composer = trigger?.closest(".disc-composer");
-  const composerId = _discComposerKey(composer);
   const playId = trigger?.dataset?.playId || "";
-  if (!composerId || !playId) return;
+  if (!composer || !playId) return;
   const play = _discMarkupPlayByScope.get(_discScopeRoot(composer));
   const revision = ++_discMarkup.revision;
 
-  _discMarkup.composerId = composerId;
+  _discMarkup.composer = composer;
   _discMarkup.playId = playId;
   _discMarkup.strokes = [];
   _discMarkup.currentTool = "pen";
@@ -524,6 +537,7 @@ function discMarkupClose() {
   const overlay = document.getElementById("discMarkupOverlay");
   if (!overlay) return;
   _discMarkup.revision += 1;
+  _discMarkup.composer = null;
   if (typeof closeLayer === "function") closeLayer(overlay);
   overlay.classList.remove("visible");
   overlay.setAttribute("aria-hidden", "true");
@@ -534,11 +548,10 @@ function discMarkupClose() {
  * data-action="discMarkupAttach"
  */
 async function discMarkupAttach() {
-  const { canvas, composerId, playId, revision } = _discMarkup;
+  const { canvas, composer, playId, revision } = _discMarkup;
   const button = canvas?.closest("#discMarkupOverlay")?.querySelector('[data-action="discMarkupAttach"]');
   if (!button || button.disabled || _discMarkup.attaching) return;
-  const isCurrent = () => revision === _discMarkup.revision &&
-    _discComposerForKey(composerId)?.querySelector('[data-action="discOpenMarkup"]')?.dataset.playId === playId;
+  const isCurrent = () => revision === _discMarkup.revision && composer?.isConnected;
   _discMarkup.attaching = true;
   try {
     focusLayerElement(button);
@@ -555,11 +568,14 @@ async function discMarkupAttach() {
     const result = await _discUploadAttachment(blob, "markup", caption.trim(), playId);
     if (!result || !isCurrent()) return;
     result.sourcePlayId = playId;
-    _discPendingAttachments.set(composerId, result);
+    _discFailedUploads.delete(composer);
+    _discPendingAttachments.set(composer, result);
 
     // Show thumbnail in composer
     const previewUrl = URL.createObjectURL(blob);
-    _discShowPendingAttachmentUI(composerId, previewUrl);
+    _discShowPendingAttachmentUI(composer, previewUrl);
+    composer.querySelector("[data-disc-attachment-status]").textContent = "";
+    composer.querySelector(".disc-upload-retry-btn").style.display = "none";
 
     discMarkupClose();
     showToast("Play markup ready to post.", { duration: 2500, type: "success" });

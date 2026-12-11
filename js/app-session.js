@@ -114,7 +114,8 @@ function openRecoveryCenter(trigger) {
   const candidateMarkup = candidates.length
     ? candidates.map((candidate) => `
       <article class="cloud-sync-flow-card" style="align-items:flex-start; gap:6px;">
-        <div><span>${candidate.icon} ${escapeHtml(candidate.label)}</span><strong>${escapeHtml(candidate.summary)}</strong></div>
+        <span>${candidate.icon} ${escapeHtml(candidate.label)}</span>
+        <strong>${escapeHtml(candidate.summary)}</strong>
         <small>Saved locally ${escapeHtml(candidate.savedAt)}${candidate.expired ? " · older than the 24-hour recovery window" : ""}</small>
         <small>This is a legacy browser-only snapshot. It is quarantined and cannot overwrite the current workspace.</small>
         <button type="button" class="btn btn-secondary custom-modal-btn" data-action="discardLegacyRecoveryCandidate" data-arg="${escapeHtml(candidate.key)}">Discard this draft</button>
@@ -126,7 +127,7 @@ function openRecoveryCenter(trigger) {
       <div class="custom-modal-header"><span class="custom-modal-icon">🛟</span><h3 class="custom-modal-title" id="recoveryCenterTitle">Review Legacy Recovery</h3></div>
       <div class="custom-modal-body cloud-sync-body">
         <p>These are old, device-only draft records from the retired per-tab recovery system. They do not have a trusted base revision, so restoring one could replace newer work.</p>
-        <p class="cloud-sync-warning">They are review-and-discard only. Current recovery uses saved libraries and immutable cloud history—for example, an Index Card can be recovered from its own card menu without touching the rest of the Call Sheet.</p>
+        <p class="cloud-sync-warning">Review or discard these drafts here. Use saved libraries and immutable cloud history to recover current work. Cloud Index Card recovery is temporarily paused.</p>
         <div class="cloud-sync-flow-grid" aria-label="Legacy recovery candidates">${candidateMarkup}</div>
       </div>
       <div class="custom-modal-actions cloud-sync-actions">

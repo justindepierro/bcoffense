@@ -45,6 +45,7 @@ let coachAccessSelectedId = "";
 const coachAccessDrafts = new Map();
 let coachAccessLoadController = null;
 let coachAccessSavingId = "";
+let coachAccessSaveErrorToast = null;
 let coachInviteInFlight = false;
 
 function getCoachAccessOverlay() {
@@ -238,6 +239,9 @@ async function saveCoachAccess() {
   const layout = document.querySelector("#coachAccessBody .coach-access-layout");
   const button = document.querySelector(".coach-access-save .btn");
   const restoreSaveFocus = button === document.activeElement;
+  // Retire this save's previous error so the retry can announce a fresh result.
+  coachAccessSaveErrorToast?.remove();
+  coachAccessSaveErrorToast = null;
   coachAccessSavingId = coach.id;
   renderCoachAccessManager();
   try {
@@ -254,7 +258,11 @@ async function saveCoachAccess() {
     if (layout?.isConnected) coachAccessDrafts.set(coach.id, new Set(coach.permissions));
     showToast(`Access saved for ${coach.displayName || coach.email}.`, { type: "success", duration: 3000 });
   } catch (error) {
-    if (getCurrentAuthUser() === user) showToast(error.message || "Unable to save coach access.", { type: "error", duration: 4200 });
+    if (getCurrentAuthUser() === user) {
+      const existingToast = document.querySelector(".toast");
+      const errorToast = showToast(error.message || "Unable to save coach access.", { type: "error", duration: 4200 });
+      if (errorToast !== existingToast) coachAccessSaveErrorToast = errorToast;
+    }
   } finally {
     coachAccessSavingId = "";
     const overlay = getCoachAccessOverlay();

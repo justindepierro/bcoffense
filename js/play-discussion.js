@@ -510,22 +510,6 @@ function _discRootComposer(scopeRoot) {
   return scopeRoot?.querySelector(".disc-composer[data-disc-root-composer]") || null;
 }
 
-// Attachment drafts belong to a *visible composer*, not just a play. A coach
-// can have the same play open in the playbook, Game Plan, and swipe view at
-// once, so a play-only key would let one panel overwrite another panel's draft.
-function _discComposerKey(composer) {
-  if (!(composer instanceof Element)) return "";
-  const scope = _discScopeRoot(composer)?.dataset?.discScope || "discussion";
-  const token = composer.dataset.discComposerToken || "root";
-  return `${scope}::${token}`;
-}
-
-function _discComposerForKey(composerKey) {
-  return Array.from(document.querySelectorAll(".disc-composer")).find(
-    (composer) => _discComposerKey(composer) === String(composerKey),
-  ) || null;
-}
-
 function _discCountInScope(scopeRoot) {
   return scopeRoot?.closest(".disc-section")?.querySelector(".disc-count") || null;
 }
@@ -1195,7 +1179,6 @@ function _discComposerContextHtml(periodName) {
 function _discComposerHtml(playId, playSig, parentPostId = null, periodName) {
   const isReply = !!parentPostId;
   const placeholder = isReply ? "Write a reply…" : "Write a message…";
-  const composerToken = isReply ? `reply-${parentPostId}` : "root";
   const phoneKeyboard = _discPhoneKeyboardSend();
   const isStaff = _discIsStaff();
   const posCtx = !isReply ? _discComposerContextHtml(periodName) : "";
@@ -1242,14 +1225,14 @@ function _discComposerHtml(playId, playSig, parentPostId = null, periodName) {
     `<button class="btn btn-xs disc-attach-btn" data-action="discOpenMarkup"` +
     ` data-play-id="${escapeHtml(playId)}" title="Annotate play diagram">` +
     `${communicationIcon("pencil")} Mark Up Play</button>` +
-    `<label class="btn btn-xs disc-attach-btn" title="Attach image">` +
-    `${communicationIcon("paperclip")} Image` +
+    `<button type="button" class="btn btn-xs disc-attach-btn" data-action="triggerClick" data-disc-image-picker aria-label="Attach image" title="Attach image">` +
+    `${communicationIcon("paperclip")} Image</button>` +
     `<input type="file" accept="image/jpeg,image/png,image/webp" class="disc-img-file-input"` +
-    ` data-play-id="${escapeHtml(playId)}" style="display:none">` +
-    `</label>` +
+    ` data-play-id="${escapeHtml(playId)}" hidden>` +
     `<div class="disc-pending-attachment" data-disc-pending-attachment style="display:none">` +
     `<img class="disc-pending-thumb" alt="Pending attachment" src="">` +
     `<span class="disc-upload-spinner" aria-hidden="true"></span>` +
+    `<span class="disc-attachment-status" data-disc-attachment-status role="status"></span>` +
     `<button class="btn btn-xs disc-upload-retry-btn"` +
     ` style="display:none" data-action="discRetryAttachmentUpload">${communicationIcon("refresh")} Retry</button>` +
     `<button class="btn btn-xs disc-remove-attach-btn" data-action="discRemovePendingAttachment" aria-label="Remove attachment">${communicationIcon("x")}</button>` +
@@ -1258,7 +1241,7 @@ function _discComposerHtml(playId, playSig, parentPostId = null, periodName) {
     : "";
 
   return (
-    `<div class="disc-composer${isReply ? " disc-composer--reply" : ""}" data-disc-composer-token="${escapeHtml(composerToken)}"${isReply ? "" : " data-disc-root-composer"}>${posCtx}` +
+    `<div class="disc-composer${isReply ? " disc-composer--reply" : ""}"${isReply ? "" : " data-disc-root-composer"}>${posCtx}` +
     attachBtns +
     rootComposerMode +
     typeSelect +
@@ -1334,8 +1317,12 @@ async function _discSubmitComposer(btn) {
   const body = textarea.value.trim();
   if (!body) { textarea.focus(); return; }
 
-  const composerKey = _discComposerKey(composer);
-  const attachment = _discPendingAttachments.get(composerKey) || undefined;
+  if (composer.querySelector(".disc-pending--uploading")) return;
+  if (_discFailedUploads.has(composer)) {
+    focusLayerElement(composer.querySelector(".disc-upload-retry-btn"));
+    return;
+  }
+  const attachment = _discPendingAttachments.get(composer);
   const user = _discAuthUser();
   const id = crypto.randomUUID();
   composer._discLastSubmitted = id;
@@ -1369,8 +1356,8 @@ async function _discSubmitComposer(btn) {
     if (_discOutgoing.get(id)?.state === "saving") _discUpdateOutgoing({ ...job, state: "queued" });
     textarea.value = "";
     _discRefreshCharCount(textarea);
-    _discPendingAttachments.delete(composerKey);
-    _discClearPendingAttachmentUI(composerKey);
+    _discPendingAttachments.delete(composer);
+    _discClearPendingAttachmentUI(composer);
     release();
     if (parentPostId && composer.isConnected) closeDiscReplyComposer(parentPostId, btn, { accepted: true });
   };

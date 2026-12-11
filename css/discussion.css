@@ -1749,24 +1749,25 @@ body[data-keyboard-open="true"] .disc-reply-sheet.visible {
   padding: var(--space-xs) 0 2px;
 }
 
-.disc-attach-btn {
-  cursor: pointer;
-}
-
-label.disc-attach-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-}
-
 .disc-pending-attachment {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: var(--space-xs);
   padding: 4px var(--space-xs);
   background: var(--color-bg-light);
   border: 1px solid var(--color-border);
   border-radius: var(--radius-sm);
+}
+
+.disc-attachment-status {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-xs);
+  overflow-wrap: anywhere;
+}
+
+.disc-attachment-status:empty {
+  display: none;
 }
 
 .disc-pending-thumb {

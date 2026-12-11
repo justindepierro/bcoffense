@@ -118,6 +118,118 @@ test.describe("Desktop Coach Access", () => {
     }
   });
 
+  test("failed access save retains the draft and retry confirms only the selected coach", async ({ page }, info) => {
+    const { parseCoachPermissions } = await import("../../functions/_lib/staff-access.js");
+    const accounts = [COACH_ONE, COACH_TWO].map((coach) => ({ ...coach, permissions: [...coach.permissions] }));
+    const attemptedWrites = [];
+    const unavailable = "Coach access fixture unavailable. Try again.";
+    let finishFailure;
+    const pendingFailure = new Promise((resolve) => { finishFailure = resolve; });
+    await page.route("**/auth/players", (route) => route.fulfill({ json: { ok: true, players: accounts } }));
+    await page.route("**/auth/players/*", async (route) => {
+      const { pathname } = new URL(route.request().url());
+      const payload = route.request().postDataJSON();
+      attemptedWrites.push({ pathname, method: route.request().method(), payload });
+      if (attemptedWrites.length === 1) {
+        await pendingFailure;
+        return route.fulfill({ status: 503, json: { ok: false, error: unavailable } });
+      }
+      accounts[0].permissions = parseCoachPermissions(payload.permissions, []);
+      return route.fulfill({ json: { ok: true, permissions: accounts[0].permissions } });
+    });
+
+    const access = await openCoachAccess(page);
+    const coachOne = access.getByRole("button", { name: /^Film Coach/ });
+    const coachTwo = access.getByRole("button", { name: /^Practice Coach/ });
+    const quiz = access.locator('[data-permission="tab:quiz"]');
+    const questions = access.locator('[data-permission="feature:questions"]');
+    const save = access.getByRole("button", { name: "Save access", exact: true });
+    const refresh = access.getByRole("button", { name: "Refresh", exact: true });
+    const permissions = [...COACH_ONE.permissions.filter((permission) => permission !== "feature:questions"), "tab:quiz"];
+    const expectedWrite = {
+      pathname: `/auth/players/${COACH_ONE.id}`,
+      method: "POST",
+      payload: { action: "set-coach-access", permissions },
+    };
+
+    await expect(coachOne).toHaveClass(/\bis-selected\b/);
+    await quiz.check();
+    await questions.uncheck();
+    try {
+      await save.press("Enter");
+      await expect.poll(() => attemptedWrites).toEqual([expectedWrite]);
+      await expect(access.getByRole("button", { name: "Saving…" })).toBeDisabled();
+      await expect(quiz).toBeDisabled();
+      await expect(refresh).toBeDisabled();
+    } finally {
+      finishFailure();
+    }
+
+    const error = page.locator(".toast-error.show").filter({ hasText: unavailable });
+    await expect(error).toBeVisible();
+    await expect(save).toBeEnabled();
+    await expect(save).toBeFocused();
+    await expect(quiz).toBeChecked();
+    await expect(questions).not.toBeChecked();
+    expect(accounts).toEqual([COACH_ONE, COACH_TWO]);
+    await page.screenshot({ path: info.outputPath("coach-access-save-failed.png"), animations: "disabled", scale: "css" });
+
+    await page.keyboard.press("Enter");
+    await expect.poll(() => attemptedWrites).toEqual([expectedWrite, expectedWrite]);
+    await expect(save).toBeEnabled();
+    await expect(save).toBeFocused();
+    await expect(page.locator(".toast-success.show")).toHaveText("Access saved for Film Coach.");
+    await expect(error).toHaveCount(0);
+    await page.screenshot({ path: info.outputPath("coach-access-retry-saved.png"), animations: "disabled", scale: "css" });
+
+    await refresh.click();
+    await expect(quiz).toBeChecked();
+    await expect(questions).not.toBeChecked();
+    await coachTwo.press("Enter");
+    await expect(access.locator('[data-permission="tab:script"]')).toBeChecked();
+    await expect(quiz).not.toBeChecked();
+    expect(accounts).toEqual([{ ...COACH_ONE, permissions }, COACH_TWO]);
+    expect(attemptedWrites).toEqual([expectedWrite, expectedWrite]);
+  });
+
+  test("a save finishing after coach selection changes keeps the current draft and focus", async ({ page }) => {
+    await page.route("**/auth/players", (route) => route.fulfill({ json: { ok: true, players: [COACH_ONE, COACH_TWO] } }));
+    let finishSave;
+    const pendingSave = new Promise((resolve) => { finishSave = resolve; });
+    const expectedPermissions = [...COACH_ONE.permissions, "tab:quiz"];
+    await page.route(`**/auth/players/${COACH_ONE.id}`, async (route) => {
+      expect(route.request().postDataJSON()).toEqual({ action: "set-coach-access", permissions: expectedPermissions });
+      await pendingSave;
+      return route.fulfill({ json: { ok: true, permissions: expectedPermissions } });
+    });
+
+    const access = await openCoachAccess(page);
+    const coachTwo = access.getByRole("button", { name: /^Practice Coach/ });
+    const quiz = access.locator('[data-permission="tab:quiz"]');
+    const signals = access.locator('[data-permission="tab:signals"]');
+    const save = access.getByRole("button", { name: "Save access", exact: true });
+    await quiz.check();
+    try {
+      await save.press("Enter");
+      await expect(access.getByRole("button", { name: "Saving…" })).toBeDisabled();
+      await coachTwo.press("Enter");
+      await expect(save).toBeDisabled();
+      await signals.press("Space");
+      await expect(signals).toBeChecked();
+      await expect(signals).toBeFocused();
+    } finally {
+      finishSave();
+    }
+
+    await expect(page.locator(".toast-success.show")).toHaveText("Access saved for Film Coach.");
+    await expect(save).toBeEnabled();
+    await expect(coachTwo).toHaveClass(/\bis-selected\b/);
+    await expect(signals).toBeChecked();
+    await expect(signals).toBeFocused();
+    await expect(quiz).not.toBeChecked();
+    await expect(access.locator('[data-permission="tab:script"]')).toBeChecked();
+  });
+
   test("coach invitation draft and manual link survive account changes and a failed list refresh", async ({ page }) => {
     let postCount = 0;
     let failAccountRefresh = false;

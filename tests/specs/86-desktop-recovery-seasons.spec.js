@@ -122,6 +122,105 @@ test("returns focus through Recovery Tools and preserves reviewed copies", async
   expect(requests.every(({ method }) => method === "GET")).toBe(true);
 });
 
+test("Legacy Recovery discards only the selected draft or the remaining legacy drafts", async ({ page, baseURL }, info) => {
+  const origin = new URL(baseURL).origin;
+  expect(new URL(origin).hostname).toBe("127.0.0.1");
+  const writes = [];
+  const startupPosts = new Set(["/media/migrate-legacy-signal-manifests", "/api/telemetry"]);
+  await page.route("**/*", (route) => {
+    const request = route.request();
+    const url = new URL(request.url());
+    if (url.origin !== origin) return route.abort();
+    if (["POST", "PUT", "PATCH", "DELETE"].includes(request.method())) {
+      if (!startupPosts.has(url.pathname)) writes.push({ method: request.method(), path: url.pathname });
+      return route.fulfill({ status: 405 });
+    }
+    return route.continue();
+  });
+  const requests = await openSettings(page);
+  const savedAt = new Date().toISOString();
+  const drafts = {
+    SCRIPT_DRAFT: { savedAt, name: "Quarantined audit script", plays: [{ play: "Old audit call" }, { isSeparator: true }] },
+    WRISTBAND_DRAFT: { savedAt: new Date(Date.now() - 48 * 60 * 60 * 1000).toISOString(), cards: [{ data: [{ play: "Old band call" }, null] }] },
+    CALLSHEET_DRAFT: { savedAt, callSheet: { Opening: { left: [{ play: "Old sheet call" }], right: [] } }, settings: { indexCards: [{ id: "old-card" }] } },
+    TENDENCIES_DRAFT: { savedAt, play: { formation: "Trips", coverage: "", down: "3" } },
+  };
+  const savedScripts = [{ id: "keep-saved-audit-script", name: "Keep saved audit script", plays: [currentPlay], savedAt }];
+  const evidenceId = await page.evaluate(async ({ drafts, savedScripts }) => {
+    for (const [key, value] of Object.entries({ ...drafts, SAVED_SCRIPTS: savedScripts })) {
+      if (!storageManager.set(STORAGE_KEYS[key], value, { skipCloudAutoPush: true })) throw new Error(`Could not seed ${key}`);
+    }
+    const evidence = await storageManager.appendBlockedEditorEvidence("script", {
+      name: "Keep blocked audit copy", plays: [{ play: "Protected audit call" }], workspace: { version: 1 },
+    });
+    return evidence.id;
+  }, { drafts, savedScripts });
+  const stored = () => page.evaluate(async (keys) => ({
+    drafts: Object.fromEntries(keys.map((key) => [key, storageManager.get(STORAGE_KEYS[key], null)])),
+    savedScripts: storageManager.get(STORAGE_KEYS.SAVED_SCRIPTS, []),
+    protectedCopies: (await storageManager.listBlockedEditorEvidence()).map(({ id }) => id),
+  }), Object.keys(drafts));
+  const initial = { drafts, savedScripts, protectedCopies: [evidenceId] };
+  expect(await stored()).toEqual(initial);
+
+  const direct = settings(page).getByRole("button", { name: "Review old drafts", exact: true });
+  const legacy = page.getByRole("dialog", { name: "Review Legacy Recovery", exact: true });
+  const rows = legacy.locator(".cloud-sync-flow-card");
+  const close = legacy.getByRole("button", { name: "Close", exact: true });
+  const all = legacy.getByRole("button", { name: "Discard all legacy drafts", exact: true });
+  const scriptRow = rows.filter({ hasText: "Quarantined audit script" });
+  await direct.click();
+  await expect(close).toBeFocused();
+  await expect(rows.locator("strong")).toHaveText([
+    "1 play · Quarantined audit script", "1 play across 1 card", "1 category record · 1 index card", "2 filled fields",
+  ]);
+  expect(await rows.evaluateAll((cards) => cards.every((card) =>
+    card.querySelector("strong").getBoundingClientRect().top > card.querySelector("span").getBoundingClientRect().bottom,
+  ))).toBe(true);
+  await expect(rows.filter({ hasText: "Wristband" })).toContainText("older than the 24-hour recovery window");
+  await page.screenshot({ path: info.outputPath("legacy-drafts-populated.png"), animations: "disabled", scale: "css" });
+  await close.press("Enter");
+  await expect(legacy).toBeHidden();
+  await expect(direct).toBeFocused();
+  expect(await stored()).toEqual(initial);
+
+  await direct.press("Enter");
+  await scriptRow.getByRole("button", { name: "Discard this draft", exact: true }).press("Enter");
+  await expect(scriptRow).toHaveCount(0);
+  await expect(rows).toHaveCount(3);
+  await expect(close).toBeFocused();
+  expect(await stored()).toEqual({ ...initial, drafts: { ...drafts, SCRIPT_DRAFT: null } });
+  await page.keyboard.press("Escape");
+  await expect(direct).toBeFocused();
+
+  const advanced = settings(page).getByRole("button", { name: "Advanced admin tools", exact: true });
+  const recovery = page.getByRole("dialog", { name: "Save & Recovery", exact: true });
+  const nested = recovery.getByRole("button", { name: "Review old drafts", exact: true });
+  await advanced.click();
+  await nested.click();
+  await expect(rows).toHaveCount(3);
+  await all.click();
+  await expect(legacy).toContainText("No legacy recovery drafts are stored on this device.");
+  await expect(all).toHaveCount(0);
+  await expect(close).toBeFocused();
+  await page.screenshot({ path: info.outputPath("legacy-drafts-empty.png"), animations: "disabled", scale: "css" });
+  await page.keyboard.press("Escape");
+  await expect(nested).toBeFocused();
+  await recovery.getByRole("button", { name: "Close", exact: true }).press("Enter");
+  await expect(advanced).toBeFocused();
+  const cleared = { ...initial, drafts: Object.fromEntries(Object.keys(drafts).map((key) => [key, null])) };
+  expect(await stored()).toEqual(cleared);
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await expect(page.locator("body")).toHaveClass(/app-ready/);
+  expect(await stored()).toEqual(cleared);
+  expect(writes).toEqual([]);
+  expect(requests.every(({ method }) => method === "GET")).toBe(true);
+
+  await page.locator('[data-action="showUpload"]').filter({ visible: true }).first().click();
+  await direct.click();
+  await expect(legacy).toContainText("Cloud Index Card recovery is temporarily paused.");
+});
+
 test("downloads and reopens a season plan against its exact published revision", async ({ page }) => {
   const requests = await openSettings(page);
   const planButton = settings(page).getByRole("button", { name: "Plan without changing data" });

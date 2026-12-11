@@ -3002,31 +3002,44 @@ test("stale Index Card actions cannot modify or delete another card", async ({ p
   expect(result.message).toContain("changed");
 });
 
-test("paused Index Card cloud recovery does not modify or request data", async ({ page }) => {
-  const result = await page.evaluate(() => {
-    const card = _csNewCard("Keep");
-    card.front.push({ id: "keep", label: "Keep" });
+test("paused Index Card cloud recovery does not modify or request data", async ({ page }, info) => {
+  test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Requires disposable local Call Sheet records.");
+  await page.evaluate(() => {
+    const card = _csNewCard("Friday Card");
+    card.front.push({ id: "keep", label: "Friday situation" });
     callSheetSettings.indexCards = [card];
     _csIndexCardId = card.id;
     saveCallSheetSettings();
-    const before = JSON.stringify(callSheetSettings);
-    const originalFetch = window.fetch;
-    let requested = false;
-    window.fetch = () => { requested = true; throw new Error("Unexpected request"); };
-    try {
-      recoverCallSheetIndexCard();
-      return {
-        unchanged: before === JSON.stringify(callSheetSettings),
-        requested,
-        message: document.querySelector(".toast")?.textContent,
-      };
-    } finally {
-      window.fetch = originalFetch;
-    }
+    _csWriteWorkingRecord(STORAGE_KEYS.CALLSHEET_INDEX_CARD_LIBRARY, [
+      { id: "keep", name: "Saved Friday Card", card: _csSnapshotIndexCard(card, "Saved Friday Card") },
+    ], { localOnly: true });
+    callSheet["2nd-medium"].left = [{ play: "Keep the full sheet" }];
   });
-  expect(result.unchanged).toBe(true);
-  expect(result.requested).toBe(false);
-  expect(result.message).toContain("temporarily paused");
+  await page.locator("#callsheetIndexCardsBtn").click();
+  const more = page.getByRole("button", { name: "More card actions" });
+  await more.press("Enter");
+  await expect(more).toHaveAttribute("aria-expanded", "true");
+  const recovery = page.getByRole("button", { name: /Cloud recovery paused/ });
+  await expect(recovery).toBeVisible();
+  await page.screenshot({ path: info.outputPath("index-card-cloud-recovery-menu.png"), animations: "disabled", scale: "css" });
+
+  const snapshot = () => page.evaluate(() => JSON.stringify({
+    settings: callSheetSettings,
+    storedSettings: storageManager.get(STORAGE_KEYS.CALL_SHEET_SETTINGS),
+    library: storageManager.get(STORAGE_KEYS.CALLSHEET_INDEX_CARD_LIBRARY),
+    sheet: callSheet,
+  }));
+  const before = await snapshot();
+  const recoveryRequests = [];
+  await page.route("**/sync/backup*", (route) => {
+    recoveryRequests.push(route.request().method());
+    return route.fulfill({ status: 500, json: { error: "Unexpected recovery request" } });
+  });
+  await recovery.press("Enter");
+  await expect(page.locator(".toast")).toContainText("Cloud Index Card recovery is temporarily paused");
+  await expect(page.getByRole("button", { name: "Friday Card", exact: true })).toHaveAttribute("aria-pressed", "true");
+  expect(await snapshot()).toBe(before);
+  expect(recoveryRequests).toEqual([]);
 });
 
 test("play menu escapes category names and rejects a replaced call", async ({ page }) => {

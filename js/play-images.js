@@ -2075,9 +2075,8 @@
         // Avoid re-encoding a local canonical player copy during repair. It
         // is the exact payload whose checksum is in the D1 manifest; changing
         // even one byte would turn a safe restore into an unsafe replacement.
-        const playerBlob = opts.recoveryOnly === true && localSig === identityKey
-          ? blob
-          : await _playerPublishBlob(blob);
+        const exactRecovery = opts.recoveryOnly === true && localSig === identityKey;
+        const playerBlob = exactRecovery ? blob : await _playerPublishBlob(blob);
         assertReady();
         const uploaded = await _putRemoteImage(identityKey, playerBlob, {
           recoveryOnly: opts.recoveryOnly === true,
@@ -2085,9 +2084,12 @@
         });
         assertReady();
         if (uploaded.ok) {
-          await set(identityKey, playerBlob);
+          // Rewriting the same IndexedDB Blob can invalidate it in WebKit.
+          // A canonical repair already has the exact local bytes at this key.
+          if (!exactRecovery) await set(identityKey, playerBlob);
           assertReady();
           _applyRemoteManifest(identityKey, uploaded.manifest);
+          if (exactRecovery) _emitChange(identityKey);
           result.pushed += 1;
         } else {
           result.failed += 1;
@@ -3798,6 +3800,7 @@
           <h3 class="custom-modal-title" id="playDiagramHealthTitle">Diagram Health</h3>
           <button class="modal-close" aria-label="Close" data-action="closePlayDiagramHealth">×</button>
         </div>
+        <div class="pb-diagram-health-recovery-status" role="status"></div>
         <div class="custom-modal-body pb-health-body" id="playDiagramHealthBody">
           <div class="pb-health-empty">Checking local diagram keys...</div>
         </div>
@@ -3943,6 +3946,7 @@
       }
       return;
     }
+    const reportStatus = document.querySelector("#playDiagramHealthOverlay:not([inert]) .pb-diagram-health-recovery-status");
     const plan = await buildSyncPlan();
     const allKeys = plan.allKeys;
     // eslint-disable-next-line no-console
@@ -3992,18 +3996,29 @@
       }
       return;
     }
+    if (reportStatus) reportStatus.textContent = "";
     const result = await syncToRemote(scope.plays, {
       keys: scope.keys,
       recoveryOnly: true,
     });
     // eslint-disable-next-line no-console
     console.log("[Diagrams] R2 recovery upload result:", result);
-    if ((result.failed || result.skipped || result.pushed === 0) && typeof showToast === "function") {
+    if (typeof showToast !== "function") return;
+    if (result.failed || result.skipped || result.pushed === 0) {
       const firstIssue = result.errors[0]?.error ? ` ${result.errors[0].error}` : "";
       showToast(
         `${result.pushed} of ${scope.keys.length} selected diagram${scope.keys.length === 1 ? "" : "s"} uploaded. ${result.failed + result.skipped} need attention.${firstIssue}`,
         { type: result.pushed ? "warning" : "error", duration: 6500 },
       );
+    } else {
+      const message = `Recovery upload complete. ${_diagramCountLabel(result.pushed)} uploaded.`;
+      // The shared toast keeps a persistent warning visible. Report this
+      // successful scope alongside it only in the report that started it.
+      if (reportStatus?.isConnected && !reportStatus.closest("[inert]") && document.querySelector('.toast[data-persistent="true"]')) {
+        reportStatus.textContent = message;
+      } else {
+        showToast(message, { type: "success", duration: 4500 });
+      }
     }
   };
 

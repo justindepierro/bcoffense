@@ -99,7 +99,7 @@ assert.match(discussionClient, /signal: controller\.signal/, "thread fetches are
 assert.match(discussionClient, /function _discPostInScope\(scopeRoot, postId\)/, "reply and reaction updates resolve inside the panel that initiated them");
 assert.match(discussionClient, /section\.querySelector\("\.disc-body"\)/, "Game Plan and Playbook discussions do not reuse a document-global discussion body");
 assert.match(discussionClient, /data-disc-posts/, "discussion post lists are addressed through their local scope rather than a repeated global ID");
-assert.match(discussionClient, /function _discComposerKey\(composer\)/, "attachment drafts are scoped to the visible composer, not only the play");
+assert.match(discussionClient, /_discPendingAttachments\.get\(composer\)/, "posting reads attachments only from the mounted composer");
 assert.match(discussionClient, /function _discSendDurable\(payload\)/, "new comments and replies use the durable send boundary");
 assert.match(discussionClient, /discussion-outbox-delivered/, "a delayed message replaces only its own optimistic card when delivered");
 assert.match(discussionOutbox, /indexedDB\.open\(DB_NAME, VERSION\)/, "the outbox persists pending discussion work across app restarts");
@@ -114,9 +114,9 @@ assert.match(discussionClient, /id: "game-plan-discussion"[\s\S]*scrollElement: 
 assert.match(discussionMedia, /id: "discussion-markup"[\s\S]*scrollElement: overlay\.querySelector\("\.disc-markup-panel"\)[\s\S]*blocking: true/, "diagram markup uses the shared modal lifecycle without closing its reply composer");
 assert.match(discussionMedia, /discAttachmentViewerOverlay[\s\S]*id: "discussion-attachment-viewer"[\s\S]*blocking: true/, "attachment viewing is a registered, safe blocking layer");
 assert.match(discussionMedia, /overlay\.addEventListener\("keydown", \(event\) => \{[\s\S]*event\.key !== "Escape"/, "discussion blocking layers provide an explicit Escape dismissal path");
-assert.match(discussionMedia, /const _discPendingAttachments = new Map\(\)/, "attachment drafts are owned with the attachment and markup runtime");
+assert.match(discussionMedia, /const _discPendingAttachments = new WeakMap\(\)/, "attachment drafts follow the mounted composer element in the media runtime");
 assert.match(discussionMedia, /function _discWireAttachmentInputs\(container\)/, "composer attachment inputs are wired by the media owner");
-assert.doesNotMatch(discussionClient, /const _discPendingAttachments = new Map\(\)/, "thread runtime does not retain attachment state after the media split");
+assert.doesNotMatch(discussionClient, /const _discPendingAttachments = /, "thread runtime does not retain attachment state after the media split");
 assert.match(discussionClient, /function switchDiscComposerType\(arg\)/, "discussion composers support a direct touch-friendly Comment or Ask question choice");
 assert.match(discussionClient, /disc-composer-mode-btn/, "the native post-type dropdown is backed by visible composer mode buttons");
 assert.match(discussionClient, /assistant_coach/, "managed assistant coaches receive the same visual treatment as other staff in discussions");

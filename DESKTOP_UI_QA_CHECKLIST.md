@@ -50,6 +50,10 @@ Use `npm run test:e2e:local -- specs/<file>.spec.js` for the loopback browser ru
   - [x] Open per-play Signals from filtered Playbook, a Script row, player study, and Swipe View.
   - [x] Open Game Plan's compact Bulk menu and its destination picker from Add selected and Add all visible.
   - [x] Open the compact bottom More menu by keyboard and choose Game Plan. Exercise the top navigation and Utilities handoffs after resize.
+  - [x] Open the Index Card More actions menu by keyboard and activate Cloud recovery paused.
+  - [x] Open Review Legacy Recovery through Settings and from Save & Recovery. Exercise Discard this draft and Discard all legacy drafts.
+  - [x] Activate both recommended Diagram Health Recovery Upload choices when Current Playbook and Player Visible are each offered.
+  - [x] Open the real image chooser by keyboard from Swipe View Discussion. Activate Retry and Remove attachment on the visible composer.
   - [ ] Confirm reachability of the remaining source-only candidates and alternate role and data states.
 - [ ] **05. Record control coverage.** Track alternate entry points, role restrictions, visible and disabled states, and outcomes using the evidence fields above.
   - [x] Record the Script More Tools, Cloud Script History Restore, and advanced print outcomes exercised in batch 34.
@@ -71,6 +75,11 @@ Use `npm run test:e2e:local -- specs/<file>.spec.js` for the loopback browser ru
   - [x] Verify the exact Signals component, notes, and clip request. Confirm a late manifest leaves the reopened play's preview intact and dismissal returns to the precise launcher.
   - [x] Verify compact Game Plan Bulk counts, exact box membership, duplicate skips, short-window scroll, cancellation, and responsive focus.
   - [x] Verify compact More closes with Escape and backdrop, releases its scroll lock at 561 px, and reveals the active Utilities button on expansion.
+  - [x] Verify Coach Access keeps the exact draft and focus after a failed save. Retry the same grant set and refresh to verify the stored permissions.
+  - [x] Verify the paused Index Card action shows its explanation without a cloud backup request or changes to the working card, library, or Full Sheet.
+  - [x] Verify targeted and bulk legacy draft discard. Confirm the saved Script and blocked editor copy survive reload and no discard request goes to the server.
+  - [x] Match Current Playbook and Player Visible recovery receipts to the exact diagram IDs and checksums. Verify a repeated canonical recovery preserves the local bytes and the earlier unmatched-diagram warning stays visible.
+  - [x] Verify Discussion Retry uses the same file and upload ID, Remove leaves the text draft, and a late upload cannot attach to another play.
   - [ ] Map the remaining inventory entries to verified outcomes or explicit gaps.
 - [x] **06. Establish the automated baseline.** Run quick checks, the static UI audit, and focused local desktop browser specs. Record results with the tested commit.
 - [x] **07. Capture visual baselines.** Capture representative tabs, layers, and populated, empty, selected, and error states with deterministic fixtures.
@@ -219,6 +228,9 @@ Use `npm run test:e2e:local -- specs/<file>.spec.js` for the loopback browser ru
   - [x] Retest the Bulletin Board reply and mention flows in desktop Chromium and both iPad WebKit orientations. Verify the exact reply and receipt when the keyboard hint property does not reflect to the DOM.
   - [x] Hold the Quiz progress asset while Player Home refreshes. Verify the exact release appears before the bundle is ready. Replay the committed delete and retained draft after a targeted lock-loss injection.
   - [x] Retest per-play Signals, compact Game Plan Bulk, and compact bottom More in Chromium and desktop WebKit with real pointer and keyboard input at the affected sizes.
+  - [x] Retest the Coach Access failure, successful retry, and selection change during a held save in Chromium and desktop WebKit.
+  - [x] Retest both Diagram Health receipt regressions and the repeat repair from a partial result in Chromium and desktop WebKit.
+  - [x] Retest Discussion image selection, replacement, and exact attachment ownership when navigating away and back. Replay the adjacent markup and viewer flows in both desktop engines.
   - [ ] Reconcile the remaining unverified inventory variants and link their outcomes.
 
 ## Pinned visual baseline
@@ -816,6 +828,17 @@ Use the log for scope, evidence, and confirmed defects. Prioritize data loss, wr
 | 04–05, 10, 18–24, 60, 100 | Compact Game Plan Bulk adds the exact selected or filtered calls to the chosen box, skips a duplicate already on the board, and keeps Cancel visible while the destination list scrolls at 640 × 470. Focus follows the rendered control when resizing with the picker open. Both desktop engines passed eight new and eight adjacent checks combined. See [compact Bulk checks](tests/specs/164-desktop-compact-gameplan-bulk.spec.js). |
 | 04–05, 11–12, 20, 24, 100 | The compact bottom More menu works by keyboard at 520 px. Escape and backdrop return to More. Expanding to 561 px closes the retired sheet, unlocks page scrolling, and focuses the visible Playbook tab. At 620 px with Installation active, focus reveals Utilities in the scrolling tab strip. Four desktop and two adjacent phone navigation checks passed. See [compact More checks](tests/specs/165-desktop-compact-primary-more.spec.js). |
 | 04–05, 88, 97, 100 | Remaining exact outcomes include Diagram Health Recovery Upload receipts for Current Playbook and Player Visible, Coach Access failed save and retry, and verified delivery to a live invitation mailbox. The physical 4×6 duplex check remains deferred at the user's request. See `.gate-artifacts/desktop-audit/batch-forty-four-control-evidence/`. |
+
+### Forty-fifth fix batch
+
+| Point | Fix and verification |
+| --- | --- |
+| 05, 10, 21, 23–24, 88, 100 | Coach Access retains the checked grants after a failed save and restores focus to Save access. An identical retry updates the chosen coach and displays the new success receipt. A pending Film Coach save leaves the active Practice Coach permission and focus in place when it finishes. All eight Coach Access cases passed across both desktop engines. See [Coach Access checks](tests/specs/49-desktop-coach-access.spec.js). |
+| 04–05, 19, 57–58, 90, 100 | Opening Cloud recovery paused from the Index Card More actions menu explains the pause. The working card remains selected, stored and working card and library data remain intact, and the Full Sheet and cloud backup endpoint see no action. The route passed in Chromium and desktop WebKit and both iPad orientations. See [Call Sheet save safety checks](tests/specs/36-callsheet-save-safety.spec.js). |
+| 04–05, 17, 20, 24, 90, 100 | Legacy Recovery separates draft type from summary and gives accurate Index Card recovery guidance. Close and Escape preserve the records. Discard this draft removes only the selected record, and bulk discard removes the three remaining legacy records without touching the saved Script or blocked editor copy. The outcome persists after reload. All ten recovery cases passed across both desktop engines. See [Legacy Recovery checks](tests/specs/86-desktop-recovery-seasons.spec.js). |
+| 04–05, 10, 21, 23, 74–75, 90–91, 100 | Diagram Health shows a success receipt for the confirmed Current Playbook or Player Visible scope. Each scope uploads only its exact media IDs and bytes. A repeat canonical repair preserves its local bytes. The report shows a scoped completion even while the earlier warning about unmatched diagrams remains visible. All twelve Diagram Health cases passed across both desktop engines. See [Diagram Health checks](tests/specs/159-desktop-diagram-health.spec.js). |
+| 04–05, 20–24, 75–76, 82, 100 | Swipe View Discussion opens the native image chooser by keyboard, retries the exact upload, and exposes the failure and ready states beside the thumbnail. Removing a failed replacement preserves the text draft. A held upload retires with its original composer when the coach changes plays. Posting on the next play and returning to the original play leave the retired attachment out of both posts. All eight attachment and markup cases passed across both desktop engines. See [Discussion media checks](tests/specs/150-desktop-discussion-media.spec.js). |
+| 04–05, 88, 97, 100 | The control inventory still needs reconciliation for remaining source-only candidates and role or data variants. Live invitation mailbox delivery remains open. The physical 4×6 duplex check remains deferred at the user's request. See `.gate-artifacts/desktop-audit/batch-forty-five-control-evidence/`. |
 
 ### Open desktop findings
 
