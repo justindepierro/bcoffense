@@ -1529,11 +1529,6 @@ function _scriptUsageKeys(play) {
   return [...new Set(keys)];
 }
 
-function _scriptUsageRepCount(play) {
-  const reps = Number(play?.reps);
-  return Number.isFinite(reps) && reps > 0 ? reps : 1;
-}
-
 function _addScriptUsageCounts(map, play, amount) {
   _scriptUsageKeys(play).forEach((key) => {
     map.set(key, (map.get(key) || 0) + amount);
@@ -1560,7 +1555,7 @@ function getPlayUsageIndex() {
     if (!Array.isArray(rows)) return;
     rows.forEach((play) => {
       if (!play || play.isSeparator) return;
-      _addScriptUsageCounts(map, play, _scriptUsageRepCount(play));
+      _addScriptUsageCounts(map, play, getScriptRepCount(play));
     });
   };
 

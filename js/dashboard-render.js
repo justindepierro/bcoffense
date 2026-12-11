@@ -538,7 +538,10 @@ function renderTeamPublishLedgerSummary() {
       </div>`;
     return;
   }
-  const failed = latest.result !== "success";
+  const needsAttention = latest.result !== "success";
+  const partial = latest.result === "partial";
+  const status = partial ? "Published with gaps" : needsAttention ? "Needs retry" : "Ready for players";
+  const releaseCaption = partial ? "Review domain" : needsAttention ? "Failed domain" : "Player release";
   const domains = Array.isArray(latest.domains) && latest.domains.length
     ? latest.domains.join(", ")
     : latest.failedDomain || "workspace";
@@ -550,12 +553,12 @@ function renderTeamPublishLedgerSummary() {
     : "Not confirmed";
   section.hidden = false;
   section.innerHTML = `
-    <div class="team-publish-ledger-card${failed ? " team-publish-ledger-card--failed" : ""}">
+    <div class="team-publish-ledger-card${needsAttention ? " team-publish-ledger-card--failed" : ""}">
       <div class="team-publish-ledger-head">
         <div>
           <span>Latest Published Workspace</span>
           <h3>${escapeHtml(latest.versionId || "Published version")}</h3>
-          <p>${escapeHtml(`${failed ? "Needs retry" : "Ready for players"} · ${_dashFormatDiagnosticDate(latest.timestamp)}`)}</p>
+          <p>${escapeHtml(`${status} · ${_dashFormatDiagnosticDate(latest.timestamp)}`)}</p>
         </div>
         <button type="button" class="btn btn-sm btn-secondary" data-action="openCloudSyncModal" data-auth-admin-only="true">
           Recovery Tools
@@ -567,15 +570,15 @@ function renderTeamPublishLedgerSummary() {
           <span>Published by</span>
         </div>
         <div class="team-publish-ledger-item">
-          <strong>${escapeHtml(failed ? latest.failedDomain || "workspace" : releaseLabel)}</strong>
-          <span>${escapeHtml(failed ? "Failed domain" : "Player release")}</span>
+          <strong>${escapeHtml(needsAttention ? latest.failedDomain || "workspace" : releaseLabel)}</strong>
+          <span>${escapeHtml(releaseCaption)}</span>
         </div>
         <div class="team-publish-ledger-item team-publish-ledger-item--wide">
-          <strong>${escapeHtml(failed ? domains : `${domains}${releaseDiagrams ? ` · ${releaseDiagrams} diagrams` : ""}`)}</strong>
-          <span>${escapeHtml(failed ? "Domains" : "Published content")}</span>
+          <strong>${escapeHtml(needsAttention ? domains : `${domains}${releaseDiagrams ? ` · ${releaseDiagrams} diagrams` : ""}`)}</strong>
+          <span>${escapeHtml(needsAttention ? "Domains" : "Published content")}</span>
         </div>
       </div>
-      ${failed && latest.retryAction ? `<p class="team-publish-ledger-warning">${escapeHtml(latest.retryAction)}</p>` : ""}
+      ${needsAttention && latest.retryAction ? `<p class="team-publish-ledger-warning">${escapeHtml(latest.retryAction)}</p>` : ""}
     </div>`;
 }
 

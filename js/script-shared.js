@@ -15,6 +15,11 @@ function classifyRunPass(type) {
   return "either";
 }
 
+function getScriptRepCount(play) {
+  const reps = Number(play?.reps);
+  return Number.isFinite(reps) && reps > 0 ? reps : 1;
+}
+
 function invalidateScoutCache() {
   _cachedScoutOpts = null;
   _cachedScoutOppName = null;

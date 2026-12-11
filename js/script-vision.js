@@ -1,7 +1,7 @@
 // ============================================================
 // SCRIPT VISION PANEL — practice rep distribution by Picture
 //
-// Visible only when Vision Mode is ON. Shows the % of plays in
+// Visible only in the staff Script builder when Vision Mode is on. Compares reps in
 // the current script[] grouped by the Four Pictures, vs. the
 // VISION_2026.repDistribution.byPicture targets.
 // ============================================================
@@ -25,34 +25,27 @@
   });
 })();
 
-// Map a play to one of the four pictures using familyMap entries that
-// carry a `picture` tag (added by vision-mode familyMap extension).
-function _scriptPictureOf(play) {
-  if (typeof _activeFamilyMap !== "function") return null;
-  const text = [play.play, play.basePlay, play.playTag1, play.playTag2, play.formation, play.notes]
-    .filter(Boolean)
-    .join(" ")
-    .toLowerCase();
-  const map = _activeFamilyMap();
-  for (const e of map) {
-    if (!e.picture) continue;
-    if (e.keywords.some((kw) => text.includes(kw))) return e.picture;
-  }
-  return null;
-}
-
 function renderScriptVisionPanel() {
   const panel = document.getElementById("visionRepPanel");
   if (!panel) return;
   const on = typeof isVisionMode === "function" && isVisionMode();
-  if (!on || typeof VISION_2026 === "undefined") {
+  if (!on || isPlayerScriptRole() || typeof VISION_2026 === "undefined") {
     panel.classList.add("hidden");
     panel.innerHTML = "";
     return;
   }
   const list =
     typeof script !== "undefined" && Array.isArray(script) ? script : [];
-  const total = list.length;
+  const counts = { wideZone: 0, pullers: 0, downhill: 0, antiFront: 0, _other: 0 };
+  let total = 0;
+  for (const play of list) {
+    if (!play || play.isSeparator) continue;
+    const reps = getScriptRepCount(play);
+    const picture = getPlayPicture(play);
+    const key = Object.hasOwn(counts, picture) ? picture : "_other";
+    counts[key] += reps;
+    total += reps;
+  }
   if (total === 0) {
     panel.classList.remove("hidden");
     panel.innerHTML = `
@@ -69,16 +62,10 @@ function renderScriptVisionPanel() {
     downhill: "Downhill/ISO",
     antiFront: "Anti-front",
   };
-  const counts = { wideZone: 0, pullers: 0, downhill: 0, antiFront: 0, _other: 0 };
-  list.forEach((p) => {
-    const pic = _scriptPictureOf(p);
-    if (pic && counts[pic] !== undefined) counts[pic]++;
-    else counts._other++;
-  });
   const rowsHtml = Object.keys(labels)
     .map((key) => {
       const cnt = counts[key];
-      const pct = total ? Math.round((cnt / total) * 100) : 0;
+      const pct = Math.round((cnt / total) * 100);
       const target = Math.round(((targets[key] ?? 0) || 0) * 100);
       const drift = pct - target;
       let driftHtml = "";
@@ -94,7 +81,7 @@ function renderScriptVisionPanel() {
       const fillPct = Math.min(100, pct);
       const targetPct = Math.min(100, target);
       return `
-        <div class="vrp-row" title="${cnt} of ${total} plays">
+        <div class="vrp-row" title="${cnt} of ${total} reps. Target ${target}%.">
           <div class="vrp-row-label">${labels[key]}</div>
           <div class="vrp-bar">
             <div class="vrp-bar-fill" style="width:${fillPct}%"></div>
@@ -108,13 +95,13 @@ function renderScriptVisionPanel() {
         </div>`;
     })
     .join("");
-  const otherPct = total ? Math.round((counts._other / total) * 100) : 0;
+  const otherPct = Math.round((counts._other / total) * 100);
   panel.classList.remove("hidden");
   panel.innerHTML = `
     <div class="vrp-shell">
       <div class="vrp-title">
         🎯 Vision Pulse
-        <span class="vrp-sub">${total} plays · target reps by Picture</span>
+        <span class="vrp-sub">${total} ${total === 1 ? "rep" : "reps"} · Picture targets</span>
       </div>
       <div class="vrp-rows">${rowsHtml}</div>
       ${counts._other ? `<div class="vrp-foot">Unclassified: ${counts._other} (${otherPct}%) — tag with a picture concept (Worm/Wolf, Rebel, Hulk, Toledo, etc.)</div>` : ""}

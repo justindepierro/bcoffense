@@ -42,7 +42,8 @@ assert.match(quizAssignments, /id: "quizAssignmentOverlay"[\s\S]*?scrollElement:
 assert.match(presentationCss, /\.play-presentation-overlay\.app-layer-active:not\(:fullscreen\) \{[\s\S]*?height: var\(--app-visual-viewport-height\);/, "presentation uses visual viewport height outside browser fullscreen");
 assert.match(presentationCss, /\.pp-sheet-close \{[\s\S]*?width: var\(--tap-min\);[\s\S]*?height: var\(--tap-min\);/, "presentation sheets retain a full tablet close target");
 assert.doesNotMatch(presentationCss, /max-height: 76dvh/, "presentation sheets do not override measured height with dvh");
-assert.match(presentationJs, /id: "play-presentation"[\s\S]*?blocking: true,[\s\S]*?onEscape: \(\) => closePlayPresentation\(\)/, "presentation is a managed blocking layer");
+assert.match(presentationJs, /id: "play-presentation"[\s\S]*?blocking: true,[\s\S]*?onEscape: handlePlayPresentationEscape,/, "presentation is a managed blocking layer");
+assert.match(presentationJs, /function handlePlayPresentationEscape\(\) \{\s*if \(isPlayPresentationDetailPanelTopmost\(\)\) closePlayPresentationDetailPanel\(\);\s*else closePlayPresentation\(\);/, "presentation Escape dismisses the visible Details drawer before closing the presenter");
 assert.match(presentationJs, /id: "play-presentation-setup"[\s\S]*?safeArea: true,[\s\S]*?initialFocus:[\s\S]*?onEscape: \(\) => closePlayPresentationSetup\(\)/, "presentation setup uses safe-area sizing and managed dismissal");
 
 console.log("tablet usable-height contract: Playbook, Script quiz, and Presentation layers use measured safe geometry");

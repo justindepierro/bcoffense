@@ -1494,6 +1494,7 @@ function updateReps(index, reps) {
   }
   refreshScriptTimeline();
   updateScriptStats();
+  renderScriptVisionPanel();
 }
 
 function updateNotes(index, notes) {
@@ -1514,6 +1515,7 @@ function updateNotes(index, notes) {
   if (previewNotes) {
     previewNotes.textContent = notes || "-";
   }
+  renderScriptVisionPanel();
 }
 
 function updateScriptCallDisplay(index) {

@@ -62,6 +62,8 @@
   const WORKSPACE_REVISION_REQUEST_TIMEOUT_MS = 30 * 1000;
   const TEAM_WORKSPACE_LEASE_WAIT_MS = 12 * 1000;
   const TEAM_WORKSPACE_LEASE_RETRY_MS = 1200;
+  const LEGACY_PUBLISH_MEDIA_RETRY = "Open Publish Media and retry failed diagrams.";
+  const PUBLISH_MEDIA_REVIEW_GUIDANCE = "In Playbook, open Analytics and choose Media Inventory to review the listed gaps.";
 
   // Daily workspace commits are deliberately narrower than a complete browser
   // backup. Keep this list aligned with the server allowlist in
@@ -1079,6 +1081,10 @@
         .filter((entry) => entry && typeof entry === "object")
         .sort((a, b) => (getCloudTime(b.timestamp) || 0) - (getCloudTime(a.timestamp) || 0))
         .slice(0, 25)
+        // Existing device receipts can still refer to the retired publish dialog.
+        .map((entry) => entry.retryAction === LEGACY_PUBLISH_MEDIA_RETRY
+          ? { ...entry, retryAction: PUBLISH_MEDIA_REVIEW_GUIDANCE }
+          : entry)
       : [];
   }
 
@@ -1159,16 +1165,17 @@
       return `<p class="cloud-sync-ledger-empty">No publish activity recorded yet.</p>`;
     }
     return rows.map((entry) => {
-      const failed = entry.result !== "success";
+      const needsAttention = entry.result !== "success";
+      const status = entry.result === "partial" ? "Published with gaps" : needsAttention ? "Needs retry" : "Published";
       const domains = Array.isArray(entry.domains) && entry.domains.length
         ? entry.domains.join(", ")
         : entry.failedDomain || "workspace";
       return `
-        <div class="cloud-sync-ledger-row${failed ? " cloud-sync-ledger-row--failed" : ""}">
-          <span>${escapeHtml(failed ? "Needs retry" : "Published")}</span>
+        <div class="cloud-sync-ledger-row${needsAttention ? " cloud-sync-ledger-row--failed" : ""}">
+          <span>${escapeHtml(status)}</span>
           <strong>${escapeHtml(formatCloudDate(entry.timestamp))}</strong>
           <small>${escapeHtml(`${entry.versionId || "version"} by ${entry.actor || "Coach"} · ${domains}`)}</small>
-          ${failed && entry.retryAction ? `<em>${escapeHtml(entry.retryAction)}</em>` : ""}
+          ${needsAttention && entry.retryAction ? `<em>${escapeHtml(entry.retryAction)}</em>` : ""}
         </div>`;
     }).join("");
   }
@@ -3582,7 +3589,7 @@
             domains: getPublishDomainsFromBackup(backup, diagramSyncResult),
             summary: `Published ${summary.itemCount} workspace items`,
             failedDomain: hasDiagramIssues ? "diagrams" : "",
-            retryAction: hasDiagramIssues ? "Open Publish Media and retry failed diagrams." : "",
+            retryAction: hasDiagramIssues ? PUBLISH_MEDIA_REVIEW_GUIDANCE : "",
             size: payloadSize,
           });
         }
@@ -3826,7 +3833,7 @@
         summary: `${playerRelease.label}. ${formatPublishReadinessSummary(readiness)}`,
         failedDomain: hasIssues ? failedItem?.domain || "readiness" : "",
         // Readiness gaps are content to review, not failed transport work.
-        retryAction: hasIssues ? "Review the Media Inventory and complete only the listed content gaps." : "",
+        retryAction: hasIssues ? PUBLISH_MEDIA_REVIEW_GUIDANCE : "",
         size: result.size,
         releaseRevision: playerRelease.revision,
         releaseScriptCount: playerRelease.scriptCount,

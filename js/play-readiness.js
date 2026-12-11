@@ -42,6 +42,7 @@ const _PR_LEGACY_TYPE_MAP = {
 };
 
 let playReadinessHistoryContext = null;
+let playReadinessPlaybookReturn = null;
 let openScriptReadinessPlay = null;
 
 function isCoachGradingTestEnabled() {
@@ -935,22 +936,41 @@ function getPlayReadinessDefaultRepCount(play) {
 
 function closePlayReadinessModal(options = {}) {
   playReadinessHistoryContext = null;
+  const playbookReturn = playReadinessPlaybookReturn;
+  playReadinessPlaybookReturn = null;
   const overlay = document.getElementById("playReadinessModalOverlay");
   if (!overlay) return;
   closeLayer(overlay, options);
   overlay.remove();
+  if (options.returnFocus === false || !playbookReturn) return;
+  requestAnimationFrame(() => {
+    if (currentActiveTab !== "playbook" || document.activeElement !== document.body || hasBlockingAppLayer()) return;
+    const index = filteredPlays.findIndex((play) => getPlayReadinessKey(play) === playbookReturn.key);
+    const action = CSS.escape(playbookReturn.action);
+    const controls = document.querySelectorAll(`#playbook [data-action="${action}"][data-arg="${index}"]`);
+    if (!Array.from(controls).some(focusLayerElement)) {
+      focusLayerElement(document.getElementById("searchPlay"));
+    }
+  });
 }
 
-function openPlayReadinessLayer(overlay, initialFocus, trigger) {
+function openPlayReadinessLayer(overlay, initialFocus, trigger, play) {
   const current = getActiveLayerState();
-  const returnFocus = current?.element.id === overlay.id ? current.returnFocus : trigger || document.activeElement;
+  const replacing = current?.element.id === overlay.id;
+  const returnFocus = replacing ? current.returnFocus : trigger || document.activeElement;
+  const playbookReturn = replacing
+    ? playReadinessPlaybookReturn
+    : returnFocus?.closest("#playbook") && returnFocus.dataset.action
+      ? { key: getPlayReadinessKey(play), action: returnFocus.dataset.action }
+      : null;
   closePlayReadinessModal({ returnFocus: false });
+  playReadinessPlaybookReturn = playbookReturn;
   document.body.appendChild(overlay);
   openLayer(overlay, {
     exclusive: false,
     scrollElement: overlay.querySelector(".modal-content"),
     initialFocus,
-    returnFocus,
+    returnFocus: returnFocus || false,
     onEscape: () => closePlayReadinessModal(),
   });
 }
@@ -1042,7 +1062,7 @@ function openPlayReadinessLogModalForPlay(play, context = {}) {
     event.preventDefault();
     _savePlayReadinessLog(play, event.currentTarget, context);
   });
-  openPlayReadinessLayer(overlay, "select[name='type']", context.trigger);
+  openPlayReadinessLayer(overlay, "select[name='type']", context.trigger, play);
 }
 
 function _savePlayReadinessLog(play, form, context = {}) {
@@ -1066,8 +1086,8 @@ function _savePlayReadinessLog(play, form, context = {}) {
     });
   });
   const launch = getActiveLayerState()?.returnFocus;
-  closePlayReadinessModal();
   refreshPlayReadinessSurfaces(context.source);
+  closePlayReadinessModal();
   const action = launch?.dataset.action;
   if (action && launch.closest("#scriptPlays")) {
     requestAnimationFrame(() => {
@@ -1215,10 +1235,17 @@ function renderPlayReadinessReportScoreControls(playKey, log) {
   `;
 }
 
-function rerenderPlayReadinessHistoryModal(playKey) {
+function rerenderPlayReadinessHistoryModal(playKey, initialFocus) {
   if (playReadinessHistoryContext?.key !== playKey) return;
   const play = playReadinessHistoryContext.play;
-  if (play) showPlayReadinessHistoryForPlay(play);
+  if (!play) return;
+  const scrollTop = document.querySelector(".play-readiness-history-modal")?.scrollTop || 0;
+  showPlayReadinessHistoryForPlay(play, null, initialFocus);
+  const modal = document.querySelector(".play-readiness-history-modal");
+  if (!modal) return;
+  modal.scrollTop = scrollTop;
+  const focused = document.activeElement;
+  if (modal.contains(focused)) focused.scrollIntoView({ block: "nearest" });
 }
 
 function updatePlayReadinessReportScore(score, element) {
@@ -1233,7 +1260,7 @@ function updatePlayReadinessReportScore(score, element) {
   });
   if (!record) return;
   refreshPlayReadinessSurfaces();
-  rerenderPlayReadinessHistoryModal(playKey);
+  rerenderPlayReadinessHistoryModal(playKey, `[data-action="updatePlayReadinessReportScore"][data-report-id="${CSS.escape(logId)}"][data-arg="${nextScore}"]`);
   showToast(`Score updated to ${nextScore}/5.`, { type: "success", duration: 1600 });
 }
 
@@ -1242,12 +1269,16 @@ async function deletePlayReadinessReport(element) {
   const playKey = button?.dataset.playKey || "";
   const logId = button?.dataset.reportId || "";
   if (!playKey || !logId || !isPlayReadinessCoachRole()) return;
+  const deleteSelector = '[data-action="deletePlayReadinessReport"]';
+  const buttons = Array.from(button.closest(".play-readiness-history-modal").querySelectorAll(deleteSelector));
+  const previousIndex = buttons.indexOf(button);
   const ok = await showConfirm("Delete this rep log entry?", {
     title: "Delete Rep",
     icon: "🗑️",
     confirmText: "Delete",
     cancelText: "Keep",
     danger: true,
+    returnFocus: button,
   });
   if (!ok) return;
   const record = updatePlayReadinessRecordByKey(playKey, (draft) => {
@@ -1255,11 +1286,15 @@ async function deletePlayReadinessReport(element) {
   });
   if (!record) return;
   refreshPlayReadinessSurfaces();
-  rerenderPlayReadinessHistoryModal(playKey);
+  rerenderPlayReadinessHistoryModal(playKey, (layer) => {
+    const remaining = layer.querySelectorAll(deleteSelector);
+    return remaining[Math.min(previousIndex, remaining.length - 1)] ||
+      layer.querySelector('[data-action="openPlayReadinessLogModal"]');
+  });
   showToast("Rep deleted.", { type: "success", duration: 1600 });
 }
 
-function showPlayReadinessHistoryForPlay(play, trigger) {
+function showPlayReadinessHistoryForPlay(play, trigger, initialFocus = ".modal-close-btn") {
   if (!play || !isPlayReadinessCoachRole()) return;
   const summary = getPlayReadinessSummary(play);
   const compact = getPlayReadinessCompactSummary(summary);
@@ -1338,7 +1373,7 @@ function showPlayReadinessHistoryForPlay(play, trigger) {
         <button type="button" class="btn btn-primary" data-action="openPlayReadinessLogModal" data-arg="${escapeAttr(summary.key)}">+ Log Rep</button>
       </div>
     </div>`;
-  openPlayReadinessLayer(overlay, ".modal-close-btn", trigger);
+  openPlayReadinessLayer(overlay, initialFocus, trigger, play);
   playReadinessHistoryContext = { key: summary.key, play };
 }
 
@@ -1346,8 +1381,8 @@ function showPlayReadinessHistory(index, trigger) {
   showPlayReadinessHistoryForPlay(getPlayReadinessScriptPlay(index), trigger);
 }
 
-function showPlayReadinessPlaybookHistory(index) {
-  showPlayReadinessHistoryForPlay(getPlayReadinessPlaybookPlay(index));
+function showPlayReadinessPlaybookHistory(index, trigger) {
+  showPlayReadinessHistoryForPlay(getPlayReadinessPlaybookPlay(index), trigger);
 }
 
 function showPlayReadinessPresentationHistory() {

@@ -172,6 +172,7 @@ let playPresentationViewportSyncFrame = 0;
 let playPresentationViewportKey = "";
 let playPresentationRotateHintDismissed = false;
 let playPresentationWasNativeFullscreen = false;
+let playPresentationFullscreenExitRequested = false;
 let playPresentationAutoAdvanceTimer = 0;
 
 // M-042 — Projector Clean View + HUD auto-hide (session-local, reset on open)
@@ -484,6 +485,7 @@ function renderPlayPresentationDetailPanel() {
   if (!body) return;
   const item = playPresentationState.items[playPresentationState.index];
   setInnerHTML(body, getPlayPresentationDetailPanelMarkup(item));
+  body.scrollTop = 0;
   loadPlayPresentationDetailClips(item, body);
   loadPlayPresentationDetailTutorials(item, body);
 }
@@ -681,20 +683,34 @@ function setPlayPresentationDetailPanel(on) {
     panel.hidden = !playPresentationDetailOpen;
     panel.setAttribute("aria-hidden", playPresentationDetailOpen ? "false" : "true");
   }
-  if (playPresentationDetailOpen) {
-    renderPlayPresentationDetailPanel();
-    const scroll = document.getElementById("playPresentationDetailBody");
-    if (scroll) scroll.scrollTop = 0;
-  }
+  if (playPresentationDetailOpen) renderPlayPresentationDetailPanel();
   updatePlayPresentationDetailButton();
 }
 
 function togglePlayPresentationDetailPanel() {
-  setPlayPresentationDetailPanel(!playPresentationDetailOpen);
+  if (playPresentationDetailOpen) {
+    closePlayPresentationDetailPanel();
+    return;
+  }
+  setPlayPresentationDetailPanel(true);
+  if (isPlayPresentationDetailPanelTopmost()) {
+    focusLayerElement(document.querySelector("#playPresentationDetailPanel .pp-detail-panel-close"));
+  }
 }
 
 function closePlayPresentationDetailPanel() {
+  if (!playPresentationDetailOpen) return;
   setPlayPresentationDetailPanel(false);
+  focusLayerElement(document.getElementById("playPresentationDetailBtn"));
+}
+
+function isPlayPresentationDetailPanelTopmost() {
+  return playPresentationDetailOpen && document.getElementById("ppDiscDrawer")?.hidden !== false;
+}
+
+function handlePlayPresentationEscape() {
+  if (isPlayPresentationDetailPanelTopmost()) closePlayPresentationDetailPanel();
+  else closePlayPresentation();
 }
 
 // Non-critical toasts emitted by the presentation route through this so they
@@ -1888,6 +1904,7 @@ function openPlayPresentation(items, startIndex, source, options = {}) {
     : null;
   const isTeamStream = source === "team-stream";
   playPresentationWasNativeFullscreen = document.fullscreenElement === overlay;
+  playPresentationFullscreenExitRequested = false;
   const closeButton = document.getElementById("playPresentationClose");
   if (closeButton) {
     const label = isTeamStream ? options.backLabel || "Back to Bulletin Board" : "Close presentation";
@@ -1934,7 +1951,7 @@ function openPlayPresentation(items, startIndex, source, options = {}) {
       trapFocus: false,
       returnFocus: false,
       scrollElement: "playPresentationBody",
-      onEscape: () => closePlayPresentation(),
+      onEscape: handlePlayPresentationEscape,
     });
   }
   if (typeof queueMobileShellMeasuredSync === "function") {
@@ -3314,7 +3331,10 @@ function handlePlayPresentationKeydown(event) {
 
   if (event.key === "Escape") {
     event.preventDefault();
-    closePlayPresentation();
+    handlePlayPresentationEscape();
+  } else if ((event.key === "PageUp" || event.key === "PageDown") && event.target?.closest?.(".pp-detail-panel-body")) {
+    // The focused Details body owns paging through its scrollable contents.
+    return;
   } else if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "z" && playPresentationTeleEnabled) {
     event.preventDefault();
     if (event.shiftKey) redoPlayPresentationTele();
@@ -3383,6 +3403,8 @@ document.addEventListener("fullscreenchange", () => {
   const overlay = document.getElementById("playPresentationOverlay");
   const nativeFullscreen = Boolean(overlay && document.fullscreenElement === overlay);
   const leftNativeFullscreen = playPresentationWasNativeFullscreen && !nativeFullscreen;
+  const browserExitedFullscreen = leftNativeFullscreen && !playPresentationFullscreenExitRequested;
+  if (leftNativeFullscreen) playPresentationFullscreenExitRequested = false;
   playPresentationWasNativeFullscreen = nativeFullscreen;
   queuePlayPresentationViewportSync();
   if (overlay?.classList.contains("is-open")) {
@@ -3390,6 +3412,8 @@ document.addEventListener("fullscreenchange", () => {
     const layer = typeof getActiveLayerState === "function" ? getActiveLayerState() : null;
     if (leftNativeFullscreen && ["play-clip-viewer", "play-tutorial-viewer", "play-presentation-setup"].includes(layer?.id)) {
       layer.onEscape?.();
+    } else if (browserExitedFullscreen && layer?.element === overlay && isPlayPresentationDetailPanelTopmost()) {
+      closePlayPresentationDetailPanel();
     } else if (leftNativeFullscreen && !document.fullscreenElement && playPresentationState.source === "team-stream") {
       closePlayPresentation();
       return;
@@ -3475,7 +3499,8 @@ function enterPlayPresentationFullscreen() {
 function exitPlayPresentationFullscreen() {
   const overlay = document.getElementById("playPresentationOverlay");
   if (document.fullscreenElement === overlay && document.exitFullscreen) {
-    document.exitFullscreen().catch(() => { });
+    playPresentationFullscreenExitRequested = true;
+    document.exitFullscreen().catch(() => { playPresentationFullscreenExitRequested = false; });
   }
   updatePlayPresentationFullscreenButton();
 }

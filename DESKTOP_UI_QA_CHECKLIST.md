@@ -40,6 +40,7 @@ Use `npm run test:e2e:local -- specs/<file>.spec.js` for the loopback browser ru
   - [x] Open Play Discussion markup and its posted attachment viewer from the Script presentation, including the nested caption prompt.
   - [x] Exercise the Wristband batch bar at two desktop sizes, CSV Reading and Saving status, and announcements from the authorized Settings, Notifications, and Player Inbox routes.
   - [x] Open managed Player Accounts through Header Players and More, and open Legacy Diagram Recovery from the admin Playbook Analytics report.
+  - [x] Exercise both Vision toggle routes, Playbook row Readiness, Swipe View Details, and the Media Inventory route from a partial publish receipt.
   - [ ] Confirm reachability of the remaining source-only candidates and alternate role and data states.
 - [ ] **05. Record control coverage.** Track alternate entry points, role restrictions, visible and disabled states, and outcomes using the evidence fields above.
   - [x] Record the Script More Tools, Cloud Script History Restore, and advanced print outcomes exercised in batch 34.
@@ -50,6 +51,7 @@ Use `npm run test:e2e:local -- specs/<file>.spec.js` for the loopback browser ru
   - [x] Verify drawing the selected play's diagram, canceling the caption without uploading, posting the exact image, and returning focus from the attachment viewer.
   - [x] Verify the buttons while the 60-slot card scrolls, the exact CSV after retrying a failed save, and announcement draft, cancellation, and scope outcomes.
   - [x] Verify held Resend status and exact private-link retry, the missing-grant state, and the exact one-diagram recovery receipt and neighboring archive states.
+  - [x] Record rep-weighted Picture counts, exact Readiness changes, Details for the selected play and role, and the committed publish receipt and missing diagram.
   - [ ] Map the remaining inventory entries to verified outcomes or explicit gaps.
 - [x] **06. Establish the automated baseline.** Run quick checks, the static UI audit, and focused local desktop browser specs. Record results with the tested commit.
 - [x] **07. Capture visual baselines.** Capture representative tabs, layers, and populated, empty, selected, and error states with deterministic fixtures.
@@ -190,6 +192,7 @@ Use `npm run test:e2e:local -- specs/<file>.spec.js` for the loopback browser ru
   - [x] Retest Play Discussion drawing, keyboard attachment access, and fullscreen Escape in both desktop engines.
   - [x] Retest the Wristband batch toolbar and announcement focus fixes in both desktop engines. Verify the Wristband batch-color targets in both iPad orientations.
   - [x] Retest duplicate Resend suppression and Media Inventory and recovery wizard focus in both desktop engines.
+  - [x] Retest Vision Pulse totals and role visibility, Readiness History focus and exact edits, Swipe View Details dismissal and scroll, and the publish status guidance in both desktop engines.
   - [ ] Reconcile the remaining unverified inventory variants and link their outcomes.
 
 ## Pinned visual baseline
@@ -733,6 +736,17 @@ Use the log for scope, evidence, and confirmed defects. Prioritize data loss, wr
 | 04–05, 10, 24, 88, 100 | Managed Player Accounts copies the exact invitation link from Header Players. From More, an in-flight Resend keeps the chosen row unavailable through reopen while its neighbor can still act. Fixture failure enables an explicit retry, and focus and the exact private link return to the chosen row. Without the grant, both entry points stay absent and no account request is made. See [Desktop roles](tests/specs/127-desktop-role-ui.spec.js). |
 | 04–05, 24, 75, 90–91, 100 | The Playbook Analytics Media Inventory offers Legacy Diagram Recovery to admins. Review preserves keyboard focus during selection and restores it on Escape. Exact newest matches are selected and ambiguous, older, and unmatched archives stay unselected. Cancel makes no checksum read or recovery write. Confirm recovers only the chosen source and target after checksum verification in the fixture. See [Legacy diagram recovery](tests/specs/151-desktop-legacy-diagram-recovery.spec.js). |
 | 04–05, 97, 100 | Remaining evidence includes alternate role and data states, live invitation receipt, and the deferred physical 4×6 duplex registration. See `.gate-artifacts/desktop-audit/batch-thirty-nine-control-evidence/`. |
+
+### Fortieth fix batch
+
+| Point | Fix and verification |
+| --- | --- |
+| 04–05, 100 | The crosswalk records 169 rendered checkpoints and 996 trusted inputs from 25 passing scenarios in each desktop engine. Each new outcome links to its browser assertions, captures, or intercepted request and receipt. See `.gate-artifacts/desktop-audit/batch-forty-control-evidence/`. |
+| 04–05, 10, 24, 35, 38, 72, 100 | Vision Pulse counts scheduled reps by Picture and skips period headers. The example starts with 12 reps across five plays and two periods. Changing the Wide Zone row from four to six updates the total to 14. An inline practice note updates the classification immediately. The wide header and compact More toggles work, the setting survives reload, and Player Practice hides the pulse. See [Script Vision](tests/specs/156-desktop-script-vision.spec.js). |
+| 04–05, 24, 38, 72, 100 | Playbook row Readiness and Log Rep open the intended play even with similarly named filtered rows. Cancel preserves the existing records. Rescore and confirmed deletion keep a usable target focused in History. Escape restores focus to the rebuilt Playbook row, and reload preserves the exact entries. See [Play Readiness](tests/specs/153-desktop-play-readiness.spec.js). |
+| 04–05, 10, 24, 42, 76, 100 | The coach’s Swipe View Details drawer focuses on open, supports keyboard scrolling, and resets its scroll for the next play. Close and Escape return focus to Details without leaving the presentation. Player study keeps released notes and rules and omits the coach’s Details control. See [Swipe View Details](tests/specs/154-desktop-swipe-details.spec.js). |
+| 04–05, 85, 90–91, 100 | Dashboard and Recovery Tools distinguish a committed publish with gaps from a failed write. Current and older receipts guide the user to Playbook Analytics and Media Inventory, where the fixture identified the exact missing diagram. The selected held diagram succeeds through one explicit retry after a rejected write. See [Publish status](tests/specs/87-desktop-sync-release.spec.js) and [Recovery actions](tests/specs/146-desktop-recovery-actions.spec.js). |
+| 04–05, 97, 100 | The embedded Playbook Readiness panel and legacy Publish Media dialog have no current UI launcher. The tested routes are row Readiness and Media Inventory. Remaining role and data variants and live invitation receipt are open. The physical 4×6 test remains deferred. See `.gate-artifacts/desktop-audit/batch-forty-control-evidence/`. |
 
 ### Open desktop findings
 

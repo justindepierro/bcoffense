@@ -570,6 +570,7 @@ const _ELEMENT_FNS = new Set([
   "quickPlayReadinessPresentationScore",
   "openPlayReadinessLogModal",
   "showPlayReadinessHistory",
+  "showPlayReadinessPlaybookHistory",
   "addNewPlay",
   "openPlayEditor",
   "openCoachQuizSourceRepair",

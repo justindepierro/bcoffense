@@ -1,5 +1,6 @@
 const { expect, test } = require("@playwright/test");
 const { readFileSync } = require("node:fs");
+const { writeFile } = require("node:fs/promises");
 const { join } = require("node:path");
 const { assertNoHorizontalOverflow, dismissFirstUse, goToTab } = require("./helpers");
 
@@ -143,6 +144,97 @@ function deferred() {
 test.beforeEach(async ({}, testInfo) => {
   test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1" || !["chromium-desktop", "desktop-webkit"].includes(testInfo.project.name),
     "Publishes only into local staff and player fixtures.");
+});
+
+test("Stored and current partial publish receipts point to the exact Media Inventory gap", async ({ page, baseURL }, info) => {
+  const state = fixture();
+  const scripts = JSON.parse(state.workspace.savedScripts);
+  scripts[0].playerVisible = true;
+  state.workspace.savedScripts = JSON.stringify(scripts);
+  const blockedWrites = [];
+  const fixtureWarmups = [];
+  const inventoryReads = [];
+  const fixtureOrigin = new URL(baseURL).origin;
+  expect(new URL(baseURL).hostname).toBe("127.0.0.1");
+  await page.route("**/*", (route) => {
+    const request = route.request();
+    const url = new URL(request.url());
+    if (url.origin !== fixtureOrigin) return route.abort();
+    if (!["GET", "HEAD"].includes(request.method())) {
+      blockedWrites.push({ path: url.pathname, method: request.method() });
+      return route.fulfill({ status: 405, json: { error: "Unexpected fixture write" } });
+    }
+    return route.continue();
+  });
+  await installRoutes(page, state, admin);
+  await page.route(/\/media\/migrate-legacy-(?:signal|play-clip)-manifests$/, (route) => {
+    fixtureWarmups.push(new URL(route.request().url()).pathname);
+    return route.fulfill({ json: { ok: true, complete: true, migrated: [], continuation: null } });
+  });
+  await page.route("**/clips/batch-manifest", (route) => route.fulfill({ json: { manifests: {} } }));
+  await page.route("**/media/inventory", (route) => {
+    inventoryReads.push(route.request().method());
+    return route.fulfill({ json: {
+      ok: true,
+      diagrams: { counts: { total: 1, canonical: 1 }, objects: [{ kind: "canonical", mediaId: power.mediaId }] },
+      clips: { clipCount: 2 },
+    } });
+  });
+  const storedReceipt = {
+    id: "stored-partial-diagrams", versionId: "pub-before-media-review", timestamp: "2026-07-15T08:00:00Z",
+    actor: "Fixture Coach", result: "partial", domains: ["playbook", "diagrams"], failedDomain: "diagrams",
+    retryAction: "Open Publish Media and retry failed diagrams.",
+  };
+  await openShell(page, "admin");
+  await page.evaluate((receipt) => {
+    storageManager.set(STORAGE_KEYS.PUBLISH_ACTIVITY_LOG, [receipt], { skipCloudAutoPush: true });
+    storageManager.set(STORAGE_KEYS.PLAYER_PUBLISH_STATUS, { scripts: { updatedAt: receipt.timestamp } }, { skipCloudAutoPush: true });
+  }, storedReceipt);
+  await goToTab(page, "dashboard");
+  const ledger = page.getByRole("region", { name: "Latest published workspace", exact: true });
+  const guidance = "In Playbook, open Analytics and choose Media Inventory to review the listed gaps.";
+  await expect(ledger).toContainText(storedReceipt.versionId);
+  await expect(ledger).toContainText("Published with gaps");
+  await expect(ledger).toContainText(guidance);
+  expect(await page.evaluate(() => storageManager.get(STORAGE_KEYS.PUBLISH_ACTIVITY_LOG, []))).toEqual([storedReceipt]);
+  await ledger.getByRole("button", { name: "Recovery Tools", exact: true }).scrollIntoViewIfNeeded();
+  await page.screenshot({ path: info.outputPath("stored-partial-receipt.png"), animations: "disabled", scale: "css" });
+
+  await ledger.getByRole("button", { name: "Recovery Tools", exact: true }).press("Enter");
+  const recovery = page.getByRole("dialog", { name: "Save & Recovery", exact: true });
+  await recovery.getByText("Advanced administrator tools", { exact: true }).press("Enter");
+  await recovery.getByRole("button", { name: "Republish local workspace", exact: true }).press("Enter");
+  await expect(recovery.locator("#cloudSyncModalStatus")).toContainText("Media: warn - 1/2 diagrams ready");
+  await recovery.getByRole("button", { name: "Close", exact: true }).press("Enter");
+  await expect(ledger).toContainText("Published with gaps");
+  await expect(ledger).toContainText(guidance);
+  await expect(ledger).toContainText("Review domain");
+  await expect(dock(page).getByRole("button", { name: "Retry", exact: true })).toBeHidden();
+  const receipt = await page.evaluate(() => getLatestPublishActivity());
+  expect(receipt).toMatchObject({ result: "partial", failedDomain: "media", releaseRevision: committedRelease });
+  await page.screenshot({ path: info.outputPath("current-partial-receipt.png"), animations: "disabled", scale: "css" });
+
+  await goToTab(page, "playbook");
+  const analytics = page.getByRole("button", { name: "Open analytics reports menu", exact: true });
+  await analytics.press("Enter");
+  await page.getByRole("menuitem", { name: "Media Inventory", exact: true }).press("Enter");
+  const media = page.getByRole("dialog", { name: "Media Inventory", exact: true });
+  const readiness = media.locator(".pb-health-section").filter({ has: page.getByRole("heading", { name: "Player-Visible Readiness", exact: true }) });
+  await expect(readiness).toContainText(counter.play);
+  await expect(readiness).toContainText("Diagram pointer is published, but its cloud file is missing");
+  await expect(readiness).not.toContainText(power.play);
+  await readiness.getByText(counter.play, { exact: false }).first().scrollIntoViewIfNeeded();
+  await page.screenshot({ path: info.outputPath("partial-publish-exact-diagram.png"), animations: "disabled", scale: "css" });
+  await page.keyboard.press("Escape");
+  await expect(media).toBeHidden();
+  await expect(analytics).toBeFocused();
+  expect(state.writes.map(({ team, prior }) => ({ team, prior }))).toEqual([{ team: teamId, prior: initialRevision }]);
+  expect(state.alerts).toEqual([]);
+  expect(blockedWrites).toEqual([]);
+  expect(inventoryReads).toEqual(["GET"]);
+  const evidence = { receipt, workspaceWrites: state.writes.length, inventoryReads, readinessReads: state.readinessReads.length,
+    alerts: state.alerts.length, blockedWrites, fixtureWarmups };
+  await writeFile(info.outputPath("partial-publish-request-scope.json"), JSON.stringify(evidence, null, 2) + "\n");
 });
 
 test("Staff retries an unconfirmed practice release and a second player sees the exact practice and media warning", async ({ page, browser, baseURL }, testInfo) => {
