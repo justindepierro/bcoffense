@@ -2775,7 +2775,7 @@ function renderDashCallSheetCleanup(archive = getSelectedGameWeekArchive()) {
 
   if (toFix.length === 0) {
     section.innerHTML = `<div class="dash-cleanup-card">
-      <h3 class="dash-section-title">Call Sheet Cleanup</h3>
+      <h3 class="dash-section-title" id="dashCleanupTitle" tabindex="-1">Call Sheet Cleanup</h3>
       <div class="dash-cleanup-empty-state">${communicationIcon("circle-check")} Every Call Sheet category has plays.</div>
     </div>`;
     return;
@@ -2814,7 +2814,7 @@ function renderDashCallSheetCleanup(archive = getSelectedGameWeekArchive()) {
     .join("");
 
   section.innerHTML = `<div class="dash-cleanup-card">
-    <h3 class="dash-section-title">Call Sheet Cleanup</h3>
+    <h3 class="dash-section-title" id="dashCleanupTitle" tabindex="-1">Call Sheet Cleanup</h3>
     <div class="dash-cleanup-summary">
       <div><strong>${empties}</strong> empt${empties === 1 ? "y" : "ies"} • <strong>${unders}</strong> under target</div>
       <div>${gpLabel}</div>

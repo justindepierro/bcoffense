@@ -35,11 +35,13 @@ Use `npm run test:e2e:local -- specs/<file>.spec.js` for the loopback browser ru
   - [x] Capture opened desktop navigation, header and workbench menus, Search by button and shortcut, and the distinct Full Sheet and Index Card Actions menus.
   - [x] Capture additional nested workbench controls, Settings and Recovery states, and exact player study and communication entry points.
   - [x] Index all registered surfaces with their known source, rendered, and input evidence. Record distinct controls and arguments exercised in the batch 36 fixtures.
+  - [x] Capture the opened Dashboard Fill, both Smart Script routes, sent Homework details, Conversation Alerts, and active-season video or note retry controls.
   - [ ] Confirm reachability of the remaining source-only candidates and alternate role and data states.
 - [ ] **05. Record control coverage.** Track alternate entry points, role restrictions, visible and disabled states, and outcomes using the evidence fields above.
   - [x] Record the Script More Tools, Cloud Script History Restore, and advanced print outcomes exercised in batch 34.
   - [x] Record the additional verified workbench, player study, roster, and recovery outcomes in batch 35.
   - [x] Record exact saved results, retry behavior, and focus outcomes for the batch 36 Script, Wristband, Game Plan, Call Sheet, and recovery controls.
+  - [x] Record scoped Dashboard writes, Smart Script preview and apply, Homework reminder and archive, Conversation Alerts preferences, and active-season video and Home note outcomes.
   - [ ] Map the remaining inventory entries to verified outcomes or explicit gaps.
 - [x] **06. Establish the automated baseline.** Run quick checks, the static UI audit, and focused local desktop browser specs. Record results with the tested commit.
 - [x] **07. Capture visual baselines.** Capture representative tabs, layers, and populated, empty, selected, and error states with deterministic fixtures.
@@ -175,6 +177,7 @@ Use `npm run test:e2e:local -- specs/<file>.spec.js` for the loopback browser ru
 - [ ] **100. Reconcile and retest.** Account for each inventory entry. Retest fixes in the original environment and attach before/after evidence. Add coverage for reproduced regressions where existing tests would miss them.
   - [x] Retest the batch 35 regressions in Chromium and desktop WebKit with focused cases for exact targets, failure and retry, and keyboard return.
   - [x] Retest the batch 36 workbench and recovery regressions in both desktop engines and link their before and after evidence.
+  - [x] Retest batch 37 regressions in Chromium and desktop WebKit, including intervening edits, failed writes, exact retries, and keyboard return.
   - [ ] Reconcile the remaining unverified inventory variants and link their outcomes.
 
 ## Pinned visual baseline
@@ -683,6 +686,17 @@ Use the log for scope, evidence, and confirmed defects. Prioritize data loss, wr
 | 05, 77–78, 84 | A Practice launcher redraw preserves open Study options and the exact focused card action. Archived Quiz setup opens the selected practice, and the one-call fixture explains why a quiz is unavailable. Featured and archived Questions still open their exact threads and restore focus to their own cards. See [Player Quiz](tests/specs/76-desktop-player-quiz.spec.js) and [Player workspace](tests/specs/74-desktop-player-workspace.spec.js). |
 | 05, 88, 90–91 | Held-media picker confirmation and retry keep the exact diagram target, preserve neighboring jobs, and return focus to the launcher. Republish retries after a failed request and clears the earlier error when a retry starts. Legacy invitation submit and reissue preserve the chosen address and show the fixture receipt. The requests used disposable loopback data. See [Recovery actions](tests/specs/146-desktop-recovery-actions.spec.js) and `.gate-artifacts/desktop-audit/batch-thirty-six-settings/`. |
 | 04–05, 97, 100 | Remaining evidence includes source-only controls and alternate role states, active-season and video held-media outcomes, and actual invitation delivery. The physical 4×6 check stays deferred. |
+
+### Thirty-seventh fix batch
+
+| Point | Fix and verification |
+| --- | --- |
+| 04–05, 100 | The follow-up exercises four formerly pending desktop surfaces through their normal launchers. The audit links 58 rendered checkpoints and 510 trusted input events from 11 passing scenarios per desktop engine to exact outcomes. See `.gate-artifacts/desktop-audit/batch-thirty-seven-control-evidence/`. |
+| 05, 39, 41 | Smart Script uses the order and hashes from the most recent preview or Re-Roll. Rule changes clear the displayed preview. The whole-practice and period routes both manage focus, and a period review closes with a warning if the practice changes before Apply. Both desktop engines verified the labeled sliders, exact order, period metadata, Undo, Redo, and reload. See [Smart Script](tests/specs/149-desktop-smart-script.spec.js). |
+| 05, 53, 57, 66–67 | Dashboard Fill respects the reviewed Call Sheet, opponent, and Game Plan source. It adds the selected base call or approved variant to the exact hash, skips duplicates, clears the empty selection message when an eligible call is selected, and uses normal Call Sheet save and Undo. Both desktop engines verified the scope, stale target refusal, and focus return. See [Dashboard Fill](tests/specs/147-desktop-dashboard-callsheet-fill.spec.js). |
+| 05, 78–79, 82, 84 | Sent Homework Manage shows the exact recipients and completion. Cancel preserves the assignment, reminder retry targets it, and archive focuses Refresh after removing that assignment. The recipient and status text wrap with spacing. The two Conversation Alerts routes passed Follow, Mute retry, reload and Default with the expected focus and unread state. See [Staff Homework](tests/specs/79-desktop-quiz-coach-homework.spec.js) and [Bulletin Board](tests/specs/41-team-stream.spec.js). |
+| 05, 85, 90–91 | The active-season held video retry and removal target the exact job and preserve neighboring records. Earlier-season jobs keep Download and Remove, with retry withheld. Retrying a Home note save commits the offline draft and returns focus to the note. The media endpoints used disposable fixtures. See [Recovery actions](tests/specs/146-desktop-recovery-actions.spec.js). |
+| 04–05, 97, 100 | Remaining variants include active-season diagram operations, Homework Duplicate and Follow up, play discussion markup and attachments, and live invitation delivery. Physical 4×6 duplex registration remains deferred. |
 
 ### Open desktop findings
 

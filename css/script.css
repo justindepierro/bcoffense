@@ -65,6 +65,7 @@
 .quiz-assignment-detail-preview { display:flex; flex-wrap:wrap; align-items:center; gap:8px 12px; padding:12px; border:1px solid var(--color-border-light); border-radius:var(--radius-sm); background:var(--color-surface-soft); }
 .quiz-assignment-recipient-list { display:grid; max-height:280px; overflow:auto; border:1px solid var(--color-border-light); border-radius:var(--radius-sm); }
 .quiz-assignment-recipient { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:10px 12px; border-bottom:1px solid var(--color-border-light); }
+#quizAssignmentDetailsOverlay .quiz-assignment-recipient > div { display:flex; align-items:baseline; flex-wrap:wrap; gap:4px 8px; }
 .quiz-assignment-recipient:last-child { border-bottom:0; }
 .quiz-assignment-recipient b { color:var(--color-text-muted); font-size:var(--font-size-lg); }
 .quiz-assignment-recipient.is-complete { background:color-mix(in srgb, var(--color-success) 10%, var(--color-surface)); }

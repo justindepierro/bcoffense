@@ -26,8 +26,10 @@ const initialRevision = "a".repeat(64);
 const publishedRevision = "b".repeat(64);
 const initialRelease = "c".repeat(64);
 const publishedRelease = "d".repeat(64);
+const activeSeason = "active-recovery-season";
 const play = { id: "recovery-power", mediaId: "play:recovery-power", play: "Recovery Power", type: "Run", formation: "Trips" };
 const image = readFileSync(join(__dirname, "../../icons/icon-192.png"));
+const video = readFileSync(join(__dirname, "../fixtures/ui-qa-signal.mp4"));
 const dialog = (page, name) => page.getByRole("dialog", { name, exact: true });
 const settings = (page) => page.getByRole("region", { name: "File upload and settings", exact: true });
 
@@ -41,7 +43,7 @@ function recordEvidence(info, filename, data) {
   return writeFile(info.outputPath(filename), JSON.stringify(data, null, 2) + "\n");
 }
 
-async function installWorkspace(page, user = actor) {
+async function installWorkspace(page, user = actor, { seasonId = null } = {}) {
   const state = {
     revision: initialRevision,
     release: initialRelease,
@@ -65,15 +67,21 @@ async function installWorkspace(page, user = actor) {
       return state.put(route, outcome);
     }
     return route.fulfill({
-      headers: { ETag: `"${state.revision}"`, "X-BC-Workspace-Season": "null", "X-BC-Workspace-Release": state.release },
-      json: { ok: true, revision: state.revision, seasonId: null, workspace: state.data },
+      headers: {
+        ETag: `"${state.revision}"`,
+        "X-BC-Workspace-Season": encodeURIComponent(JSON.stringify(seasonId)),
+        "X-BC-Workspace-Release": state.release,
+        ...(seasonId && { "X-BC-Workspace-Storage-Scope": "season-v1" }),
+      },
+      json: { ok: true, revision: state.revision, seasonId, workspace: state.data },
     });
   });
   return state;
 }
 
-async function openSettings(page) {
-  await page.goto("/", { waitUntil: "domcontentloaded" });
+async function openSettings(page, seasonId = null) {
+  const search = seasonId ? new URLSearchParams({ seasonTeam: teamId, seasonId }) : "";
+  await page.goto(search ? `/?${search}` : "/", { waitUntil: "domcontentloaded" });
   await page.waitForFunction(() => document.body.classList.contains("app-ready"));
   await expect.poll(() => page.evaluate(() => plays.map((item) => item.id))).toEqual([play.id]);
   await dismissFirstUse(page);
@@ -109,6 +117,41 @@ function heldState(page, id) {
     const job = await mediaUploadOutbox.get(jobId, { includeBlob: true });
     return job && { state: job.state, generation: job.generation, bytes: job.blob?.size || 0 };
   }, id);
+}
+
+async function queueHeldVideos(page) {
+  return page.evaluate(async ({ base64, team, season, mediaId, revision }) => {
+    const bytes = Uint8Array.from(atob(base64), (character) => character.charCodeAt(0));
+    const clip = new Blob([bytes], { type: "video/mp4" });
+    const targets = [
+      ["Selected Video", mediaId, season],
+      ["Neighbor Video", "play:neighbor-video", season],
+      ["Previous Season Video", "play:archived-video", "old-recovery-season"],
+    ];
+    const jobs = {};
+    const mirror = [];
+    for (const [label, target, seasonId] of targets) {
+      const idempotencyKey = `clip-fixture-${target.replace("play:", "")}`;
+      const originEvidence = { teamId: team, seasonId };
+      const job = await mediaUploadOutbox.enqueue({
+        kind: "clip", target, label, originEvidence, blob: clip, duration: 2,
+        blocked: true, lastError: "Fixture video needs review", workspaceRevisionEvidence: revision,
+        metadata: { idempotencyKey },
+      });
+      jobs[label] = { id: job.id, generation: job.generation, idempotencyKey, target };
+      mirror.push({
+        id: idempotencyKey, outboxId: job.id, outboxGeneration: job.generation,
+        label, sig: target, originEvidence, idempotencyKey, uploadDuration: 2,
+        uploadType: "video/mp4", blocked: true, lastError: "Fixture video needs review",
+      });
+    }
+    storageManager.set(STORAGE_KEYS.CLIP_UPLOAD_QUEUE, mirror, { skipCloudAutoPush: true });
+    return jobs;
+  }, { base64: video.toString("base64"), team: teamId, season: activeSeason, mediaId: play.mediaId, revision: initialRevision });
+}
+
+function clipMirrorIds(page) {
+  return page.evaluate(() => storageManager.get(STORAGE_KEYS.CLIP_UPLOAD_QUEUE, []).map(({ outboxId }) => outboxId));
 }
 
 test("held-media removal confirms the exact file and preserves its neighbors", async ({ page }, info) => {
@@ -359,4 +402,188 @@ test("legacy Admin Security submits and reissues only its intercepted fixture in
   await expect(security).toHaveCSS("opacity", "0");
   await expect(launch).toBeFocused();
   await recordEvidence(info, "admin-invitation-fixture.json", { reads, posts });
+});
+
+test("active-season held video retry preserves the scoped upload identity and selected receipt", async ({ page }, info) => {
+  const workspace = await installWorkspace(page, actor, { seasonId: activeSeason });
+  const mutations = [];
+  const receipt = { id: "fixture-video-receipt", label: "Selected Video", contentType: "video/mp4", size: video.length, duration: 2 };
+  await page.route("**/clips/manifest?*", (route) => {
+    const request = route.request();
+    if (request.method() === "GET") return route.fulfill({ json: { ok: true, clips: [] } });
+    const headers = request.headers();
+    mutations.push({
+      method: request.method(), target: new URL(request.url()).searchParams.get("sig"),
+      actor: headers["x-bc-expected-actor"], team: headers["x-bc-expected-team"],
+      season: headers["x-bc-expected-workspace-season"], revision: headers["x-bc-expected-workspace-revision"],
+      idempotencyKey: headers["x-bc-idempotency-key"], type: headers["content-type"],
+      label: headers["x-clip-label"], duration: headers["x-clip-duration"],
+    });
+    if (mutations.length === 1) return route.fulfill({ status: 409, json: { error: "Fixture video rejected" } });
+    return route.fulfill({ json: { ok: true, clip: receipt, clips: [receipt] } });
+  });
+  await openSettings(page, activeSeason);
+  await expect.poll(() => page.evaluate(() => mediaUploadOutbox.captureOriginEvidence())).toEqual({ teamId, seasonId: activeSeason });
+  const jobs = await queueHeldVideos(page);
+  const selected = jobs["Selected Video"];
+  const picker = dialog(page, "Review Held Media");
+  const selectedRow = picker.getByRole("button", { name: "Video: Selected Video", exact: true });
+  const detail = dialog(page, "Video needs review");
+  const retry = detail.getByRole("button", { name: /Try uploading again/ });
+  const launch = settings(page).getByRole("button", { name: "Review held media", exact: true });
+
+  await launch.press("Enter");
+  await selectedRow.press("Enter");
+  await expect(detail).toContainText(`Recorded season: ${activeSeason}`);
+  await expect.poll(() => detail.locator("video").evaluate((element) => element.videoWidth)).toBeGreaterThan(0);
+  await retry.press("Enter");
+  const unfinished = dialog(page, "Upload not finished");
+  await expect(unfinished).toContainText("Fixture video rejected");
+  expect(await heldState(page, selected.id)).toEqual({ state: "blocked", generation: selected.generation, bytes: video.length });
+  expect(await clipMirrorIds(page)).toContain(selected.id);
+  await page.screenshot({ path: info.outputPath("active-season-video-rejected.png"), animations: "disabled", scale: "css" });
+
+  await unfinished.getByRole("button", { name: "OK", exact: true }).press("Enter");
+  await selectedRow.press("Enter");
+  await retry.press("Enter");
+  await expect.poll(async () => (await heldState(page, selected.id))?.state).toBe("completed");
+  const savedReceipt = await page.evaluate(async (id) => (await mediaUploadOutbox.get(id)).receipt.clip, selected.id);
+  expect(savedReceipt).toEqual(receipt);
+  await expect(picker.getByRole("button", { name: "Video: Neighbor Video", exact: true })).toBeVisible();
+  await expect(selectedRow).toHaveCount(0);
+  for (const job of [jobs["Neighbor Video"], jobs["Previous Season Video"]]) {
+    expect(await heldState(page, job.id)).toEqual({ state: "blocked", generation: job.generation, bytes: video.length });
+  }
+  expect(await clipMirrorIds(page)).toEqual([jobs["Neighbor Video"].id, jobs["Previous Season Video"].id]);
+  const expected = {
+    method: "POST", target: play.mediaId, actor: actor.d1UserId, team: teamId,
+    season: encodeURIComponent(JSON.stringify(activeSeason)), revision: initialRevision,
+    idempotencyKey: selected.idempotencyKey, type: "video/mp4", label: encodeURIComponent("Selected Video"), duration: "2",
+  };
+  expect(mutations).toEqual([expected, expected]);
+  expect(workspace.writes).toEqual([]);
+  await page.keyboard.press("Escape");
+  await expect(picker).toBeHidden();
+  await expect(launch).toBeFocused();
+  await recordEvidence(info, "active-season-video-retry.json", { mutations, savedReceipt, workspaceWrites: workspace.writes });
+});
+
+test("active-season video removal preserves other seasons and only clears the confirmed file", async ({ page }, info) => {
+  const workspace = await installWorkspace(page, actor, { seasonId: activeSeason });
+  const clipWrites = [];
+  await page.route("**/clips/manifest?*", (route) => {
+    if (route.request().method() !== "GET") clipWrites.push({ method: route.request().method(), url: route.request().url() });
+    return route.fulfill({ json: { ok: true, clips: [] } });
+  });
+  await openSettings(page, activeSeason);
+  const jobs = await queueHeldVideos(page);
+  const selected = jobs["Selected Video"];
+  const picker = dialog(page, "Review Held Media");
+  const selectedRow = picker.getByRole("button", { name: "Video: Selected Video", exact: true });
+  const detail = dialog(page, "Video needs review");
+  const removal = dialog(page, "Remove held file");
+  const remove = detail.getByRole("button", { name: /Remove from this device/ });
+  const launch = settings(page).getByRole("button", { name: "Review held media", exact: true });
+
+  await launch.click();
+  await selectedRow.press("Enter");
+  await remove.press("Enter");
+  await expect(removal.getByRole("button", { name: "Keep it", exact: true })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(selectedRow).toBeVisible();
+  expect(await heldState(page, selected.id)).toEqual({ state: "blocked", generation: selected.generation, bytes: video.length });
+  expect(await clipMirrorIds(page)).toContain(selected.id);
+
+  await selectedRow.press("Enter");
+  await remove.press("Enter");
+  await page.screenshot({ path: info.outputPath("active-season-video-remove.png"), animations: "disabled", scale: "css" });
+  await removal.getByRole("button", { name: "Remove for good", exact: true }).press("Enter");
+  await expect(picker.getByRole("button", { name: "Video: Neighbor Video", exact: true })).toBeVisible();
+  await expect(selectedRow).toHaveCount(0);
+  expect(await heldState(page, selected.id)).toBeNull();
+  expect(await clipMirrorIds(page)).toEqual([jobs["Neighbor Video"].id, jobs["Previous Season Video"].id]);
+  for (const job of [jobs["Neighbor Video"], jobs["Previous Season Video"]]) {
+    expect(await heldState(page, job.id)).toEqual({ state: "blocked", generation: job.generation, bytes: video.length });
+  }
+  await picker.getByRole("button", { name: "Video: Previous Season Video", exact: true }).press("Enter");
+  await expect(detail).toContainText("Recorded season: old-recovery-season");
+  await expect(detail).toContainText("This device could not match the recorded season to the current workspace.");
+  await expect(detail.getByRole("button", { name: "Download a copy", exact: false })).toBeVisible();
+  await expect(remove).toBeVisible();
+  await expect(detail.getByRole("button", { name: /Try uploading again/ })).toHaveCount(0);
+  await detail.getByRole("button", { name: "Keep for now", exact: true }).press("Enter");
+  await expect(launch).toBeFocused();
+  expect(clipWrites).toEqual([]);
+  expect(workspace.writes).toEqual([]);
+  await recordEvidence(info, "active-season-video-removal.json", { selected, jobs, mirror: await clipMirrorIds(page), clipWrites, workspaceWrites: workspace.writes });
+});
+
+test("desktop Home note retry preserves the draft and restores editing focus", async ({ page }, info) => {
+  const workspace = await installWorkspace(page);
+  const original = "Previous fixture note.";
+  const edited = "Bring the updated practice sheet.";
+  workspace.data.motd = JSON.stringify(original);
+  await openSettings(page);
+  await page.evaluate(() => Object.defineProperty(navigator, "onLine", { configurable: true, get: () => false }));
+  await settings(page).getByRole("button", { name: /Player portal/ }).press("Enter");
+  const note = settings(page).getByRole("textbox", { name: "Player Home note", exact: true });
+  const retry = settings(page).getByRole("button", { name: "Retry note save", exact: true });
+  const status = settings(page).locator("#portalMotdSaveStatus");
+  const readIntent = () => page.evaluate((team) => storageManager.getPendingWorkspaceSyncLedger(team), teamId);
+  await expect(note).toHaveValue(original);
+  await expect.poll(readIntent).not.toBeNull();
+  const pendingBefore = await readIntent();
+  await page.evaluate(async ({ team, text }) => {
+    const db = await workspaceRecoveryLedger.open();
+    const { metadataStore, pendingStore } = workspaceRecoveryLedger.config;
+    const transaction = db.transaction.bind(db);
+    let failNextSave = true;
+    db.transaction = (stores, mode, options) => {
+      const tx = transaction(stores, mode, options);
+      if (!failNextSave || mode !== "readwrite" || !tx.objectStoreNames.contains(metadataStore) || !tx.objectStoreNames.contains(pendingStore)) return tx;
+      const objectStore = tx.objectStore.bind(tx);
+      tx.objectStore = (name) => {
+        const store = objectStore(name);
+        if (name !== metadataStore) return store;
+        const put = store.put.bind(store);
+        store.put = (...args) => {
+          const request = put(...args);
+          const entry = args[0];
+          if (entry?.key === `workspace-announcement-v1:${team}` && entry?.value === text) {
+            request.addEventListener("success", () => {
+              failNextSave = false;
+              tx.abort();
+            });
+          }
+          return request;
+        };
+        return store;
+      };
+      return tx;
+    };
+  }, { team: teamId, text: edited });
+
+  await note.fill(edited);
+  await expect(status).toHaveText("Could not save the Home note.");
+  await expect(note).toHaveValue(edited);
+  expect(await page.evaluate(() => storageManager.get(STORAGE_KEYS.MOTD))).toBe(original);
+  expect(await readIntent()).toEqual(pendingBefore);
+  await expect(retry).toBeVisible();
+  await page.screenshot({ path: info.outputPath("home-note-retry.png"), animations: "disabled", scale: "css" });
+
+  await retry.press("Enter");
+  await expect(status).toHaveText("Saved on this device.");
+  await expect(retry).toBeHidden();
+  await expect(note).toBeFocused();
+  await expect(note).toHaveValue(edited);
+  const persisted = await page.evaluate(async () => ({
+    note: storageManager.get(STORAGE_KEYS.MOTD),
+    intent: await storageManager.getPendingWorkspaceSyncLedger(getCurrentAuthUser().teamId),
+  }));
+  expect(persisted).toMatchObject({
+    note: edited,
+    intent: { teamId, intentId: pendingBefore.intentId, generation: pendingBefore.generation + 1, keys: [...pendingBefore.keys, "motd"] },
+  });
+  expect(workspace.writes).toEqual([]);
+  await recordEvidence(info, "home-note-retry.json", { persisted, workspaceWrites: workspace.writes });
 });

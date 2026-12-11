@@ -41,7 +41,10 @@ async function openFixture(page, role, assignmentFixture, player = recipient, ma
     const request = route.request();
     if (request.method() === "GET") {
       const assignment = state.assignment;
-      if (managesHomework) return route.fulfill({ json: { ok: true, role: "coach", players: [recipient, teammate], assignments: assignment ? [assignment] : [] } });
+      if (managesHomework) return route.fulfill({ json: {
+        ok: true, role: "coach", players: [recipient, teammate],
+        assignments: [assignment, ...(state.otherAssignments || [])].filter(Boolean),
+      } });
       const canRead = assignment?.status === "published" && assignment.recipients.some(({ userId }) => userId === d1UserId);
       const playerAssignment = canRead ? {
         id: assignment.id, title: assignment.title, instructions: assignment.instructions,
@@ -53,6 +56,17 @@ async function openFixture(page, role, assignmentFixture, player = recipient, ma
     expect(managesHomework).toBe(true);
     const payload = request.postDataJSON();
     state.writes.push(payload);
+    if (payload.action === "resend") {
+      if (state.writes.filter(({ action }) => action === "resend").length === 1) {
+        return route.fulfill({ status: 503, json: { ok: false, error: "Homework reminder temporarily unavailable." } });
+      }
+      return route.fulfill({ json: { ok: true, recipients: 1 } });
+    }
+    if (payload.action === "archive") {
+      expect(payload.assignmentId).toBe(state.assignment?.id);
+      state.assignment = null;
+      return route.fulfill({ json: { ok: true, result: { id: payload.assignmentId, status: "archived" } } });
+    }
     if (payload.action === "preview") {
       return route.fulfill({ json: { ok: true, verificationMode: "verified", questionCount: 1 } });
     }
@@ -411,4 +425,98 @@ test("Private Homework keeps search and exact recipients through draft, preview,
   } finally {
     await Promise.all([playerContext.close(), otherContext.close()]);
   }
+});
+
+test("Staff manages the exact sent homework, retries its reminder, and safely archives it", async ({ page }, testInfo) => {
+  const assignmentId = "audit-sent-homework";
+  const secondaryId = "audit-other-homework";
+  const assignment = {
+    id: assignmentId, title: assignmentTitle, instructions, status: "published",
+    verificationMode: "verified", questionCount: 3, requiredScore: 80,
+    recipients: [
+      { userId: recipient.id, name: recipient.name, completedAt: 1796990400, bestPercent: 100 },
+      { userId: teammate.id, name: teammate.name, attemptsCount: 1, bestPercent: 60 },
+    ],
+  };
+  const state = {
+    writes: [], assignment,
+    otherAssignments: [{
+      ...assignment, id: secondaryId, title: "Another sent assignment", recipients: [assignment.recipients[0]],
+    }],
+  };
+  await openFixture(page, "coach", state);
+  await expect(page.locator("#startupLoader")).toBeHidden();
+  await goToTab(page, "quiz");
+  const setup = setupPage(page);
+  await setup.getByRole("tab", { name: "Homework" }).press("Enter");
+  const homework = setup.locator(".coach-quiz-homework");
+  const target = homework.getByRole("article").filter({ hasText: assignmentTitle });
+  const neighbor = homework.getByRole("article").filter({ hasText: "Another sent assignment" });
+  const manage = target.getByRole("button", { name: "Manage", exact: true });
+  const detail = page.getByRole("dialog", { name: "Homework assignment details" });
+  const close = detail.getByRole("button", { name: "Close", exact: true });
+  await expect(target).toContainText("Verified · 1/2 complete");
+  await manage.click();
+  await expect(detail.getByRole("heading", { name: assignmentTitle, exact: true })).toBeVisible();
+  await expect(detail).toContainText(instructions);
+  await expect(detail).toContainText("3 questions · 80% required");
+  const recipients = detail.getByRole("article");
+  await expect(recipients).toHaveText([/Avery Audit.*Completed · 100%/, /Blake Audit.*Best score 60%/]);
+  const recipientGaps = await recipients.evaluateAll((rows) => rows.map((row) => {
+    const name = row.querySelector("strong").getBoundingClientRect();
+    const status = row.querySelector("small").getBoundingClientRect();
+    return status.left - name.right;
+  }));
+  expect(recipientGaps).toEqual([8, 8]);
+  await expect(close).toBeFocused();
+  await page.screenshot({ path: testInfo.outputPath("sent-homework-manage.png"), animations: "disabled", scale: "css" });
+  await page.keyboard.press("Escape");
+  await expect(detail).toBeHidden();
+  await expect(manage).toBeFocused({ timeout: 2500 });
+  await manage.press("Enter");
+
+  const remind = detail.getByRole("button", { name: "Remind unfinished" });
+  const resendConfirm = page.getByRole("dialog", { name: "Resend homework" });
+  await remind.click();
+  await expect(resendConfirm).toContainText("1 unfinished player?");
+  await resendConfirm.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(resendConfirm).toBeHidden();
+  await expect(remind).toBeFocused({ timeout: 2500 });
+  expect(state.writes).toEqual([]);
+  await remind.press("Enter");
+  await resendConfirm.getByRole("button", { name: "OK", exact: true }).press("Enter");
+  await expect(page.locator(".toast.show").filter({ hasText: "Homework reminder temporarily unavailable." })).toBeVisible();
+  await expect(detail).toBeVisible();
+  await expect(remind).toBeFocused({ timeout: 2500 });
+  await remind.press("Enter");
+  await resendConfirm.getByRole("button", { name: "OK", exact: true }).press("Enter");
+  await expect(page.locator(".toast.show").filter({ hasText: "Reminder queued for 1 player." })).toBeVisible();
+  await expect(detail).toBeHidden();
+  await expect(manage).toBeFocused({ timeout: 2500 });
+
+  await manage.press("Enter");
+  const archive = detail.getByRole("button", { name: "Archive", exact: true });
+  const archiveConfirm = page.getByRole("dialog", { name: "Archive homework" });
+  const cancelArchive = archiveConfirm.getByRole("button", { name: "Cancel", exact: true });
+  await archive.click();
+  await expect(archiveConfirm).toContainText("their result history is retained");
+  await expect(cancelArchive).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(archiveConfirm).toBeHidden();
+  await expect(archive).toBeFocused({ timeout: 2500 });
+  await expect(target).toContainText("1/2 complete");
+  expect(state.writes).toEqual(Array(2).fill({ action: "resend", assignmentId }));
+  await archive.press("Enter");
+  await archiveConfirm.getByRole("button", { name: "Archive", exact: true }).click();
+  await expect(page.locator(".toast.show").filter({ hasText: "Homework archived. Player history was preserved." })).toBeVisible();
+  await expect(detail).toBeHidden();
+  await expect(target).toHaveCount(0);
+  await expect(neighbor).toContainText("1/1 complete");
+  await expect(homework.getByRole("button", { name: "Refresh", exact: true })).toBeFocused({ timeout: 2500 });
+  expect(state.writes).toEqual([
+    { action: "resend", assignmentId },
+    { action: "resend", assignmentId },
+    { action: "archive", assignmentId },
+  ]);
+  await assertNoHorizontalOverflow(page);
 });

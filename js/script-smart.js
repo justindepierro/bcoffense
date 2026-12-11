@@ -1,80 +1,47 @@
-let smartScriptTargetPeriod = null;
+let smartScriptSession = null;
 
-function wireSmartScriptSliders() {
-  [
-    "DownProg",
-    "TypeVariety",
-    "Personnel",
-    "Tempo",
-    "Formation",
-    "RunPassBal",
-    "Constraint",
-  ].forEach((name) => {
-    const slider = document.getElementById("ssWeight" + name);
-    const display = document.getElementById("ssWeight" + name + "Val");
-    if (slider && display && !slider.dataset.ssWired) {
-      slider.dataset.ssWired = "1";
-      slider.addEventListener("input", () => {
-        display.textContent = slider.value;
-      });
-    }
-  });
-  const runPctSlider = document.getElementById("ssRunPct");
-  const runPctDisplay = document.getElementById("ssRunPctVal");
-  if (runPctSlider && runPctDisplay && !runPctSlider.dataset.ssWired) {
-    runPctSlider.dataset.ssWired = "1";
-    runPctSlider.addEventListener("input", () => {
-      runPctDisplay.textContent = runPctSlider.value + "%";
-    });
-  }
-}
-
-function openSmartScriptForPeriod(separatorIndex) {
-  const plays = getPeriodPlays(separatorIndex);
-  if (plays.length < 2) {
+function openSmartScriptForPeriod(separatorIndex, trigger) {
+  const separator = script[separatorIndex];
+  const period = getScriptPeriods().find((entry) => entry.separator === separator);
+  if (!period || period.plays.length < 2) {
     showToast("This period needs at least 2 plays for Smart Script");
     return;
   }
+  const menu = trigger?.closest(".period-tools-menu");
+  if (menu) menu.open = false;
+  showSmartScriptDialog(separator, menu?.querySelector("summary"));
+}
 
-  smartScriptTargetPeriod = separatorIndex;
-  const periodLabel = script[separatorIndex].label || "Period";
-
+function showSmartScriptDialog(period, returnFocus) {
   const modal = document.getElementById("smartScriptModal");
   if (!modal) return;
+  smartScriptSession = { period, returnFocus, script, revision: scriptEditorRevision, activeId: activeScriptSaveId, preview: null };
   modal.classList.add("show");
-
-  const titleEl =
-    modal.querySelector("h3") || modal.querySelector(".modal-title");
-  if (titleEl) {
-    titleEl.textContent = `🧠 Smart Script — ${periodLabel}`;
+  document.getElementById("smartScriptTitle").textContent = period
+    ? `🧠 Smart Script — ${period.label || "Period"}`
+    : "🧠 Smart Script";
+  const preview = document.getElementById("smartScriptPreview");
+  preview.replaceChildren();
+  if (!modal.dataset.smartScriptInputBound) {
+    modal.dataset.smartScriptInputBound = "true";
+    modal.addEventListener("input", (event) => {
+      const control = event.target;
+      if (!smartScriptSession || !control.matches("input, select")) return;
+      if (control.type === "range") {
+        const suffix = control.id === "ssRunPct" ? "%" : "";
+        document.getElementById(`${control.id}Val`).textContent = control.value + suffix;
+      }
+      smartScriptSession.preview = null;
+      preview.replaceChildren();
+    });
   }
-
-  [
-    "HashFlow",
-    "DownProg",
-    "TypeVariety",
-    "Personnel",
-    "Tempo",
-    "Formation",
-    "RunPassBal",
-    "Constraint",
-  ].forEach((name) => {
-    const slider = document.getElementById("ssWeight" + name);
-    const display = document.getElementById("ssWeight" + name + "Val");
-    if (slider && display) {
-      display.textContent = slider.value;
-    }
+  openLayer(modal, {
+    exclusive: false,
+    scrollElement: modal.querySelector(".modal-content"),
+    initialFocus: "#ssRuleHashFlow",
+    returnFocus,
+    onEscape: closeSmartScript,
   });
-  wireSmartScriptSliders();
-
-  const runPctSlider = document.getElementById("ssRunPct");
-  const runPctDisplay = document.getElementById("ssRunPctVal");
-  if (runPctSlider && runPctDisplay) {
-    runPctDisplay.textContent = runPctSlider.value + "%";
-  }
-
-  const previewEl = document.getElementById("smartScriptPreview");
-  if (previewEl) previewEl.innerHTML = "";
 }
 
 function normalizeHash(h) {
@@ -448,66 +415,51 @@ async function openSmartScript() {
     return;
   }
 
-  smartScriptTargetPeriod = null;
-
-  const modal = document.getElementById("smartScriptModal");
-  if (!modal) return;
-  modal.classList.add("show");
-
-  const titleEl =
-    modal.querySelector("h3") || modal.querySelector(".modal-title");
-  if (titleEl) {
-    titleEl.textContent = "🧠 Smart Script";
-  }
-
-  [
-    "HashFlow",
-    "DownProg",
-    "TypeVariety",
-    "Personnel",
-    "Tempo",
-    "Formation",
-    "RunPassBal",
-    "Constraint",
-  ].forEach((name) => {
-    const slider = document.getElementById("ssWeight" + name);
-    const display = document.getElementById("ssWeight" + name + "Val");
-    if (slider && display) {
-      display.textContent = slider.value;
-    }
-  });
-  wireSmartScriptSliders();
-
-  const runPctSlider = document.getElementById("ssRunPct");
-  const runPctDisplay = document.getElementById("ssRunPctVal");
-  if (runPctSlider && runPctDisplay) {
-    runPctDisplay.textContent = runPctSlider.value + "%";
-  }
-
-  const previewEl = document.getElementById("smartScriptPreview");
-  if (previewEl) previewEl.innerHTML = "";
+  const returnFocus = document.querySelector("#scriptToolsDrawer.open .more-tools-btn") || document.activeElement;
+  showSmartScriptDialog(null, returnFocus);
 }
 
 function closeSmartScript() {
   const modal = document.getElementById("smartScriptModal");
   if (!modal) return;
+  const session = smartScriptSession;
+  smartScriptSession = null;
+  closeLayer(modal);
   modal.classList.remove("show");
-  smartScriptTargetPeriod = null;
-  const titleEl =
-    modal.querySelector("h3") || modal.querySelector(".modal-title");
-  if (titleEl) titleEl.textContent = "🧠 Smart Script";
+  if (session?.period && !session.returnFocus?.isConnected) {
+    const periodId = CSS.escape(String(session.period.id));
+    focusLayerElement(document.querySelector(`#scriptPlays [data-period-id="${periodId}"] .period-tools-menu > summary`));
+  }
+}
+
+function getCurrentSmartScriptSession() {
+  const session = smartScriptSession;
+  if (!session) return null;
+  if (session.script === script && session.revision === scriptEditorRevision && session.activeId === activeScriptSaveId) return session;
+  closeSmartScript();
+  showToast("Practice changed. Reopen Smart Script to review the current plays.", { type: "warning" });
+  return null;
+}
+
+function planSmartScript(session, config) {
+  const periods = getScriptPeriods().filter(({ separator }) => !session.period || separator === session.period);
+  return periods.map(({ separator, plays }) => {
+    let nextHash = config.startHash.enabled ? config.startHash.hash : "";
+    const rows = runSmartScript(plays, config).map((play) => {
+      const hash = nextHash || normalizeHash(play.preferredHash);
+      nextHash = inferHashFromHitChart(play).hash;
+      return { play, hash };
+    });
+    return { separator, rows };
+  });
 }
 
 function previewSmartScript() {
+  const session = getCurrentSmartScriptSession();
+  if (!session) return;
   const config = getSmartScriptConfig();
-
-  let periods = getScriptPeriods();
-  if (smartScriptTargetPeriod !== null) {
-    const targetSep = script[smartScriptTargetPeriod];
-    periods = periods.filter(
-      (period) => period.separator && period.separator.id === targetSep.id,
-    );
-  }
+  const periods = planSmartScript(session, config);
+  session.preview = periods;
   const previewEl = document.getElementById("smartScriptPreview");
   let html =
     '<table class="smart-preview-table"><thead><tr><th>#</th><th>Hash</th><th>Type</th><th>R/P</th><th>Formation</th><th>Play</th><th>Personnel</th><th>Down</th><th>Flow</th><th>Score</th></tr></thead><tbody>';
@@ -515,15 +467,14 @@ function previewSmartScript() {
 
   periods.forEach((period) => {
     if (period.separator) {
-      html += `<tr style="background:${UI_COLORS.bgDarkNav};color:var(--color-text-inverse);font-weight:600;"><td colspan="10">${period.separator.label || "Period"}</td></tr>`;
+      html += `<tr style="background:${UI_COLORS.bgDarkNav};color:var(--color-text-inverse);font-weight:600;"><td colspan="10">${escapeHtml(period.separator.label || "Period")}</td></tr>`;
     }
-    const sorted = runSmartScript(period.plays, config);
+    const sorted = period.rows.map(({ play }) => play);
     const breakdownConfig = { ...config, _returnBreakdown: true };
     let runs = 0;
     let passes = 0;
 
-    sorted.forEach((play, index) => {
-      const hash = normalizeHash(play.preferredHash) || "-";
+    period.rows.forEach(({ play, hash }, index) => {
       const hitResult = inferHashFromHitChart(play);
       const runPass = classifyRunPass(play.type);
       if (runPass === "run") runs++;
@@ -563,7 +514,7 @@ function previewSmartScript() {
 
       html += `<tr>
         <td>${num++}</td>
-        <td>${escapeHtml(hash)}</td>
+        <td>${escapeHtml(hash || normalizeHash(play.hash) || "-")}</td>
         <td>${escapeHtml(play.type || "")}</td>
         <td>${runPassLabel}</td>
         <td>${escapeHtml(play.formation || "")}</td>
@@ -587,86 +538,33 @@ function previewSmartScript() {
 }
 
 function applySmartScript() {
+  const session = getCurrentSmartScriptSession();
+  if (!session) return;
+  const plan = session.preview || planSmartScript(session, getSmartScriptConfig());
+
   saveScriptState();
-  const config = getSmartScriptConfig();
-
-  if (smartScriptTargetPeriod !== null) {
-    const sepIdx = smartScriptTargetPeriod;
-    let endIdx = sepIdx + 1;
-    while (endIdx < script.length && !script[endIdx].isSeparator) endIdx++;
-    const periodPlays = script.slice(sepIdx + 1, endIdx);
-    const sorted = runSmartScript(periodPlays, config);
-
-    let currentHash = config.startHash.enabled ? config.startHash.hash : "";
-    let hasFlowData = config.startHash.enabled;
-    sorted.forEach((play) => {
-      const hitResult = inferHashFromHitChart(play);
-      const prefHash = normalizeHash(play.preferredHash);
-      if (hasFlowData && currentHash) {
-        play.hash = currentHash.charAt(0);
-      } else if (prefHash) {
-        play.hash = prefHash.charAt(0);
-      }
+  const newScript = plan.flatMap(({ separator, rows }) => {
+    const updated = rows.map(({ play, hash }) => {
+      if (hash) play.hash = hash.charAt(0);
       if (play.practiceFront) play.defFront = play.practiceFront;
       if (play.practiceCoverage) play.defCoverage = play.practiceCoverage;
       if (play.practiceStunt) play.defStunt = play.practiceStunt;
       if (play.practiceBlitz) play.defBlitz = play.practiceBlitz;
-      if (hitResult.hash) {
-        currentHash = hitResult.hash;
-        hasFlowData = true;
-      } else {
-        hasFlowData = false;
-      }
+      return play;
     });
-
-    script.splice(sepIdx + 1, endIdx - sepIdx - 1, ...sorted);
-
-    const periodLabel = script[sepIdx].label || "Period";
-    renderScript();
-    closeSmartScript();
-    setScriptToolbarStatus(`Smart Script applied to ${periodLabel}`, "success", AUTOSAVE_DEBOUNCE_MS);
-    return;
-  }
-
-  const periods = getScriptPeriods();
-  const newScript = [];
-  periods.forEach((period) => {
-    if (period.separator) {
-      newScript.push(period.separator);
-    }
-    const sorted = runSmartScript(period.plays, config);
-
-    let currentHash = config.startHash.enabled ? config.startHash.hash : "";
-    let hasFlowData = config.startHash.enabled;
-    sorted.forEach((play) => {
-      const hitResult = inferHashFromHitChart(play);
-      const prefHash = normalizeHash(play.preferredHash);
-
-      if (hasFlowData && currentHash) {
-        play.hash = currentHash.charAt(0);
-      } else if (prefHash) {
-        play.hash = prefHash.charAt(0);
-      }
-
-      if (play.practiceFront) play.defFront = play.practiceFront;
-      if (play.practiceCoverage) play.defCoverage = play.practiceCoverage;
-      if (play.practiceStunt) play.defStunt = play.practiceStunt;
-      if (play.practiceBlitz) play.defBlitz = play.practiceBlitz;
-
-      if (hitResult.hash) {
-        currentHash = hitResult.hash;
-        hasFlowData = true;
-      } else {
-        hasFlowData = false;
-      }
-      newScript.push(play);
-    });
+    return separator ? [separator, ...updated] : updated;
   });
 
-  script = newScript;
+  if (session.period) {
+    const start = script.indexOf(session.period);
+    script.splice(start, newScript.length, ...newScript);
+  } else {
+    script = newScript;
+  }
   renderScript();
   closeSmartScript();
-  setScriptToolbarStatus("Smart Script applied", "success", AUTOSAVE_DEBOUNCE_MS);
+  const status = session.period ? `Smart Script applied to ${session.period.label || "Period"}` : "Smart Script applied";
+  setScriptToolbarStatus(status, "success", AUTOSAVE_DEBOUNCE_MS);
 }
 
 function getScriptPeriods() {

@@ -2409,7 +2409,11 @@ function hasUnsavedPortalMotd(currentAccountOnly = false) {
 
 function retryPortalMotdSave() {
   const draft = getCurrentPortalMotdDraft();
-  if (draft) return savePortalMotd(draft.text);
+  if (!draft) return;
+  if (document.activeElement?.id === "portalMotdSaveRetry") {
+    document.getElementById("portalMotdInput")?.focus({ preventScroll: true });
+  }
+  return savePortalMotd(draft.text);
 }
 
 window.addEventListener("bc-auth-context-changed", () => {

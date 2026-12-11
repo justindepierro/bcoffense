@@ -266,7 +266,8 @@ async function dashFillCategoryFromGamePlan(categoryId) {
     showToast("Select an opponent first.", { type: "warning" });
     return;
   }
-  if (typeof CALLSHEET_CATEGORIES === "undefined") return;
+  const target = _csPrepareTransfer();
+  if (!target) return;
   const cat = CALLSHEET_CATEGORIES.find((c) => c.id === categoryId);
   if (!cat) return;
   const dn =
@@ -282,22 +283,30 @@ async function dashFillCategoryFromGamePlan(categoryId) {
     showToast(`No Game Plan plays match "${dn}" yet.`, { type: "warning", duration: 3500 });
     return;
   }
+  const source = JSON.stringify(matches);
 
   // Identify which are already in this category to pre-disable
-  const cur = (typeof callSheet !== "undefined" && callSheet[categoryId]) || { left: [], right: [] };
+  const cur = callSheet[categoryId] || { left: [], right: [] };
   const already = new Set(
-    [...(cur.left || []), ...(cur.right || [])].map((p) => playSignature(p)),
+    [...(cur.left || []), ...(cur.right || [])].map(_gpAssignmentIdentity),
   );
 
-  document.getElementById("dashFillPickerOverlay")?.remove();
+  const findOpener = () => document.querySelector(
+    `#dashCleanupSection [data-action="dashFillCategoryFromGamePlan"][data-arg="${CSS.escape(categoryId)}"]`,
+  );
+  const opener = findOpener();
+  const previous = document.getElementById("dashFillPickerOverlay");
+  if (previous) {
+    closeLayer(previous, { returnFocus: false });
+    previous.remove();
+  }
 
   const overlay = document.createElement("div");
   overlay.className = "custom-modal-overlay visible";
   overlay.id = "dashFillPickerOverlay";
   const rows = matches
     .map((p, i) => {
-      const sig = playSignature(p);
-      const isDup = already.has(sig);
+      const isDup = already.has(_gpAssignmentIdentity(p));
       const call =
         typeof getFullCall === "function"
           ? getFullCall(p)
@@ -334,51 +343,76 @@ async function dashFillCategoryFromGamePlan(categoryId) {
     </div>
   `;
   document.body.appendChild(overlay);
-  if (typeof trapFocus === "function") trapFocus(overlay);
 
   const close = () => {
-    overlay.classList.remove("visible");
-    setTimeout(() => overlay.remove(), 180);
+    closeLayer(overlay);
+    overlay.remove();
+    if (!opener?.isConnected) {
+      focusLayerElement(findOpener() || document.getElementById("dashCleanupTitle"));
+    }
   };
 
-  overlay.querySelector("#dashFillCancel").addEventListener("click", close);
+  const cancel = overlay.querySelector("#dashFillCancel");
+  cancel.addEventListener("click", close);
   overlay.addEventListener("click", (e) => { if (e.target === overlay) close(); });
-  overlay.addEventListener("keydown", (e) => { if (e.key === "Escape") { e.preventDefault(); close(); } });
+  openLayer(overlay, {
+    scrollElement: overlay.querySelector(".custom-modal-body"),
+    initialFocus: cancel,
+    returnFocus: opener,
+    onEscape: close,
+  });
 
+  let emptySelectionWarning = null;
+  const clearEmptySelectionWarning = () => {
+    if (overlay.querySelector(".dash-fill-check:checked:not(:disabled)")) {
+      emptySelectionWarning?.remove();
+      emptySelectionWarning = null;
+    }
+  };
+  overlay.addEventListener("change", clearEmptySelectionWarning);
   overlay.querySelector("#dashFillSelectAll").addEventListener("click", () => {
     overlay.querySelectorAll(".dash-fill-check:not(:disabled)").forEach((el) => { el.checked = true; });
+    clearEmptySelectionWarning();
   });
   overlay.querySelector("#dashFillSelectNone").addEventListener("click", () => {
     overlay.querySelectorAll(".dash-fill-check").forEach((el) => { el.checked = false; });
   });
 
   overlay.querySelector("#dashFillAdd").addEventListener("click", () => {
-    const checked = Array.from(overlay.querySelectorAll(".dash-fill-check:checked"));
+    const checked = Array.from(overlay.querySelectorAll(".dash-fill-check:checked:not(:disabled)"));
     if (checked.length === 0) {
-      showToast("Nothing selected.", { type: "warning" });
+      emptySelectionWarning = showToast("Nothing selected.", { type: "warning" });
       return;
     }
+
+    const currentWeek = getGameWeek();
+    if (!_csTransferIsCurrent(target) || getSelectedGameWeekArchive() ||
+        currentWeek.opponentId !== gw.opponentId || currentWeek.opponentName !== gw.opponentName ||
+        currentWeek.weekLabel !== gw.weekLabel ||
+        JSON.stringify(_dashPlaysMatchingCategory(categoryId, _dashGetGamePlanPlaysForOpponent(gw.opponentName))) !== source) {
+      close();
+      _csTransferChanged();
+      return;
+    }
+
     let added = 0;
     checked.forEach((el) => {
-      const idx = Number(el.dataset.idx);
-      const play = matches[idx];
-      if (!play) return;
-      if (typeof _gpPushPlayIntoCategory === "function") {
-        if (_gpPushPlayIntoCategory(play, categoryId)) added += 1;
-      }
+      const play = matches[Number(el.dataset.idx)];
+      if (play && _gpPushPlayIntoCategory(play, categoryId)) added += 1;
     });
-    // Persist + re-render
-    if (typeof storageManager !== "undefined" && typeof STORAGE_KEYS !== "undefined") {
-      storageManager.set(STORAGE_KEYS.CALL_SHEET, callSheet);
-    }
-    if (typeof renderCallSheet === "function") renderCallSheet();
-    close();
-    if (added > 0) {
-      showToast(`Added ${added} play${added === 1 ? "" : "s"} to "${dn}".`, { type: "success", duration: 2200 });
-    } else {
+    if (!added) {
+      close();
       showToast("No new plays added (all duplicates).", { type: "warning" });
+      return;
     }
+
+    const saved = saveCallSheet();
+    renderCallSheet();
     renderDashCallSheetCleanup();
+    close();
+    if (saved && !hasUnsavedCallSheetWrites()) {
+      showToast(`Added ${added} play${added === 1 ? "" : "s"} to "${dn}".`, { type: "success", duration: 2200 });
+    }
   });
 }
 

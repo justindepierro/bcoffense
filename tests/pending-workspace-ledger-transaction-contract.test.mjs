@@ -870,10 +870,12 @@ assert.match(messages.at(-1), /different or unverified/);
   const calls = { retry: [], flush: 0, discard: [], refresh: 0 };
   let listed = 1;
   let gets = 0;
+  let localOrigin = heldJob.originEvidence;
   reviewRuntime.window = {
     mediaUploadOutbox: {
       async list() { listed += 1; return listed === 2 ? [heldJob] : []; },
       async get() { gets += 1; return gets <= 2 ? heldJob : null; },
+      captureOriginEvidence() { return localOrigin; },
       sameOriginEvidence: reviewRuntime.window.mediaUploadOutbox.sameOriginEvidence,
       isBlobReadable: reviewRuntime.window.mediaUploadOutbox.isBlobReadable,
       async retryNow(options) { calls.retry.push(options); },
@@ -891,6 +893,14 @@ assert.match(messages.at(-1), /different or unverified/);
     "retry requeues only the chosen file, never every blocked upload");
   assert.equal(calls.flush, 1, "the owning uploader runs right away");
   assert.match(messages.at(-1), /uploaded and saved for players/);
+
+  localOrigin = { ...heldJob.originEvidence, seasonId: "new-season" };
+  listed = 1; gets = 0;
+  await openHeldMedia();
+  assert.equal(calls.retry.length, 1, "retry verifies the selected file belongs to the current season");
+  assert.equal(calls.flush, 1, "a mismatched season never starts the uploader");
+  assert.match(messages.at(-1), /recorded season no longer matches/);
+  localOrigin = heldJob.originEvidence;
 
   let confirmAnswer = false;
   reviewRuntime.showConfirm = async (message) => { messages.push(message); return confirmAnswer; };

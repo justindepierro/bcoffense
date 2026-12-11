@@ -163,7 +163,7 @@ function initScriptEvents() {
           reversePeriod(idx);
           break;
         case "openSmartScriptForPeriod":
-          openSmartScriptForPeriod(idx);
+          openSmartScriptForPeriod(idx, el);
           break;
         case "applyPreferredForPeriod":
           applyPreferredForPeriod(idx);

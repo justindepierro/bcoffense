@@ -224,7 +224,7 @@ test("staff can download a held same-team media file without changing the queue"
     window.getCurrentAuthUser = () => ({ ...user, teamId: "review-team" });
     const settings = storageManager.get(STORAGE_KEYS.CLOUD_SYNC_SETTINGS, {});
     storageManager.set(STORAGE_KEYS.CLOUD_SYNC_SETTINGS, {
-      ...settings, workspaceTeamId: "review-team",
+      ...settings, workspaceTeamId: "review-team", workspaceSeasonOrigin: { teamId: "review-team", seasonId: null },
     }, { skipCloudAutoPush: true });
     const enqueue = async (teamId, label) => {
       const job = await window.mediaUploadOutbox.enqueue({

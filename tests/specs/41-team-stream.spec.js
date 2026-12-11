@@ -1204,7 +1204,7 @@ test("saves Bulletin Board posts, reopens them from Saved, and removes them", as
   }
 });
 
-test("changes conversation alerts from Updates and the post without marking replies read", async ({ page }) => {
+test("changes conversation alerts from Updates and the post without marking replies read", async ({ page }, testInfo) => {
   test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Uses the loopback workspace and synthetic accounts.");
   const conversationPreferences = new Map();
   const fixture = boardFeedbackFixture({ seedPost: true, conversationPreferences });
@@ -1248,6 +1248,16 @@ test("changes conversation alerts from Updates and the post without marking repl
   await expect(updates.locator(`#notif-${notice.id}`).getByRole("button", { name: "Conversation alerts", exact: true })).toHaveCount(0);
   await alerts.press("Enter");
   await expect(choice("Default alerts")).toHaveAttribute("aria-pressed", "true");
+  const close = dialog.getByRole("button", { name: "Close conversation alerts" });
+  await expect(close).toBeFocused();
+  if (["chromium-desktop", "desktop-webkit"].includes(testInfo.project.name)) {
+    await page.screenshot({ path: testInfo.outputPath("conversation-alerts-from-updates.png"), animations: "disabled", scale: "css" });
+  }
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await expect(alerts).toBeFocused();
+  await alerts.press("Enter");
+  await expect(choice("Default alerts")).toHaveAttribute("aria-pressed", "true");
   const modalHeight = (await dialog.boundingBox()).height;
   expect(modalHeight).toBeLessThan(await page.evaluate(() => window.innerHeight) - 70);
   await choice("Follow conversation").click();
@@ -1266,12 +1276,21 @@ test("changes conversation alerts from Updates and the post without marking repl
   };
   await openPreference();
   await expect(choice("Follow conversation")).toHaveAttribute("aria-pressed", "true");
+  await expect(close).toBeFocused();
+  if (["chromium-desktop", "desktop-webkit"].includes(testInfo.project.name)) {
+    await page.screenshot({ path: testInfo.outputPath("conversation-alerts-from-post.png"), animations: "disabled", scale: "css" });
+  }
+  await close.click();
+  await expect(dialog).toBeHidden();
+  await expect(postOptions(post)).toBeFocused();
+  await openPreference();
   await choice("Mute conversation").click();
   await expect(dialog.getByRole("status")).toContainText(/retry|try again/i);
   await expect(choice("Follow conversation")).toHaveAttribute("aria-pressed", "true");
   await choice("Mute conversation").click();
   await expect(dialog).toBeHidden();
   await expect(post).toBeVisible();
+  await expect(postOptions(post)).toBeFocused();
 
   await page.reload({ waitUntil: "domcontentloaded" });
   await goToTab(page, "bulletinboard");
@@ -1279,6 +1298,7 @@ test("changes conversation alerts from Updates and the post without marking repl
   await expect(choice("Mute conversation")).toHaveAttribute("aria-pressed", "true");
   await choice("Default alerts").click();
   await expect(dialog).toBeHidden();
+  await expect(postOptions(post)).toBeFocused();
   expect(writes).toEqual(["follow", "mute", "mute", "default"]);
   await assertNoHorizontalOverflow(page);
 });

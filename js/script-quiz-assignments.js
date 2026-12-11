@@ -650,7 +650,7 @@ function _renderQuizAssignmentDetails(assignment) {
     <footer><div>${controls}</div><button type="button" class="btn btn-danger" data-action="archiveQuizAssignment" data-arg="${arg}">${isDraft ? "Discard" : "Archive"}</button></footer>
   </div>`;
 }
-function openQuizAssignmentDetails(id) {
+function openQuizAssignmentDetails(id, trigger) {
   const assignment = _quizAssignmentById(id);
   if (!assignment) return;
   let overlay = document.getElementById("quizAssignmentDetailsOverlay");
@@ -661,6 +661,8 @@ function openQuizAssignmentDetails(id) {
     document.body.appendChild(overlay);
   }
   overlay.dataset.action = "closeQuizAssignmentDetailsOverlay";
+  overlay.dataset.assignmentId = String(id);
+  overlay.dataset.returnHost = trigger?.closest("#coachQuizSetupPage, #managedQuizHomework")?.id || "";
   overlay.innerHTML = _renderQuizAssignmentDetails(assignment);
   overlay.classList.remove("hidden");
   if (typeof openLayer === "function") {
@@ -669,6 +671,7 @@ function openQuizAssignmentDetails(id) {
       scrollElement: overlay.querySelector(".quiz-assignment-detail-modal"),
       blocking: true,
       initialFocus: overlay.querySelector("[data-action='closeQuizAssignmentDetails']") || overlay,
+      returnFocus: trigger,
       onEscape: () => closeQuizAssignmentDetails(),
     });
   }
@@ -676,14 +679,69 @@ function openQuizAssignmentDetails(id) {
 function closeQuizAssignmentDetails() {
   const overlay = document.getElementById("quizAssignmentDetailsOverlay");
   if (!overlay) return;
-  if (typeof closeLayer === "function") closeLayer(overlay);
+  const focusWasInside = overlay.contains(document.activeElement);
+  const closed = typeof closeLayer === "function" && closeLayer(overlay);
   overlay.classList.add("hidden");
+  if (closed && (focusWasInside || document.activeElement === document.body)) {
+    const home = document.getElementById(overlay.dataset.returnHost)?.querySelector(".coach-quiz-homework");
+    if (!home || home.contains(document.activeElement)) return;
+    // Refresh replaces the Manage button. After archive, return to the same Homework section.
+    const id = CSS.escape(overlay.dataset.assignmentId);
+    const manage = home.querySelector(`[data-action="openQuizAssignmentDetails"][data-arg="${id}"]`);
+    focusLayerElement(manage || home.querySelector('[data-action="refreshQuizAssignments"]'));
+  }
 }
 function duplicateQuizAssignment(id) { const assignment = _quizAssignmentById(id); if (!assignment) return; closeQuizAssignmentDetails(); openQuizAssignmentManager(_quizAssignmentSeed(assignment)); }
 function editQuizAssignmentDraft(id) { const assignment = _quizAssignmentById(id); if (!assignment || assignment.status !== "draft") return; closeQuizAssignmentDetails(); openQuizAssignmentManager(_quizAssignmentSeed(assignment, "edit")); }
 function followUpQuizAssignment(id) { const assignment = _quizAssignmentById(id); if (!assignment) return; closeQuizAssignmentDetails(); openQuizAssignmentManager(_quizAssignmentSeed(assignment, "followup")); }
-async function resendQuizAssignment(id) { const assignment = _quizAssignmentById(id); if (assignment?.verificationMode !== "verified") return; const unfinished = (assignment.recipients || []).filter((recipient) => !recipient.completedAt).length; if (!unfinished) return; const confirmed = typeof showConfirm === "function" ? await showConfirm(`Send a reminder to ${unfinished} unfinished player${unfinished === 1 ? "" : "s"}?`, { title: "Resend homework" }) : true; if (!confirmed) return; try { const data = await _quizAssignmentRequest("/api/quiz-assignments", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "resend", assignmentId: id }) }); await refreshQuizAssignments({ quiet: true }); closeQuizAssignmentDetails(); showToast(data.recipients ? `Reminder queued for ${data.recipients} player${data.recipients === 1 ? "" : "s"}.` : "No players need a reminder now.", { type: "success" }); } catch (err) { showToast(err?.message || "Homework reminder could not be sent.", { type: "warning" }); } }
-async function archiveQuizAssignment(id) { const assignment = _quizAssignmentById(id); if (!assignment) return; const confirmed = typeof showConfirm === "function" ? await showConfirm(`Archive “${assignment.title}”? Players will no longer be able to open it, but their result history is retained.`, { title: "Archive homework", confirmText: "Archive", danger: true }) : true; if (!confirmed) return; try { await _quizAssignmentRequest("/api/quiz-assignments", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "archive", assignmentId: id }) }); await refreshQuizAssignments({ quiet: true }); closeQuizAssignmentDetails(); showToast("Homework archived. Player history was preserved.", { type: "success" }); } catch (err) { showToast(err?.message || "Homework could not be archived.", { type: "warning" }); } }
+async function resendQuizAssignment(id, trigger) {
+  const assignment = _quizAssignmentById(id);
+  if (assignment?.verificationMode !== "verified") return;
+  const unfinished = (assignment.recipients || []).filter((recipient) => !recipient.completedAt).length;
+  if (!unfinished) return;
+  const confirmed = typeof showConfirm === "function"
+    ? await showConfirm(`Send a reminder to ${unfinished} unfinished player${unfinished === 1 ? "" : "s"}?`, {
+        title: "Resend homework", returnFocus: trigger,
+      })
+    : true;
+  if (!confirmed) return;
+  try {
+    const data = await _quizAssignmentRequest("/api/quiz-assignments", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "resend", assignmentId: id }),
+    });
+    await refreshQuizAssignments({ quiet: true });
+    closeQuizAssignmentDetails();
+    showToast(data.recipients
+      ? `Reminder queued for ${data.recipients} player${data.recipients === 1 ? "" : "s"}.`
+      : "No players need a reminder now.", { type: "success" });
+  } catch (err) {
+    showToast(err?.message || "Homework reminder could not be sent.", { type: "warning" });
+  }
+}
+
+async function archiveQuizAssignment(id, trigger) {
+  const assignment = _quizAssignmentById(id);
+  if (!assignment) return;
+  const confirmed = typeof showConfirm === "function"
+    ? await showConfirm(
+        `Archive “${escapeHtml(assignment.title)}”? Players will no longer be able to open it, but their result history is retained.`,
+        { title: "Archive homework", confirmText: "Archive", danger: true, returnFocus: trigger },
+      )
+    : true;
+  if (!confirmed) return;
+  try {
+    await _quizAssignmentRequest("/api/quiz-assignments", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "archive", assignmentId: id }),
+    });
+    await refreshQuizAssignments({ quiet: true });
+    closeQuizAssignmentDetails();
+    showToast("Homework archived. Player history was preserved.", { type: "success" });
+  } catch (err) {
+    showToast(err?.message || "Homework could not be archived.", { type: "warning" });
+  }
+}
 
 async function saveQuizAssignmentDraft(options = {}) {
   const draft = _quizAssignmentState.draft;

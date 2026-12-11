@@ -4264,6 +4264,9 @@
     // or remove them but never upload them blindly.
     const isVerified = (job) => Boolean(job.originEvidence?.teamId === context.teamId
       && window.mediaUploadOutbox.sameOriginEvidence(job.originEvidence, job.originEvidence));
+    const matchesCurrentSeason = (job) => window.mediaUploadOutbox.sameOriginEvidence(
+      job.originEvidence, window.mediaUploadOutbox.captureOriginEvidence?.(),
+    );
     const canSeeUnverified = typeof isAdminUser === "function" && isAdminUser() === true;
     const isListable = (job) => isVerified(job) ||
       (canSeeUnverified && (!job.originEvidence?.teamId || job.originEvidence.teamId === context.teamId));
@@ -4328,6 +4331,7 @@
         };
         const current = await readSelected();
         const verified = isVerified(current);
+        const canRetry = verified && matchesCurrentSeason(current);
         const extension = {
           "image/png": "png", "image/jpeg": "jpg", "image/webp": "webp",
           "video/mp4": "mp4", "video/webm": "webm", "video/quicktime": "mov",
@@ -4355,11 +4359,13 @@
           ].filter(Boolean).join("\n");
           const guidance = !readable
             ? "Safari discarded this file's saved copy, so it cannot be uploaded or downloaded. Remove it to clear the warning, then attach the file to the play again."
-            : verified
+            : canRetry
             ? "Try uploading again publishes this file for players (a newer team copy is replaced only if the server accepts it). Remove deletes it from this device for good. Download keeps a copy first; store it securely, it is not a complete backup."
+            : verified
+            ? "This device could not match the recorded season to the current workspace. You can download a copy or remove it from this device."
             : "This file's origin could not be verified, so it will not be uploaded. Download it if you want a copy (store it securely; it is not a complete backup), or remove it to clear the warning.";
           const choices = [
-            ...(verified && readable ? [{ label: "Try uploading again", value: "retry", icon: "☁️" }] : []),
+            ...(canRetry && readable ? [{ label: "Try uploading again", value: "retry", icon: "☁️" }] : []),
             ...(readable ? [{ label: "Download a copy", value: "download", icon: "⬇️" }] : []),
             { label: "Remove from this device…", value: "remove", icon: "🗑️" },
             { label: "Keep for now", value: "cancel" },
@@ -4391,7 +4397,10 @@
 
         if (action === "retry") {
           assertReviewTeam();
-          await readSelected();
+          const latest = await readSelected();
+          if (!matchesCurrentSeason(latest)) {
+            throw new Error("The recorded season no longer matches this workspace. The file was not queued again.");
+          }
           await window.mediaUploadOutbox.retryNow({ includeBlocked: true, ids: [current.id] });
           const flush = current.kind === "diagram"
             ? window.playImages?.flushQueuedDiagramUploads

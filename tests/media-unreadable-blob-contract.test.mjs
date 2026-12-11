@@ -60,7 +60,7 @@ assert.match(images, /isBlobReadable\(job\.blob\)[\s\S]{0,400}terminal: true/, "
 assert.match(clips, /isBlobReadable\(job\.blob\)[\s\S]{0,400}terminal: true/, "video retries block unreadable files instead of retrying forever");
 assert.match(images, /isBlobReadable\(blob\)[\s\S]{0,500}_del\(key\)/, "unreadable cached diagrams are dropped so they re-download");
 assert.match(cloud, /const readable = await window\.mediaUploadOutbox\.isBlobReadable/, "held-media review detects unreadable files");
-assert.match(cloud, /verified && readable/, "unreadable files cannot be retried");
+assert.match(cloud, /canRetry && readable \? \[\{ label: "Try uploading again"/, "unreadable files cannot be retried");
 
 // The dock explains a failing upload with the server's status and reason.
 {
