@@ -275,6 +275,9 @@ function openTeamStreamComposer(argOrElement, triggerElement, shareSource = null
   if (view.calendarEntry) els.share.after(els.event);
   els.title.textContent = view.edit?.eventOnly ? "Edit event" : view.edit ? "Edit post" : view.calendarEntry ? "New event" : "New team post";
   view.launchCard = view.edit?.eventOnly && trigger instanceof Element ? trigger.closest("[data-team-stream-post]") : null;
+  if (view.edit && !view.edit.eventOnly && trigger instanceof HTMLElement && trigger.matches(".team-stream-post-menu-trigger")) {
+    view.postLauncher = { button: trigger, card: trigger.closest("[data-team-stream-post]") };
+  }
   els.text.value = "";
   els.search.value = "";
   els.emoji.innerHTML = _teamStreamEmojiHtml(els.text.id);
@@ -336,6 +339,13 @@ function closeTeamStreamComposer({ returnFocus = true } = {}) {
   view.els.eventAlert.hidden = true;
   view.els.discardDraft.hidden = true;
   if (returnFocus) _streamComposerFocusEventCard(view.launchCard);
+  // A feed refresh can replace the menu button while preserving its post card.
+  const postLauncher = view.postLauncher;
+  if (returnFocus && postLauncher && !postLauncher.button.isConnected && postLauncher.card?.isConnected &&
+      !hasBlockingAppLayer() && _streamComposerSameOwner(view.owner, view.generation)) {
+    const launcher = postLauncher.card.querySelector(".team-stream-post-menu-trigger");
+    if (launcher?.getClientRects().length) focusLayerElement(launcher);
+  }
   text.value = "";
   search.value = "";
   view.els.event.hidden = true;

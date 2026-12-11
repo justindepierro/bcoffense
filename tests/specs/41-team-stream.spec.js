@@ -2167,6 +2167,7 @@ test("edits a Bulletin Board post in place with conflict recovery and one correc
     await expect(message).toContainText(comment.body);
     const originalCard = await post.evaluateHandle((element) => element);
     const originalThread = await thread.evaluateHandle((element) => element);
+    let pendingEditLauncher;
 
     try {
       await openEditor();
@@ -2196,6 +2197,7 @@ test("edits a Bulletin Board post in place with conflict recovery and one correc
       expect(await post.evaluate((element, original) => element === original, originalCard)).toBe(true);
       expect(await thread.evaluate((element, original) => element === original, originalThread)).toBe(true);
 
+      pendingEditLauncher = await options.evaluateHandle((element) => element);
       await openEditor();
       const staleDraft = `${first.body} Start with the inside step.`;
       await text.fill(staleDraft);
@@ -2214,6 +2216,10 @@ test("edits a Bulletin Board post in place with conflict recovery and one correc
       fixture.loseNextEditResponse();
       await button(edit, "Save changes").click();
       await expect(button(edit, "Retry save")).toBeVisible();
+      await coach.evaluate(() => refreshTeamStream());
+      await expect(post).toContainText("Bring your wristbands.");
+      expect(await pendingEditLauncher.evaluate((element) => element.isConnected)).toBe(false);
+      await expect(edit).toBeVisible();
       await button(edit, /Close.*post/).click();
       await expect(options).toBeFocused();
       await openEditor();
@@ -2234,6 +2240,7 @@ test("edits a Bulletin Board post in place with conflict recovery and one correc
     } finally {
       await originalCard.dispose();
       await originalThread.dispose();
+      await pendingEditLauncher?.dispose();
     }
 
     await login(player, { role: "player" });

@@ -246,6 +246,7 @@ The v2169 closeout worklist starts in `.gate-artifacts/desktop-audit/batch-forty
   - [x] Retest Discussion image selection, replacement, and exact attachment ownership when navigating away and back. Replay the adjacent markup and viewer flows in both desktop engines.
   - [x] Hold the initial Player Home release response until the player workspace opens. Verify the completed waiting state appears while Quiz is loading and the released practice then replaces it.
   - [x] Retest Rebuild player release and Playbook diagram retry in Chromium and desktop WebKit. Verify supported Call Sheet profiles and the measured filter drawer bounds in iPad WebKit.
+  - [x] Retest Bulletin Board Edit closure after a lost save response and feed refresh replace the original Post options button. Verify focus on the same post, retained correction, and exactly one alert after retry.
   - [ ] Reconcile the remaining unverified inventory variants and link their outcomes.
 
 ## Pinned visual baseline
@@ -864,6 +865,7 @@ Use the log for scope, evidence, and confirmed defects. Prioritize data loss, wr
 | 04–05, 10, 21, 23–24, 90–91, 100 | Admin Rebuild player release now restores focus after failure and clears its own stale error when retry starts. The fixture confirms one held POST, an identical explicit retry, two scripts and three diagram references in the receipt, and no full-coach launcher. Forty-two focused and adjacent cases passed across both desktop engines. See [Recovery actions](tests/specs/146-desktop-recovery-actions.spec.js). |
 | 04–05, 22–26, 75, 77, 100 | After a failed diagram check, staff Retry returns focus to the active Has Diagram or No Diagram chip and restores the exact filtered rows. The player Retry Diagrams summary retains the chosen filter and shows the exact published result. Thirty focused and adjacent cases passed across both desktop engines. See [staff filters](tests/specs/101-desktop-playbook-filters.spec.js) and [player workspace](tests/specs/74-desktop-player-workspace.spec.js). |
 | 06, 18–20, 24, 100 | The Call Sheet fixture skips desktop-only cases before iPad sign-in. The landscape Playbook filter drawer test waits for the open position and retains the original geometry assertions. See [Call Sheet setup](tests/specs/36-callsheet-save-safety.spec.js) and [tablet drawer checks](tests/specs/11-playbook-tablet-drawers.spec.js). |
+| 05, 20, 23–24, 81–82, 100 | Closing a Bulletin Board edit after a lost save response restores focus to the same post's current options button, even if the feed refreshed while the editor stayed open. The correction remains available on reopen and retry produces one alert. The forced feed refresh reproduced the Linux iPad focus failure locally. The correction passed in both desktop engines and both iPad orientations. See [Bulletin Board checks](tests/specs/41-team-stream.spec.js). |
 
 ### Open desktop findings
 
