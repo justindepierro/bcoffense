@@ -660,7 +660,7 @@ function _teamStreamWireThread(state, region, thread, post) {
   const newline = region.querySelector('[data-action="insertTeamStreamThreadNewline"]');
   const touch = window.matchMedia("(pointer: coarse)");
   const syncEnter = () => {
-    text.enterKeyHint = touch.matches ? "send" : "enter";
+    text.setAttribute("enterkeyhint", touch.matches ? "send" : "enter");
     newline.hidden = !touch.matches;
     submit.setAttribute("aria-keyshortcuts", touch.matches ? "Enter" : "Control+Enter Meta+Enter");
   };

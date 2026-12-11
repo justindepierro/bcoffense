@@ -2981,7 +2981,7 @@ body.shell-tablet.is-mobile-screen.is-staff-mobile-shell .admin-settings-data-re
   gap: var(--space-md);
 }
 .account-security-panel {
-  width: min(96vw, 500px);
+  max-width: 500px;
 }
 .account-security-header {
   align-items: flex-start;

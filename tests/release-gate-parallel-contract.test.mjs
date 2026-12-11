@@ -293,17 +293,17 @@ process.exit(tests.some((t) => t.failing) || (mode === "crash" && targets.some((
   assert(launched.invocations.every((call) => call.args.includes("--retries=0") && call.args.includes("--workers=1")), "batches still run with --retries=0 and one worker");
 
   const fullRun = launched.invocations;
-  const partitions = Array.from({ length: 6 }, (_, index) => launch("pass", `--partition=${index + 1}/6`));
+  const partitions = Array.from({ length: 8 }, (_, index) => launch("pass", `--partition=${index + 1}/8`));
   for (const partition of partitions) assert.equal(partition.out.status, 0, partition.all);
   const callKey = ({ args }) => args.join(" ");
   const combined = partitions.flatMap((partition) => partition.invocations.map(callKey)).sort();
-  assert.deepEqual(combined, fullRun.map(callKey).sort(), "the six CI partitions cover the complete local plan exactly once");
+  assert.deepEqual(combined, fullRun.map(callKey).sort(), "the eight CI partitions cover the complete local plan exactly once");
   assert.equal(new Set(combined).size, combined.length, "no batch is duplicated between or within partitions");
   const acrossProjects = ["--project=ipad-portrait", "--project=ipad-landscape"];
   const heavyBatchFiles = ["specs/36-callsheet-save-safety.spec.js", "specs/35-pending-workspace-ledger.spec.js"];
-  for (const partition of partitions) {
+  for (const partition of partitions.slice(0, 6)) {
     const heavyBatches = partition.invocations.filter(({ args }) => heavyBatchFiles.some((file) => args.includes(file)));
-    assert.equal(heavyBatches.length, 1, "each runner receives one Call Sheet or workspace ledger batch");
+    assert.equal(heavyBatches.length, 1, "each shared runner receives one Call Sheet or workspace ledger batch");
   }
   const callSheetShards = fullRun.filter(({ args }) => args.includes(heavyBatchFiles[0]));
   assert.deepEqual(callSheetShards.map(({ args }) => args.find((arg) => arg.startsWith("--shard="))).sort(), [
@@ -317,10 +317,10 @@ process.exit(tests.some((t) => t.failing) || (mode === "crash" && targets.some((
   const bulletinBatches = fullRun.filter(({ args }) => args.includes(bulletinFile));
   assert.deepEqual(bulletinBatches.map(({ args }) => args.filter((arg) => arg.startsWith("--project="))).sort(),
     acrossProjects.map((project) => [project]).sort(), "each Bulletin Board batch covers exactly one iPad project");
-  assert(bulletinPartitions.every(({ invocations }) => !invocations.some(({ args }) => args.includes(heavyBatchFiles[0]))),
-    "the long Bulletin Board batches stay off Call Sheet shard runners");
+  assert(bulletinPartitions.every(({ invocations }) => invocations.length === 1),
+    "the long Bulletin Board batches have dedicated runners for testing and isolated reruns");
 
-  for (const args of [["--partition=0/6"], ["--partition=7/6"], ["--partition=1/5"], ["--partition=1/6", "--partition=2/6"], ["--grep=anything"]]) {
+  for (const args of [["--partition=0/8"], ["--partition=9/8"], ["--partition=1/6"], ["--partition=1/8", "--partition=2/8"], ["--grep=anything"]]) {
     const invalid = launch("pass", ...args);
     assert.notEqual(invalid.out.status, 0, `invalid arguments (${args}) fail`);
     assert.equal(invalid.invocations.length, 0, "invalid arguments fail before opening a browser");
@@ -344,7 +344,7 @@ process.exit(tests.some((t) => t.failing) || (mode === "crash" && targets.some((
   );
   assert(launched.out.stdout.includes(`${expectedBatches}/${expectedBatches} batches completed`));
 
-  launched = launch("shard-flake", "--partition=2/6");
+  launched = launch("shard-flake", "--partition=2/8");
   assert.equal(launched.out.status, 0, launched.all);
   const shardReruns = launched.invocations.filter((call) => call.rerun);
   assert.equal(shardReruns.length, 1, "a sharded failure gets one fresh rerun");

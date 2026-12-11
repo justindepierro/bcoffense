@@ -80,7 +80,13 @@ function initPushNotifications() {
     const footer = document.createElement("footer");
     footer.id = "pushNotifFooter";
     footer.className = "push-notif-footer";
-    footer.innerHTML = '<div id="pushNotifStatus" class="push-notif-status" aria-live="polite"></div>';
+    footer.innerHTML = '<div id="pushNotifStatus" class="push-notif-status" aria-live="polite" tabindex="-1"></div>';
+    const status = footer.firstElementChild;
+    status.addEventListener("keydown", (event) => {
+      if (event.key !== "Tab" || event.target !== status) return;
+      const controls = getLayerFocusableElements(drawer);
+      if (focusLayerElement(event.shiftKey ? controls.at(-1) : controls[0])) event.preventDefault();
+    });
     drawer.appendChild(footer);
   }
   const resume = () => { if (!document.hidden) _refreshPushUI(); };
@@ -269,6 +275,7 @@ function _setPushStatus(status) {
   if (el && player) {
     const { icon, title, body, tone, action, actionLabel, actionClass } = getPlayerPushStatus();
     if (el.dataset.status !== title) {
+      const hadFocus = el.contains(document.activeElement);
       el.dataset.status = title;
       el.innerHTML = `
         <span class="push-notif-status__icon" aria-hidden="true">${communicationIcon(icon)}</span>
@@ -276,6 +283,8 @@ function _setPushStatus(status) {
           <strong>${escapeHtml(title)}</strong><small>${escapeHtml(body)}</small>
         </span>
         ${action ? `<button type="button" class="btn btn-xs ${escapeHtml(actionClass || "btn-secondary")}" data-action="${escapeHtml(action)}">${escapeHtml(actionLabel)}</button>` : ""}`;
+      // Pending checks have no action. Keep focus inside Updates until the result.
+      if (hadFocus) focusLayerElement(el.querySelector("button") || el);
       if (document.body.dataset.activeTab === "dashboard" && typeof renderPlayerDashboardHome === "function") {
         renderPlayerDashboardHome();
       }

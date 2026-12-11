@@ -3561,6 +3561,14 @@ test("separates posts, offers reactions, and keeps the conversation in its post 
 
 test("keeps a Bulletin Board reply above the phone keyboard and checks it only after sending", async ({ page, browserName }) => {
   test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Uses the loopback workspace and synthetic accounts.");
+  await page.addInitScript(() => {
+    // Exercise the DOM attribute even on engines that reflect this property.
+    Object.defineProperty(HTMLTextAreaElement.prototype, "enterKeyHint", {
+      configurable: true,
+      writable: true,
+      value: "",
+    });
+  });
   const parent = { id: "reply-keyboard-parent", body: "Was that the first read?", kind: "comment",
     authorRole: "coach", authorName: "Fixture coach", createdAt: 1796563201, moderationStatus: "approved", depth: 0 };
   const fixture = boardFeedbackFixture({ seedPost: true, initialMessages: [parent] });

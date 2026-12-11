@@ -230,16 +230,20 @@ async function openScriptReorderModal() {
   openPeriodReorderModal(selectedPeriod);
 }
 
+// Color operations also change the team print scheme. Keep that metadata on
+// the bounded history snapshots without changing ordinary Script history.
+const scriptColorSchemeHistory = new WeakMap();
+
 function undoScript() {
   endScriptEditHistoryWindow();
   const previousState = historyManager.undo("script", script);
-  if (previousState) applyScriptHistoryState(previousState);
+  if (previousState) applyScriptHistoryState(previousState, historyManager.script.future.at(-1));
 }
 
 function redoScript() {
   endScriptEditHistoryWindow();
   const futureState = historyManager.redo("script", script);
-  if (futureState) applyScriptHistoryState(futureState);
+  if (futureState) applyScriptHistoryState(futureState, historyManager.script.past.at(-1));
 }
 
 function getUniqueScriptRowsById(rows) {
@@ -251,7 +255,12 @@ function getUniqueScriptRowsById(rows) {
   return byId;
 }
 
-function applyScriptHistoryState(state) {
+function applyScriptHistoryState(state, reverseState) {
+  const colorScheme = scriptColorSchemeHistory.get(state);
+  if (colorScheme !== undefined) {
+    scriptColorSchemeHistory.set(reverseState, getActiveColorPreset()?.id || "");
+    setScriptColorSchemePreference(colorScheme);
+  }
   if (bulkSelectedRows.size) {
     const currentById = getUniqueScriptRowsById(script);
     const restoredById = getUniqueScriptRowsById(state);

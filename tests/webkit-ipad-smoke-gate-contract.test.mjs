@@ -136,9 +136,9 @@ for (const [name, workflow, jobCount] of [
   const timeouts = [...workflow.matchAll(/timeout-minutes:\s*(\d+)/g)].map((match) => Number(match[1]));
   assert.deepEqual(timeouts, Array(jobCount).fill(30), `${name} allows the full fail-closed browser quality budget`);
 }
-const partitions = [...qualityWorkflow.matchAll(/suite: webkit\n\s+partition: (\d+\/6)/g)].map((match) => match[1]);
-assert.deepEqual(partitions, Array.from({ length: 6 }, (_, index) => `${index + 1}/6`), "PR/main CI has exactly one job for each required WebKit partition");
-assert.equal([...qualityWorkflow.matchAll(/uses: \.\/\.github\/workflows\/quality-browser\.yml/g)].length, 8, "CI runs all eight browser jobs through the shared workflow");
+const partitions = [...qualityWorkflow.matchAll(/suite: webkit\n\s+partition: (\d+\/8)/g)].map((match) => match[1]);
+assert.deepEqual(partitions, Array.from({ length: 8 }, (_, index) => `${index + 1}/8`), "PR/main CI has exactly one job for each required WebKit partition");
+assert.equal([...qualityWorkflow.matchAll(/uses: \.\/\.github\/workflows\/quality-browser\.yml/g)].length, 10, "CI runs all ten browser jobs through the shared workflow");
 assert.match(browserQualityWorkflow, /playwright install --with-deps "\$\{browsers\[@\]\}"/, "CI installs browsers declared for each job");
 assert.match(browserQualityWorkflow, /season\) browsers=\(chromium webkit\)/, "the season-release job installs both browsers");
 assert.match(browserQualityWorkflow, /run-in-head-snapshot\.sh -- npm run test:webkit:ipad -- --partition="\$PARTITION"/, "each WebKit job runs its exact-commit partition through the shared launcher");

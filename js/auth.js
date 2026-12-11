@@ -831,8 +831,15 @@ const STUDY_PORTAL_TABS = [...AUTH_CORE_PLAYER_TABS.player, "quiz"];
 
   function setAccountSecuritySubmitting(isSubmitting) {
     accountSecuritySubmitting = Boolean(isSubmitting);
+    const form = document.getElementById("accountSecurityForm");
+    form?.querySelectorAll('input[type="password"]').forEach((input) => {
+      input.readOnly = accountSecuritySubmitting;
+    });
     const submit = document.getElementById("accountSecuritySubmit");
     if (submit) submit.disabled = accountSecuritySubmitting;
+    if (accountSecuritySubmitting && (document.activeElement === submit || document.activeElement === document.body)) {
+      focusLayerElement(form?.elements.currentPassword);
+    }
   }
 
   // Closing and reopening this form must create a fresh async boundary. A
@@ -902,12 +909,18 @@ const STUDY_PORTAL_TABS = [...AUTH_CORE_PLAYER_TABS.player, "quiz"];
     const overlay = getAccountSecurityOverlay();
     invalidateAccountSecurityRequest();
     if (!overlay) return;
+    const wasOpen = overlay.classList.contains("visible");
     document.getElementById("accountSecurityForm")?.reset();
     setAccountSecurityStatus();
     overlay.classList.remove("visible");
     overlay.setAttribute("inert", "");
     overlay.setAttribute("aria-hidden", "true");
     if (typeof closeLayer === "function") closeLayer("accountSecurityOverlay", options);
+    if (wasOpen && options.returnFocus !== false && (document.activeElement === document.body || overlay.contains(document.activeElement))) {
+      // Resizing can hide the header control that originally opened the form.
+      const header = document.getElementById("accountSecurityHeaderTrigger");
+      focusLayerElement(header?.getClientRects().length ? header : document.getElementById("headerOverflowToggle"));
+    }
   }
 
   async function submitAccountSecurityPassword(event) {

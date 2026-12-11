@@ -184,7 +184,7 @@ function updatePeriodColor(index, el) {
 
 function setScriptPeriodColor(index, color) {
   if (!script[index] || !script[index].isSeparator || !color || script[index].color === color) return;
-  saveScriptState();
+  saveScriptState({ includeColorScheme: true });
   script[index].color = color;
   const header = document.querySelector(`.period-header .ph-color-input[data-idx="${index}"]`)?.closest(".period-header");
   if (header) {
@@ -196,14 +196,12 @@ function setScriptPeriodColor(index, color) {
   document.querySelectorAll(`.ph-color-input[data-idx="${index}"]`).forEach((input) => { input.value = color; });
   document.querySelectorAll(`.ph-color-palette-btn[data-idx="${index}"]`).forEach((button) => { button.style.setProperty("--period-color-swatch", color); });
   // Clear the color scheme preset — user has set a custom period color
-  setActiveColorPreset("");
-  const schemeSelect = document.getElementById("scriptColorSchemeSelect");
-  if (schemeSelect) schemeSelect.value = "";
+  setScriptColorSchemePreference("");
   if (typeof refreshScriptTimeline === "function") refreshScriptTimeline();
   announceScriptA11y(`Updated color for ${script[index]?.label || "period"}`);
 }
 
-function openScriptPeriodColorPalette(index) {
+function openScriptPeriodColorPalette(index, trigger) {
   const period = script[index];
   if (!period?.isSeparator) return;
   closeScriptPeriodColorPalette({ returnFocus: false });
@@ -221,24 +219,37 @@ function openScriptPeriodColorPalette(index) {
       <div class="script-period-color-palette" aria-label="Standard period colors">${renderScriptPeriodPaletteButtons(currentColor, "data-period-palette-color")}</div>
       <label class="script-period-custom-color">Custom color <input type="color" value="${currentColor}" aria-label="Custom period color"></label>
     </div>`;
-  overlay.querySelector(".modal-close-btn")?.addEventListener("click", closeScriptPeriodColorPalette);
-  overlay.querySelectorAll("[data-period-palette-color]").forEach((swatch) => {
-    swatch.addEventListener("click", () => {
-      setScriptPeriodColor(index, swatch.dataset.periodColor);
-      closeScriptPeriodColorPalette();
-    });
-  });
-  overlay.querySelector(".script-period-custom-color input")?.addEventListener("change", (event) => {
-    setScriptPeriodColor(index, event.target.value);
+  const resolvePeriodIndex = () => period.id == null ? script.indexOf(period) : findPeriodIndexById(period.id);
+  const dismiss = () => {
     closeScriptPeriodColorPalette();
+    if (!trigger || trigger.isConnected || currentActiveTab !== "script" || document.activeElement !== document.body) return;
+    const currentIndex = resolvePeriodIndex();
+    const replacement = document.querySelector(`#scriptPlays .ph-color-palette-btn[data-idx="${currentIndex}"]`);
+    focusLayerElement(replacement || document.getElementById("scriptName"));
+  };
+  const applyColor = (color) => {
+    if (!overlay.isConnected) return;
+    const currentIndex = resolvePeriodIndex();
+    if (currentIndex >= 0) setScriptPeriodColor(currentIndex, color);
+    dismiss();
+    if (currentIndex < 0) showToast("This period is no longer in the script.", { type: "warning" });
+  };
+  overlay.querySelector(".modal-close-btn")?.addEventListener("click", dismiss);
+  overlay.querySelectorAll("[data-period-palette-color]").forEach((swatch) => {
+    swatch.addEventListener("click", () => applyColor(swatch.dataset.periodColor));
   });
-  wireScriptOverlayDismiss(overlay);
+  overlay.querySelector(".script-period-custom-color input")?.addEventListener("change", (event) => applyColor(event.target.value));
+  overlay.addEventListener("click", (event) => {
+    if (event.target === overlay) dismiss();
+  });
   document.body.appendChild(overlay);
   if (typeof openLayer === "function") {
     openLayer(overlay, {
       id: "scriptPeriodColorModalOverlay",
       scrollElement: overlay.querySelector(".modal-content") || overlay,
       blocking: true,
+      returnFocus: trigger,
+      onEscape: dismiss,
     });
   }
 }

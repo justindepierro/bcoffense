@@ -724,9 +724,12 @@ function autosaveActiveSavedScript(opts = {}) {
   return true;
 }
 
-function saveScriptState() {
+function saveScriptState({ includeColorScheme = false } = {}) {
   endScriptEditHistoryWindow();
   historyManager.saveState("script", script);
+  if (includeColorScheme) {
+    scriptColorSchemeHistory.set(historyManager.script.past.at(-1), getActiveColorPreset()?.id || "");
+  }
   markScriptDirty();
   scheduleScriptAutosave();
 }

@@ -690,18 +690,27 @@ function _applyScriptColorPreset(previewEl) {
   return "";
 }
 
+function setScriptColorSchemePreference(presetId) {
+  setActiveColorPreset(presetId);
+  const schemeSelect = document.getElementById("scriptColorSchemeSelect");
+  if (schemeSelect) schemeSelect.value = presetId;
+}
+
 function setScriptColorScheme(presetId) {
-  setActiveColorPreset(presetId || "");
   var preset = presetId
     ? TEAM_COLOR_PRESETS.find(function (p) { return p.id === presetId; })
     : null;
   var newColor = preset ? preset.primary : UI_COLORS.periodDefault;
+  const nextPresetId = preset?.id || "";
 
   // Sync all period separators to the new color (or default when clearing)
   var changed = script.some(function (item) {
     return item.isSeparator && item.color !== newColor;
   });
-  if (changed) saveScriptState();
+  if (changed || (getActiveColorPreset()?.id || "") !== nextPresetId) {
+    saveScriptState({ includeColorScheme: true });
+  }
+  setScriptColorSchemePreference(nextPresetId);
   script.forEach(function (item) {
     if (item.isSeparator) item.color = newColor;
   });

@@ -73,14 +73,16 @@ const REQUIRED_SPECS = [
   "specs/44-team-calendar.spec.js",
 ];
 const IPAD_PROJECT_ARGS = ["--project=ipad-portrait", "--project=ipad-landscape"];
-const PARTITION_COUNT = 6;
+const SHARED_PARTITION_COUNT = 6;
+const PARTITION_COUNT = SHARED_PARTITION_COUNT + IPAD_PROJECT_ARGS.length;
 const CALL_SHEET_SPEC = "specs/36-callsheet-save-safety.spec.js";
+const BULLETIN_BOARD_SPEC = "specs/41-team-stream.spec.js";
 const CALL_SHEET_SHARDS = 4;
 const SPLIT_BY_PROJECT_SPECS = [
   "specs/35-pending-workspace-ledger.spec.js",
   "specs/35-playbook-key-player-roster.spec.js",
   "specs/34-formatting-and-callsheet-switch.spec.js",
-  "specs/41-team-stream.spec.js",
+  BULLETIN_BOARD_SPEC,
   "specs/35-playbook-actions-concurrency.spec.js",
 ];
 
@@ -96,9 +98,8 @@ function readPartition(args) {
 
 function buildSmokeRuns(partition) {
   // Distribute the four Call Sheet shards and both workspace ledger
-  // orientations first. The Bulletin Board orientations land with the
-  // ledgers, freeing the formatter and Call Sheet partitions from that job.
-  // Every partition uses the same plan as the full local run.
+  // orientations among the shared runners. Each Bulletin Board orientation
+  // gets its own runner so that an isolated retry fits within the job limit.
   const slowSpecs = [CALL_SHEET_SPEC, ...SPLIT_BY_PROJECT_SPECS].filter((spec) => REQUIRED_SPECS.includes(spec));
   const orderedSpecs = [...slowSpecs, ...REQUIRED_SPECS.filter((spec) => !slowSpecs.includes(spec))];
   const runs = orderedSpecs.flatMap((spec) => {
@@ -125,9 +126,14 @@ function buildSmokeRuns(partition) {
     }
     return [{ batchIndex, spec, projectArgs: IPAD_PROJECT_ARGS, label: "" }];
   });
-  const selected = partition
-    ? runs.filter((_, index) => index % PARTITION_COUNT === partition - 1)
-    : runs;
+  let selected = runs;
+  if (partition > SHARED_PARTITION_COUNT) {
+    const project = IPAD_PROJECT_ARGS[partition - SHARED_PARTITION_COUNT - 1];
+    selected = runs.filter(({ spec, projectArgs }) => spec === BULLETIN_BOARD_SPEC && projectArgs.includes(project));
+  } else if (partition) {
+    selected = runs.filter(({ spec }) => spec !== BULLETIN_BOARD_SPEC)
+      .filter((_, index) => index % SHARED_PARTITION_COUNT === partition - 1);
+  }
   // Start the presentation-cache regression before any other selected batch.
   return [...selected.filter((run) => run.batchIndex === 0), ...selected.filter((run) => run.batchIndex !== 0)];
 }

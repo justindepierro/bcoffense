@@ -40,44 +40,56 @@ jobs:
   # Separate jobs give verify a result for each partition, even when a runner
   # never starts one of the jobs.
   webkit_1:
-    name: WebKit iPad 1/6
+    name: WebKit iPad 1/8
     uses: ./.github/workflows/quality-browser.yml
     with:
       suite: webkit
-      partition: 1/6
+      partition: 1/8
   webkit_2:
-    name: WebKit iPad 2/6
+    name: WebKit iPad 2/8
     uses: ./.github/workflows/quality-browser.yml
     with:
       suite: webkit
-      partition: 2/6
+      partition: 2/8
   webkit_3:
-    name: WebKit iPad 3/6
+    name: WebKit iPad 3/8
     uses: ./.github/workflows/quality-browser.yml
     with:
       suite: webkit
-      partition: 3/6
+      partition: 3/8
   webkit_4:
-    name: WebKit iPad 4/6
+    name: WebKit iPad 4/8
     uses: ./.github/workflows/quality-browser.yml
     with:
       suite: webkit
-      partition: 4/6
+      partition: 4/8
   webkit_5:
-    name: WebKit iPad 5/6
+    name: WebKit iPad 5/8
     uses: ./.github/workflows/quality-browser.yml
     with:
       suite: webkit
-      partition: 5/6
+      partition: 5/8
   webkit_6:
-    name: WebKit iPad 6/6
+    name: WebKit iPad 6/8
     uses: ./.github/workflows/quality-browser.yml
     with:
       suite: webkit
-      partition: 6/6
+      partition: 6/8
+  webkit_7:
+    name: WebKit iPad 7/8
+    uses: ./.github/workflows/quality-browser.yml
+    with:
+      suite: webkit
+      partition: 7/8
+  webkit_8:
+    name: WebKit iPad 8/8
+    uses: ./.github/workflows/quality-browser.yml
+    with:
+      suite: webkit
+      partition: 8/8
 
   verify:
-    needs: [quick, chromium, season, webkit_1, webkit_2, webkit_3, webkit_4, webkit_5, webkit_6]
+    needs: [quick, chromium, season, webkit_1, webkit_2, webkit_3, webkit_4, webkit_5, webkit_6, webkit_7, webkit_8]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 2

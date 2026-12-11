@@ -115,7 +115,7 @@ function initScriptEvents() {
           openScriptCallOverrideModal(idx);
           break;
         case "openScriptPeriodColorPalette":
-          openScriptPeriodColorPalette(idx);
+          openScriptPeriodColorPalette(idx, el);
           break;
         case "movePlay":
           movePlay(idx, Number.isNaN(dir) ? rawDir : dir);
