@@ -316,3 +316,132 @@ test("Game Plan bucket confirmations protect replacement and opponent boards", a
   expect(await page.evaluate(() => _gpLoadBoards())).toEqual(opponentBoards);
   await expect(page.locator(".toast")).toContainText("Review the current bucket before deleting it.");
 });
+
+async function openHoldingRoute(page, width) {
+  const route = boxAction(page, "__holding", "autoRouteHoldingBox");
+  if (width < 640) {
+    await expect(route).toHaveCount(0);
+    await boxAction(page, "__holding", "toggleGamePlanBoxMore").press("Enter");
+  }
+  await expect(route).toBeVisible();
+  return route;
+}
+
+for (const { name, width } of [{ name: "wide header", width: 1440 }, { name: "compact bucket More", width: 550 }]) {
+  test(`Holding Auto-route uses the first visible matching bucket and keeps duplicates in the ${name}`, async ({ page }, testInfo) => {
+    await page.setViewportSize({ width, height: 900 });
+    const before = await page.evaluate(async () => {
+      const call = (id, play, type, preferredDown = "1") => ({
+        id, play, type, preferredDown, formation: "Trips", personnel: "11",
+      });
+      const first = call("holding-cross", "Audit Holding Cross", "Run", "3");
+      const duplicate = {
+        ...call("holding-mesh", "Audit Holding Mesh", "Run", "3"),
+        personnelVariants: [{ id: "heavy", personnel: "22", overrides: {} }],
+      };
+      const unmatched = call("holding-unknown", "Audit Unknown Call", "Unclassified");
+      const mapped = call("holding-drop", "Audit Mapped Drop", "Drop");
+      const second = call("holding-power", "Audit Holding Power", "Run", "3");
+      const hiddenType = call("holding-motion", "Audit Hidden Type", "Movement");
+      plays = [...plays, first, duplicate, unmatched, mapped, second, hiddenType];
+      if (!await storageManager.setPlaybook(plays, { skipCloudAutoPush: true })) throw new Error("Could not seed Holding calls.");
+      invalidatePlaybookRuntimeIndex();
+      const boards = _gpLoadBoards();
+      const board = boards[_gpActiveOpponentKey()];
+      board.customBoxes = [
+        { id: "later", label: "Later Match" },
+        { id: "priority", label: "Priority Match" },
+        { id: "hidden", label: "Hidden Match" },
+      ];
+      board.boxOrder = ["hidden", "priority", "later", "Run", "Pass"];
+      board.hiddenBoxes = ["hidden", "Movement"];
+      board.boxMeta = Object.fromEntries(board.customBoxes.map(({ id }) => [id, { criteria: { down: ["3"], type: ["Run"] } }]));
+      board.assignments.later = [];
+      board.assignments.hidden = [];
+      board.assignments.priority = [{ ...duplicate, _gpFlags: { wb: true } }];
+      board.assignments[GP_HOLDING_ID] = [
+        first, { ...duplicate, _gpFlags: { jv: true } }, unmatched, mapped,
+        { ...duplicate, personnelVariantId: "heavy" }, second, hiddenType,
+      ];
+      Object.entries(board.assignments).forEach(([id, entries]) => {
+        board.assignments[id] = entries.map((entry) => copyPlayWithSourceIdentity(entry));
+      });
+      if (!_gpSaveBoards(boards, { skipCloudAutoPush: true })) throw new Error("Could not seed the Holding bucket.");
+      renderGamePlan();
+      return board.assignments;
+    });
+
+    const holding = box(page, "__holding");
+    const holdingCalls = holding.locator(".gp-box-play-call");
+    await expect(holdingCalls).toHaveCount(7);
+    await expect(box(page, "hidden")).toHaveCount(0);
+    const route = await openHoldingRoute(page, width);
+    await page.screenshot({ path: testInfo.outputPath("holding-before.png"), animations: "disabled", scale: "css" });
+    await route.press("Enter");
+
+    const [first, duplicate, unmatched, mapped, variant, second, hiddenType] = before.__holding;
+    const expected = {
+      ...before,
+      __holding: [duplicate, unmatched, hiddenType],
+      priority: [...before.priority, first, variant, second],
+      Pass: [...before.Pass, mapped],
+    };
+    const assignments = () => page.evaluate(() => _gpLoadBoards()[_gpActiveOpponentKey()].assignments);
+    await expect(holdingCalls).toHaveText([/Audit Holding Mesh/, /Audit Unknown Call/, /Audit Hidden Type/]);
+    await expect(box(page, "priority").locator(".gp-box-play-call")).toHaveText([
+      /Audit Holding Mesh/, /Audit Holding Cross/, /Audit Holding Mesh/, /Audit Holding Power/,
+    ]);
+    await expect(box(page, "Pass").locator(".gp-box-play-call")).toHaveText([/Audit Flood/, /Audit Mapped Drop/]);
+    await expect(box(page, "later").locator(".gp-box-play")).toHaveCount(0);
+    await expect(page.locator(".toast.show")).toContainText("Routed 4 plays from Holding (3 stayed)");
+    expect(await assignments()).toEqual(expected);
+    await expect(route).toBeFocused();
+    await page.screenshot({ path: testInfo.outputPath("holding-after.png"), animations: "disabled", scale: "css" });
+
+    await route.press("Enter");
+    await expect(page.locator(".toast.show")).toContainText("No plays moved from Holding");
+    expect(await assignments()).toEqual(expected);
+    await expect(route).toBeFocused();
+    await page.reload();
+    await goToTab(page, "gameplan");
+    await expect(holdingCalls).toHaveCount(3);
+    await expect(box(page, "priority").locator(".gp-box-play")).toHaveCount(4);
+    expect(await assignments()).toEqual(expected);
+  });
+
+  test(`Holding Auto-route keeps the call on a failed save and returns focus after a retry in the ${name}`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    const before = await page.evaluate(() => {
+      const boards = _gpLoadBoards();
+      const board = boards[_gpActiveOpponentKey()];
+      board.assignments[GP_HOLDING_ID] = [plays.find(({ id }) => id === "audit-custom")];
+      if (!_gpSaveBoards(boards, { skipCloudAutoPush: true })) throw new Error("Could not seed the Holding bucket.");
+      const originalSet = storageManager.set;
+      storageManager.set = function (key, ...args) {
+        if (key === STORAGE_KEYS.GAME_PLAN_BOARDS) {
+          storageManager.set = originalSet;
+          return false;
+        }
+        return originalSet.call(this, key, ...args);
+      };
+      renderGamePlan();
+      return board.assignments;
+    });
+    const holding = box(page, "__holding");
+    const route = await openHoldingRoute(page, width);
+    const assignments = () => page.evaluate(() => _gpLoadBoards()[_gpActiveOpponentKey()].assignments);
+    await route.press("Enter");
+    await expect(page.locator(".toast.show")).toContainText("Could not save the Holding changes");
+    expect(await assignments()).toEqual(before);
+    await expect(holding.locator(".gp-box-play-call")).toContainText("Audit Counter");
+    await expect(route).toBeFocused();
+
+    await page.keyboard.press("Enter");
+    await expect(page.locator(".toast.show")).toContainText("Routed 1 play from Holding");
+    await expect(holding.locator(".gp-box-play")).toHaveCount(0);
+    await expect(route).toHaveCount(0);
+    const fallback = width < 640 ? boxAction(page, "__holding", "toggleGamePlanBoxMore") : holding.locator(".gp-box-title");
+    await expect(fallback).toBeFocused();
+    expect(await assignments()).toEqual({ ...before, __holding: [], Run: [...before.Run, ...before.__holding] });
+  });
+}

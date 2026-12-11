@@ -35,6 +35,8 @@ Use `npm run test:e2e:local -- specs/<file>.spec.js` for the loopback browser ru
 
 The v2169 closeout worklist starts in `.gate-artifacts/desktop-audit/batch-forty-six-closeout/README.md`. Its first shell and Settings review documents 25 binding pairs and identifies specific missing variants. A candidate without a recorded trace still needs review against existing assertions before adding a browser case.
 
+The v2171 inventory with batch 47 evidence is in `.gate-artifacts/desktop-audit/batch-forty-seven-closeout/README.md`. It includes 62 additional route reviews. The queue of binding pairs with neither a manual review nor a literal browser trace fell from 408 to 344.
+
 ## 01–07 · Audit setup
 
 - [x] **01. Pin the build.** Record the commit, browser version, viewport, zoom, theme, role, and fixture for each run.
@@ -66,6 +68,7 @@ The v2169 closeout worklist starts in `.gate-artifacts/desktop-audit/batch-forty
   - [x] Activate both recommended Diagram Health Recovery Upload choices when Current Playbook and Player Visible are each offered.
   - [x] Open the real image chooser by keyboard from Swipe View Discussion. Activate Retry and Remove attachment on the visible composer.
   - [x] Trace the first 25 shell and Settings bindings against their current launchers and existing assertions. Activate Rebuild player release and both Playbook diagram retry routes.
+  - [x] Review Call Sheet formatting, sorting, and saves, Quiz settings, rewards, and Homework, and My Questions and Bulletin Board thread declarations. Open Holding Auto-route from Game Plan's wide header and compact More, and reach both keyboard placement controls in Call Sheet Reorder Categories.
   - [ ] Confirm reachability of the remaining source-only candidates and alternate role and data states.
 - [ ] **05. Record control coverage.** Track alternate entry points, role restrictions, visible and disabled states, and outcomes using the evidence fields above.
   - [x] Record the Script More Tools, Cloud Script History Restore, and advanced print outcomes exercised in batch 34.
@@ -93,6 +96,7 @@ The v2169 closeout worklist starts in `.gate-artifacts/desktop-audit/batch-forty
   - [x] Match Current Playbook and Player Visible recovery receipts to the exact diagram IDs and checksums. Verify a repeated canonical recovery preserves the local bytes and the earlier unmatched-diagram warning stays visible.
   - [x] Verify Discussion Retry uses the same file and upload ID, Remove leaves the text draft, and a late upload cannot attach to another play.
   - [x] Verify Rebuild player release failure, identical retry, receipt counts, and admin-only launch. Check the exact diagram filter rows and keyboard return after retry for coach and player.
+  - [x] Verify exact Call Sheet category order, category color, and Reset Default cancel and apply. Verify Game Plan Auto-route rule priority, type fallback, duplicate and personnel variant handling, focus, and retry after a save failure. Confirm Bulletin Thread Retry restores heading focus and respects a move to Search.
   - [ ] Map the remaining inventory entries to verified outcomes or explicit gaps.
 - [x] **06. Establish the automated baseline.** Run quick checks, the static UI audit, and focused local desktop browser specs. Record results with the tested commit.
 - [x] **07. Capture visual baselines.** Capture representative tabs, layers, and populated, empty, selected, and error states with deterministic fixtures.
@@ -247,6 +251,7 @@ The v2169 closeout worklist starts in `.gate-artifacts/desktop-audit/batch-forty
   - [x] Hold the initial Player Home release response until the player workspace opens. Verify the completed waiting state appears while Quiz is loading and the released practice then replaces it.
   - [x] Retest Rebuild player release and Playbook diagram retry in Chromium and desktop WebKit. Verify supported Call Sheet profiles and the measured filter drawer bounds in iPad WebKit.
   - [x] Retest Bulletin Board Edit closure after a lost save response and feed refresh replace the original Post options button. Verify focus on the same post, retained correction, and exactly one alert after retry.
+  - [x] Reproduce and retest Bulletin Thread Retry with a held response in both desktop engines and both iPad WebKit orientations. Retest Call Sheet placement and Game Plan Auto-route with before and after browser evidence in both desktop engines.
   - [ ] Reconcile the remaining unverified inventory variants and link their outcomes.
 
 ## Pinned visual baseline
@@ -866,6 +871,15 @@ Use the log for scope, evidence, and confirmed defects. Prioritize data loss, wr
 | 04–05, 22–26, 75, 77, 100 | After a failed diagram check, staff Retry returns focus to the active Has Diagram or No Diagram chip and restores the exact filtered rows. The player Retry Diagrams summary retains the chosen filter and shows the exact published result. Thirty focused and adjacent cases passed across both desktop engines. See [staff filters](tests/specs/101-desktop-playbook-filters.spec.js) and [player workspace](tests/specs/74-desktop-player-workspace.spec.js). |
 | 06, 18–20, 24, 100 | The Call Sheet fixture skips desktop-only cases before iPad sign-in. The landscape Playbook filter drawer test waits for the open position and retains the original geometry assertions. See [Call Sheet setup](tests/specs/36-callsheet-save-safety.spec.js) and [tablet drawer checks](tests/specs/11-playbook-tablet-drawers.spec.js). |
 | 05, 20, 23–24, 81–82, 100 | Closing a Bulletin Board edit after a lost save response restores focus to the same post's current options button, even if the feed refreshed while the editor stayed open. The correction remains available on reopen and retry produces one alert. The forced feed refresh reproduced the Linux iPad focus failure locally. The correction passed in both desktop engines and both iPad orientations. See [Bulletin Board checks](tests/specs/41-team-stream.spec.js). |
+
+### Forty-seventh fix batch
+
+| Point | Fix and verification |
+| --- | --- |
+| 04–05, 100 | Reviewed 62 additional bindings across Call Sheet, Coach Quiz, Homework, My Questions, and Bulletin Board. The evidence identifies the launchers, existing outcome assertions, and precise untested variants. The updated queue lists 344 literal binding pairs without a browser trace or manual review. See `.gate-artifacts/desktop-audit/batch-forty-seven-closeout/`. |
+| 05, 20, 23–24, 81–82, 100 | Bulletin Thread Retry passes keyboard focus to Close thread while the read is pending. The returned thread gets heading focus when the reader stays there. Search keeps focus when the reader moves to it. The exact comment and neighboring feed cards remain correct. All 16 focused and adjacent cases passed across both desktop engines and both iPad orientations. See [Bulletin Board checks](tests/specs/41-team-stream.spec.js). |
+| 04–05, 19–20, 24, 52–53, 100 | Call Sheet Place At End Of Back returns focus to Pick Up on the moved category. The test checks both full category orders, saved color, Reset Default cancellation, applied default order after reload, and the original calls. All eight layout and sorting cases passed in both desktop engines. See [Call Sheet layout checks](tests/specs/54-desktop-callsheet-layout.spec.js). |
+| 04–05, 20, 23–24, 61–63, 100 | Game Plan Holding Auto-route restores focus through its wide and compact controls and reports a failed save accurately. The verified retry saves the exact route. Other checks confirm first visible rule priority, type fallback, exact duplicate retention, and a distinct personnel variant. All 18 bucket structure cases passed in both desktop engines. See [Game Plan structure checks](tests/specs/58-desktop-gameplan-structure.spec.js). |
 
 ### Open desktop findings
 

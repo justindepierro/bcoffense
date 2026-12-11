@@ -524,7 +524,7 @@ function autoRouteHoldingBox() {
   }
   let routed = 0;
   let leftBehind = 0;
-  _gpUpdateBoard((b) => {
+  const saved = _gpUpdateBoard((b) => {
     const stillHolding = [];
     holding.forEach((play) => {
       const destination = _gpAutoDestinationForPlay(play, b);
@@ -548,15 +548,19 @@ function autoRouteHoldingBox() {
     });
     b.assignments[GP_HOLDING_ID] = stillHolding;
   });
-  requestRenderGamePlan();
-  if (routed === 0) {
-    showToast("No plays in Holding had a matching default box.", { type: "warning" });
-  } else {
-    showToast(
-      `Routed ${routed} play${routed === 1 ? "" : "s"} from Holding${leftBehind > 0 ? ` (${leftBehind} stayed)` : ""}`,
-      { type: "success" },
-    );
+  if (!saved) {
+    showToast("Could not save the Holding changes. Try Auto-route again.", { type: "warning" });
+    return;
   }
+  if (routed === 0) {
+    showToast("No plays moved from Holding.", { type: "warning" });
+    return;
+  }
+  requestRenderGamePlan();
+  showToast(
+    `Routed ${routed} play${routed === 1 ? "" : "s"} from Holding${leftBehind > 0 ? ` (${leftBehind} stayed)` : ""}`,
+    { type: "success" },
+  );
 }
 
 /* -------------------------------------------------------------------------

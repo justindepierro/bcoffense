@@ -1062,6 +1062,11 @@ function retryInlineTeamStreamThread() {
   const state = _teamStreamState();
   const inline = state?.inlineThread;
   if (!inline || state.detailId || state.detailRequest || !_teamStreamBoardVisible()) return false;
+  // Retry hides during the read. Move focus before WebKit blurs the hidden button.
+  const focused = document.activeElement;
+  if (focused?.matches("[data-team-stream-thread-retry]")) {
+    focusLayerElement(focused.closest("[data-team-stream-thread]")?.querySelector('[data-action="closeInlineTeamStreamThread"]'));
+  }
   return _teamStreamFocusAfterInlineRead(state, inline, _teamStreamLoadDetail(state, inline.postId));
 }
 

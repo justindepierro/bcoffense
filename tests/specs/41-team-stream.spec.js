@@ -3304,14 +3304,18 @@ test("opens a slow thread in place and keeps both feed cards mounted", async ({ 
     authorName: "Coach Riley", createdAt: 1796563190, plays: [], mentions: [] };
   const fixture = boardFeedbackFixture({ seedPost: true, secondPost, initialMessages: [comment, ...replies] });
   const pending = Promise.withResolvers();
-  let readStarted = false;
+  const pendingRetry = Promise.withResolvers();
+  let readsStarted = 0;
   await fixture.install(page, "coach");
   await page.route((url) => url.pathname === "/api/team-stream" && url.searchParams.get("post") === fixture.postId() &&
     url.searchParams.get("thread") === "1", async (route) => {
-    if (readStarted) return route.fallback();
-    readStarted = true;
-    await pending.promise;
-    return route.fulfill({ status: 503, json: { ok: false } });
+    const read = ++readsStarted;
+    if (read === 1) {
+      await pending.promise;
+      return route.fulfill({ status: 503, json: { ok: false } });
+    }
+    if (read === 2) await pendingRetry.promise;
+    return route.fallback();
   });
   await login(page, { role: "coach" });
   await dismissFirstUse(page);
@@ -3354,7 +3358,7 @@ test("opens a slow thread in place and keeps both feed cards mounted", async ({ 
 
   try {
     await count.click();
-    await expect.poll(() => readStarted).toBe(true);
+    await expect.poll(() => readsStarted).toBe(1);
     await expect(thread.locator("[data-team-stream-thread-loading]")).toBeVisible();
     await expect(count).toHaveAttribute("aria-expanded", "true");
     await expect(feed).toBeVisible();
@@ -3365,7 +3369,13 @@ test("opens a slow thread in place and keeps both feed cards mounted", async ({ 
     pending.resolve();
     await expect(thread.locator("[data-team-stream-thread-error]")).toBeVisible();
     await expect(thread.locator("[data-team-stream-thread-loading]")).toBeHidden();
-    await thread.getByRole("button", { name: "Retry", exact: true }).click();
+    const retry = thread.getByRole("button", { name: "Retry", exact: true });
+    await retry.press("Enter");
+    await expect.poll(() => readsStarted).toBe(2);
+    await expect(retry).toBeHidden();
+    await expect(thread.locator("[data-team-stream-thread-loading]")).toBeVisible();
+    await expect(thread.getByRole("button", { name: "Close thread", exact: true })).toBeFocused();
+    pendingRetry.resolve();
     await expect(thread.locator(`[data-team-stream-message="${comment.id}"]`)).toContainText(comment.body);
     await expect(thread.getByRole("heading", { name: "Thread", exact: true })).toBeFocused();
     expect(await feedState.evaluate((state) => state.stable())).toBe(true);
@@ -3395,6 +3405,7 @@ test("opens a slow thread in place and keeps both feed cards mounted", async ({ 
     expect(navigations).toHaveLength(0);
   } finally {
     pending.resolve();
+    pendingRetry.resolve();
     await feedState.evaluate((state) => state.stop()).catch(() => {});
     await feedState.dispose();
   }
@@ -3409,6 +3420,46 @@ test("opens a slow thread in place and keeps both feed cards mounted", async ({ 
   await expect(exact).toContainText(nestedReply.body);
   await expect(exact).toBeFocused();
   await expect.poll(() => alert.read).toBe(true);
+});
+
+test("a thread retry preserves focus that moves to search", async ({ page }) => {
+  test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Uses the loopback workspace and synthetic accounts.");
+  const comment = { id: "1402897d-3299-4579-9481-5d98489cf65a", kind: "comment", body: "Ready for tomorrow.",
+    authorName: "Fixture player", authorRole: "player", createdAt: 1796563201, moderationStatus: "approved", depth: 0 };
+  const fixture = boardFeedbackFixture({ seedPost: true, initialMessages: [comment] });
+  const pendingRetry = Promise.withResolvers();
+  let readsStarted = 0;
+  await fixture.install(page, "coach");
+  await page.route((url) => url.pathname === "/api/team-stream" && url.searchParams.get("post") === fixture.postId() &&
+    url.searchParams.get("thread") === "1", async (route) => {
+    if (++readsStarted === 1) return route.fulfill({ status: 503, json: { ok: false } });
+    await pendingRetry.promise;
+    return route.fallback();
+  });
+  await login(page, { role: "coach" });
+  await dismissFirstUse(page);
+  await goToTab(page, "bulletinboard");
+
+  const board = page.locator("#bulletinboard");
+  const card = board.locator(`[data-team-stream-post="${fixture.postId()}"]`);
+  const thread = card.locator(":scope > [data-team-stream-thread]");
+  const retry = thread.getByRole("button", { name: "Retry", exact: true });
+  const search = board.getByRole("searchbox", { name: "Search Bulletin Board" });
+  try {
+    await card.getByRole("button", { name: /1 comment/ }).click();
+    await expect(retry).toBeVisible();
+    await retry.click();
+    await expect.poll(() => readsStarted).toBe(2);
+    await expect(retry).toBeHidden();
+    await expect(thread.locator("[data-team-stream-thread-loading]")).toBeVisible();
+    await search.click();
+    await expect(search).toBeFocused();
+    pendingRetry.resolve();
+    await expect(thread.getByText(comment.body, { exact: true })).toBeVisible();
+    await expect(search).toBeFocused();
+  } finally {
+    pendingRetry.resolve();
+  }
 });
 
 test("a slow thread preserves search focus and reveals the composer when requested", async ({ page }) => {

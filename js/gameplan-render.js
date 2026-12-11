@@ -159,6 +159,7 @@ function renderGamePlan() {
   const focusedSpotlightButton = active?.closest('button[data-action="filterGamePlanByPlayer"], button[data-action="applyGamePlanScenario"]');
   const touchTrackerOpen = root.querySelector(".gp-touch-tracker")?.open;
   const focusedDisclosureId = active?.closest(".gp-box-more-toggle, .gp-box-title, #gpBoardActions")?.id;
+  const focusedHoldingRoute = root.contains(active) && active?.matches('[data-action="autoRouteHoldingBox"]');
   const libraryFocus = _gpCaptureLibraryFocus(active);
   const libraryScrollports = ["#gpLibraryFilters", "#gpLibraryList"].map((selector) => ({
     selector,
@@ -440,6 +441,17 @@ function renderGamePlan() {
   if (focusedDisclosureId) {
     document.getElementById(focusedDisclosureId)?.focus({ preventScroll: true });
   }
+  if (focusedHoldingRoute) {
+    const holding = root.querySelector(".gp-box-holding");
+    if (holding) {
+      const targets = [
+        ...holding.querySelectorAll('[data-action="autoRouteHoldingBox"]'),
+        holding.querySelector(".gp-box-more-toggle"),
+        holding.querySelector(".gp-box-title"),
+      ];
+      focusLayerElement(targets.find((target) => target?.getClientRects().length));
+    }
+  }
   if (typeof syncGamePlanBulkSheetForViewport === "function") {
     syncGamePlanBulkSheetForViewport();
   }
@@ -656,7 +668,7 @@ function showGamePlanBoxInfo(boxId, trigger = document.activeElement) {
       <div class="gp-info-desc-row"><strong>Looks like:</strong> ${escapeHtml(desc.looks)}</div>
     </div>` : isHolding ? `
     <div class="gp-info-desc">
-      <div class="gp-info-desc-row">Untyped tagged plays land here. Drag them out to any box, or use Auto-route to send each play to its matching default box by type.</div>
+      <div class="gp-info-desc-row">Untyped tagged plays land here. Drag them to any box, or use Auto-route to match them by box rules and play type.</div>
     </div>` : isCustom ? `
     <div class="gp-info-desc">
       <div class="gp-info-desc-row">Custom box. Use it for situational packages, opponent-specific menus, or anything outside your default play types.</div>
@@ -820,7 +832,7 @@ function _gpRenderBox(box, board, renderCtx) {
 
   const accentStyle = accent ? `style="--gp-box-accent:${accent}"` : "";
   const holdingAutoBtn = isHolding && list.length > 0
-    ? `<button class="btn btn-sm" title="Send each play to its matching default box (by type)"
+    ? `<button class="btn btn-sm" title="Route plays by box rules, then by play type"
         data-action="autoRouteHoldingBox">${communicationIcon("arrow-forward-up")} Auto-route</button>`
     : "";
 

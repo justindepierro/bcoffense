@@ -177,7 +177,7 @@ function renderCallSheetLayoutPanel(page) {
   `;
 }
 
-function renderCallSheetLayoutModal() {
+function renderCallSheetLayoutModal(fallbackCategoryId = "") {
   if (!csLayoutDraft) return;
 
   const focused = document.activeElement;
@@ -192,9 +192,10 @@ function renderCallSheetLayoutModal() {
   if (frontCount) frontCount.textContent = `${csLayoutDraft.front.length} categories`;
   if (backCount) backCount.textContent = `${csLayoutDraft.back.length} categories`;
 
-  if (!focusedCard) return;
+  const focusCategoryId = focusedCard?.dataset.category || fallbackCategoryId;
+  if (!focusCategoryId) return;
   const replacementCard = document.querySelector(
-    `#csLayoutOverlay .cs-layout-card[data-category="${CSS.escape(focusedCard.dataset.category)}"]`,
+    `#csLayoutOverlay .cs-layout-card[data-category="${CSS.escape(focusCategoryId)}"]`,
   );
   if (!replacementCard) return;
   const replacement = focused.matches(".cs-layout-color-select")
@@ -380,13 +381,11 @@ function placePickedCallSheetCategory(arg) {
     return;
   }
 
-  updateCallSheetLayoutDraft(
-    csLayoutPickedCategoryId,
-    targetPage,
-    beforeCategoryId || null,
-  );
+  const pickedCategoryId = csLayoutPickedCategoryId;
+  const focusedPlaceAtEnd = document.activeElement?.matches("#csLayoutOverlay .cs-layout-place-btn");
+  updateCallSheetLayoutDraft(pickedCategoryId, targetPage, beforeCategoryId || null);
   csLayoutPickedCategoryId = null;
-  renderCallSheetLayoutModal();
+  renderCallSheetLayoutModal(focusedPlaceAtEnd ? pickedCategoryId : "");
 }
 
 function nudgeCallSheetCategory(arg) {

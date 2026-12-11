@@ -118,6 +118,70 @@ test("Call Sheet row copy lists the category's current face after layout changes
   await expect(menu.getByRole("textbox", { name: "Cell Note" })).toHaveValue("Check late rotation");
 });
 
+test("Call Sheet keyboard placement saves the exact order and Reset Default can be canceled", async ({ page }, info) => {
+  const layout = page.getByRole("dialog", { name: /Reorder Call Sheet/ });
+  const card = (id) => layout.locator(`.cs-layout-card[data-category="${id}"]`);
+  const layoutOrder = (face) => layout.locator(`.cs-layout-card[data-page="${face}"]`).evaluateAll((cards) => cards
+    .sort((left, right) => Number(left.querySelector(".cs-layout-card-order").textContent) -
+      Number(right.querySelector(".cs-layout-card-order").textContent))
+    .map((element) => element.dataset.category));
+  const defaultOrder = await page.evaluate(() => getDefaultCallSheetCategoryOrder());
+  const savedOrder = () => page.evaluate(() => _csReadWorkingRecord(STORAGE_KEYS.CALLSHEET_CATEGORY_ORDER, null));
+  const savedColor = () => page.evaluate(() => _csReadWorkingRecord(STORAGE_KEYS.CALL_SHEET_SETTINGS, {}).customColors?.["2nd-medium"]);
+  const medium = card("2nd-medium");
+  const long = card("2nd-long");
+  const color = medium.getByRole("combobox", { name: "Color" });
+  const apply = layout.getByRole("button", { name: "Apply Layout", exact: true });
+  const reset = layout.getByRole("button", { name: "Reset Default", exact: true });
+
+  await layoutAction(page, "Reorder Categories");
+  await expect(layout).toBeVisible();
+  expect(await layoutOrder("front")).toEqual(defaultOrder.front);
+  await long.getByRole("button", { name: "Pick Up", exact: true }).press("Enter");
+  await expect(long.getByRole("button", { name: "Selected", exact: true })).toBeFocused();
+  await medium.getByRole("button", { name: "Place Before", exact: true }).press("Enter");
+  expect((await layoutOrder("front")).slice(0, 2)).toEqual(["2nd-long", "2nd-medium"]);
+  await expect(medium.getByRole("button", { name: "Pick Up", exact: true })).toBeFocused();
+  await page.keyboard.press("Enter");
+  await layout.getByRole("button", { name: "Place At End Of Back", exact: true }).press("Enter");
+  const placed = {
+    front: defaultOrder.front.filter((id) => id !== "2nd-medium"),
+    back: [...defaultOrder.back, "2nd-medium"],
+  };
+  expect(await layoutOrder("front")).toEqual(placed.front);
+  expect(await layoutOrder("back")).toEqual(placed.back);
+  await expect(medium.getByRole("button", { name: "Pick Up", exact: true })).toBeFocused();
+  await color.selectOption("#007bff");
+  await expect(color).toHaveValue("#007bff");
+  await apply.click();
+  await expect(layout).toHaveCount(0);
+  expect(await savedOrder()).toEqual(placed);
+  expect(await savedColor()).toBe("#007bff");
+
+  await layoutAction(page, "Reorder Categories");
+  await color.selectOption("#28a745");
+  await reset.press("Enter");
+  expect(await layoutOrder("front")).toEqual(defaultOrder.front);
+  expect(await layoutOrder("back")).toEqual(defaultOrder.back);
+  await expect(color).toHaveValue("#007bff");
+  await page.screenshot({ path: info.outputPath("layout-reset-draft.png"), animations: "disabled", scale: "css" });
+  await layout.getByRole("button", { name: "Cancel", exact: true }).click();
+  expect(await savedOrder()).toEqual(placed);
+
+  await layoutAction(page, "Reorder Categories");
+  await expect(layout).toBeVisible();
+  expect(await layoutOrder("back")).toEqual(placed.back);
+  await reset.click();
+  await apply.click();
+  await page.reload();
+  await dismissFirstUse(page);
+  await goToTab(page, "callsheet");
+  expect(await savedOrder()).toEqual(defaultOrder);
+  expect(await savedColor()).toBe("#007bff");
+  await expect(category(page, "2nd-medium")).toBeVisible();
+  expect(await order(page, "2nd-medium", "left")).toEqual(["Zulu", "Alpha"]);
+});
+
 test("Call Sheet sort rejects a draft opened before the working sheet was replaced", async ({ page }) => {
   await sortButton(page).click();
   const sort = page.getByRole("dialog", { name: /Sort Plays/ });
