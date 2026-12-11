@@ -2883,7 +2883,7 @@ function _getPlayerBootstrapNotificationFreshness(notificationResult = null) {
   };
 }
 
-function _finishPlayerBootstrapState(result, opts = {}) {
+function _finishPlayerBootstrapState(result) {
   if (result.backgroundReleaseSequence !== undefined &&
       result.backgroundReleaseSequence !== playerBackgroundReleaseSequence &&
       playerBackgroundReleaseResult) {
@@ -2896,6 +2896,7 @@ function _finishPlayerBootstrapState(result, opts = {}) {
   result.ok = ok;
   result.status = ok ? (result.status || "ready") : (result.status || "needs-retry");
   result.finishedAt = new Date().toISOString();
+  // Home can already be visible when the bounded startup wait ends first.
   _setPlayerTeamRefreshState({
     tone: ok ? "ready" : result.status === "offline" ? "offline" : "warn",
     title,
@@ -2903,7 +2904,7 @@ function _finishPlayerBootstrapState(result, opts = {}) {
     updatedAt: result.finishedAt,
     steps: result.steps,
     result,
-  }, opts.stateOpts || {});
+  });
   return result;
 }
 
@@ -2941,7 +2942,7 @@ async function runPlayerTeamBootstrap(opts = {}) {
     result.steps = result.steps.map((step) => (
       step.status === "pending" ? { ...step, status: "warn", detail: "Reconnect to check" } : step
     ));
-    return _finishPlayerBootstrapState(result, { stateOpts });
+    return _finishPlayerBootstrapState(result);
   }
 
   _setPlayerBootstrapProgress(result, "session", "checking", {
@@ -3082,7 +3083,7 @@ async function runPlayerTeamBootstrap(opts = {}) {
     const shellOk = !result.app || result.app.status === "current" || result.app.status === "unsupported";
     const messagesOk = !checkHomework || (result.homework && result.freshness.notifications.status === "ready");
     result.status = dataOk && shellOk && messagesOk ? "ready" : "needs-retry";
-    return _finishPlayerBootstrapState(result, { stateOpts });
+    return _finishPlayerBootstrapState(result);
   } catch (err) {
     _refreshPlayerTeamSurfaces();
     result.status = "error";
@@ -3092,7 +3093,7 @@ async function runPlayerTeamBootstrap(opts = {}) {
         ? { ...step, status: "warn", detail: "Retry when connected" }
         : step
     ));
-    return _finishPlayerBootstrapState(result, { stateOpts });
+    return _finishPlayerBootstrapState(result);
   }
 }
 

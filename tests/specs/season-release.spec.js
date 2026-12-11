@@ -456,14 +456,19 @@ test.describe("new season release", () => {
         scripts: [{ id: "s1", name: "New Power Practice", playerVisible: true, plays: [play] }],
         media: { diagramMediaIds: [], diagrams: [], clipSigs: [] },
       };
+      const initialReleaseRequested = Promise.withResolvers();
+      const finishInitialRelease = Promise.withResolvers();
       const progressRequested = Promise.withResolvers();
       const releaseProgress = Promise.withResolvers();
       let published = false;
       await page.route(/^https?:\/\/(?!127\.0\.0\.1:)/, (route) => route.abort());
       await page.route("**/auth/me", (route) => route.fulfill({ json: { authenticated: true, user } }));
-      await page.route("**/player/release", (route) => published
-        ? route.fulfill({ json: { ok: true, release } })
-        : route.fulfill({ status: 404, json: { error: "No release" } }));
+      await page.route("**/player/release", async (route) => {
+        if (published) return route.fulfill({ json: { ok: true, release } });
+        initialReleaseRequested.resolve();
+        await finishInitialRelease.promise;
+        return route.fulfill({ status: 404, json: { error: "No release" } });
+      });
       await page.route((url) => url.pathname === "/js/script-quiz-progress.js", async (route) => {
         progressRequested.resolve();
         await releaseProgress.promise;
@@ -474,6 +479,9 @@ test.describe("new season release", () => {
         await page.goto("/");
         await expect(page.locator('body.app-ready[data-auth-role="player"]')).toBeAttached();
         await progressRequested.promise;
+        await initialReleaseRequested.promise;
+        await expect(page.locator(".player-home-refresh")).toContainText("Checking for coach updates");
+        finishInitialRelease.resolve();
         await page.waitForFunction(() => playerTeamRefreshPromise === null);
         await expect(page.locator(".player-home-refresh")).toContainText("No practice is published");
         expect(await page.evaluate(() => ({
@@ -491,6 +499,7 @@ test.describe("new season release", () => {
         await expect(page.locator("#playerDashboardHome")).toContainText("New Power Practice");
         await expect(page.locator(".player-home-refresh")).toHaveCount(0);
       } finally {
+        finishInitialRelease.resolve();
         releaseProgress.resolve();
       }
       await page.waitForFunction(() => quizSuiteReady);
