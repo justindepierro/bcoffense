@@ -266,6 +266,8 @@ test("Staff retries an unconfirmed practice release and a second player sees the
     const actions = page.locator("#script .script-workbench-primary-actions").getByRole("button", { name: "Actions" });
     await actions.press("Enter");
     await page.getByRole("button", { name: /^Workspace Tools/ }).press("Enter");
+    const publishPanel = page.getByRole("region", { name: "Player publish status", exact: true });
+    await expect(publishPanel).toContainText("0 scripts visible to players");
     const practiceCard = page.locator(".saved-script-card").filter({ hasText: publishName });
     await practiceCard.getByRole("checkbox", { name: "Player login" }).press("Space");
     try {
@@ -282,6 +284,7 @@ test("Staff retries an unconfirmed practice release and a second player sees the
     await expect(saveStatus(page)).toHaveText("Needs attention");
     await expect(dock(page).getByRole("button", { name: "Retry", exact: true })).toBeVisible();
     await expect(practiceCard).toContainText("Publish pending");
+    await expect(publishPanel).toContainText("0 scripts visible to players");
     await page.keyboard.press("Escape");
     await saveStatus(page).press("Enter");
     const dialog = syncDialog(page);
@@ -310,6 +313,9 @@ test("Staff retries an unconfirmed practice release and a second player sees the
     await expect(saveStatus(page)).toHaveAttribute("title", new RegExp(committedRelease.slice(0, 12)));
     await expect(dock(page).getByRole("button", { name: "Retry", exact: true })).toHaveCount(0);
     await expect(practiceCard).toContainText("Published to players");
+    await actions.press("Enter");
+    await page.getByRole("button", { name: /^Workspace Tools/ }).press("Enter");
+    await expect(publishPanel).toContainText(`${publishName} - 1 script visible to players`, { timeout: 4000 });
     await expect.poll(() => readIntent(page)).toBeNull();
     expect(state.writes.map((write) => write.prior)).toEqual([initialRevision, initialRevision]);
     expect(state.writes.every((write) => write.team === teamId)).toBe(true);

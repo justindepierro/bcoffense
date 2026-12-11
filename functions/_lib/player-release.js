@@ -295,7 +295,7 @@ function playerScriptUpdatedAt(record) {
 function newestVisibleScripts(records) {
   const winners = new Map();
   asArray(records).forEach((record, index) => {
-    if (!isPlayerVisible(record?.playerVisible)) return;
+    if (record?.deletedAt || !isPlayerVisible(record?.playerVisible)) return;
     const key = playerScriptDocumentKey(record, index);
     const prior = winners.get(key);
     if (!prior || playerScriptUpdatedAt(record) >= playerScriptUpdatedAt(prior.record)) {

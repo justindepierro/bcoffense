@@ -740,7 +740,8 @@ const _contextMenuCleanup = new WeakMap();
 function showContextMenu(event, menu, selector = ".cs-context-menu", options = {}) {
   event.preventDefault();
   const previous = document.querySelector(selector);
-  if (previous && previous !== options.replaceMenu) {
+  const replacing = previous && previous === options.replaceMenu;
+  if (previous && !replacing) {
     const canDismiss = _contextMenuDismissGuards.get(previous);
     if (canDismiss && !canDismiss()) return false;
   }
@@ -755,7 +756,8 @@ function showContextMenu(event, menu, selector = ".cs-context-menu", options = {
   menu.style.visibility = "hidden";
   document.body.appendChild(menu);
 
-  requestAnimationFrame(() => {
+  const reveal = () => {
+    if (!menu.isConnected) return;
     const rect = menu.getBoundingClientRect();
     if (rect.right > window.innerWidth) {
       menu.style.left = `${window.innerWidth - rect.width - 8}px`;
@@ -764,8 +766,11 @@ function showContextMenu(event, menu, selector = ".cs-context-menu", options = {
       menu.style.top = `${window.innerHeight - rect.height - 8}px`;
     }
     menu.style.visibility = "visible";
-    if (options.initialFocus && menu.isConnected) focusInitialLayerTarget(menu, options.initialFocus);
-  });
+    if (options.initialFocus) focusInitialLayerTarget(menu, options.initialFocus);
+  };
+  // A replacement must accept keyboard input as soon as its action completes.
+  if (replacing) reveal();
+  else requestAnimationFrame(reveal);
 
   if (options.onEscape) {
     menu.addEventListener("keydown", (event) => {

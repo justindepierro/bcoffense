@@ -101,6 +101,21 @@ const backup = {
       savedAt: "2026-07-17T12:00:00.000Z",
       plays: [visiblePlay],
     },
+    {
+      id: "script-trashed-legacy-copy",
+      name: "Friday Fast",
+      date: "2026-07-18",
+      playerVisible: true,
+      deletedAt: "2026-07-19T12:00:00.000Z",
+      updatedAt: "2026-07-19T12:00:00.000Z",
+      plays: [visiblePlay],
+    },
+    {
+      id: "script-period-only",
+      name: "Period only",
+      playerVisible: true,
+      plays: [{ isSeparator: true, label: "Install" }],
+    },
   ]),
   signals: JSON.stringify([
     {
@@ -169,7 +184,8 @@ const repeat = await buildPlayerRelease(backup, {
 assert(release.schema === "bcoffense.player-release/v1", "uses the versioned player-release schema");
 assert(release.release.teamId === "team-1", "pins the release to its server team");
 assert(release.release.revision === repeat.release.revision, "same source produces a stable revision");
-assert(release.scripts.length === 1, "excludes unpublished and duplicate same-day scripts");
+assert(release.scripts.length === 1 && release.scripts[0].id === "script-visible",
+  "keeps the active practice and excludes unpublished, duplicate, trashed, and period-only scripts");
 assert(release.scripts[0].workspace === undefined, "does not carry script workspace state");
 assert(release.scripts[0].plays.length === 2, "keeps the separator and current playbook play, excluding removed plays");
 const releasedVariant = release.scripts[0].plays.find((entry) => entry.id === "play-1");

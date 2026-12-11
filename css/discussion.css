@@ -824,9 +824,9 @@
   border-radius: var(--radius-lg) var(--radius-lg) 0 0;
   border-bottom: none;
   padding-bottom: max(var(--space-md), env(safe-area-inset-bottom));
-  animation: discPickerUp 0.18s ease;
+  animation: discSheetUp 0.18s ease;
 }
-@keyframes discPickerUp {
+@keyframes discSheetUp {
   from {
     opacity: 0;
     transform: translateY(100%);
@@ -921,6 +921,12 @@
   overflow: hidden;
   text-overflow: ellipsis;
   max-width: 50px;
+}
+.disc-reaction-picker.is-bottom-sheet .disc-picker-label {
+  max-width: 100%;
+  font-size: 11px;
+  white-space: normal;
+  text-align: center;
 }
 .disc-picker-close {
   background: none;
@@ -1152,7 +1158,7 @@
   position: fixed;
   left: 0;
   right: 0;
-  bottom: -110%;
+  bottom: var(--app-keyboard-inset, 0px);
   z-index: var(--z-modal);
   background: var(--color-bg-body);
   border-radius: var(--radius-lg) var(--radius-lg) 0 0;
@@ -1161,18 +1167,16 @@
   padding-bottom: max(var(--space-md), env(safe-area-inset-bottom));
   max-height: min(82dvh, var(--app-layer-usable-height));
   overflow-y: auto;
-  transition: bottom 0.2s cubic-bezier(0.34, 1.2, 0.64, 1);
 }
 .disc-reply-sheet.visible {
-  bottom: var(--app-keyboard-inset, 0px);
+  animation: discSheetUp 0.2s cubic-bezier(0.34, 1.2, 0.64, 1);
 }
 
 body[data-keyboard-open="true"] .disc-reply-sheet.visible {
-  transition: none;
+  animation: none;
 }
 .disc-reply-sheet[aria-hidden="true"] {
-  pointer-events: none;
-  visibility: hidden;
+  display: none;
 }
 .disc-reply-sheet-handle {
   width: 36px;
@@ -1228,9 +1232,7 @@ body[data-keyboard-open="true"] .disc-reply-sheet.visible {
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .disc-reply-sheet {
-    transition: none;
-  }
+  .disc-reply-sheet.visible,
   .disc-reply-sheet-overlay {
     animation: none;
   }

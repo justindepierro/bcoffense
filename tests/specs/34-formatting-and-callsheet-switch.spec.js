@@ -1392,18 +1392,38 @@ test("changing approved personnel keeps the cell note draft and persists both ch
   });
   const menu = page.locator(".cs-context-menu");
   const note = menu.locator("#csCellNote");
-  await note.fill("Only from left hash");
-  await menu.locator("#csPersonnelVariant").selectOption("heavy");
-  await expect(note).toHaveValue("Only from left hash");
-  await expect(menu.locator("#csPersonnelVariant")).toHaveValue("heavy");
-  await note.press("Enter");
+  const variant = menu.locator("#csPersonnelVariant");
+  const noteText = "Only from left hash";
+  await note.fill(noteText);
+  await variant.focus();
+  await variant.evaluate((element) => {
+    const runFrame = window.requestAnimationFrame;
+    const pending = [];
+    // Keep the next paint pending as it can be on a busy browser after a change.
+    element.addEventListener("change", () => {
+      window.requestAnimationFrame = (callback) => {
+        pending.push(callback);
+        return 0;
+      };
+      queueMicrotask(() => { window.requestAnimationFrame = runFrame; });
+    }, { capture: true, once: true });
+    window.flushCallSheetFormatterFrames = () => pending.splice(0).forEach((callback) => runFrame.call(window, callback));
+  });
+  await variant.selectOption("heavy");
+  await expect.soft(menu).toBeVisible({ timeout: 1500 });
+  await expect.soft(variant).toBeFocused({ timeout: 1500 });
+  await expect(note).toHaveValue(noteText);
+  await expect(variant).toHaveValue("heavy");
+  await note.press("Enter", { timeout: 2500 });
+  expect.soft(await page.evaluate(() => callSheet["2nd-medium"].left[0].cellNote)).toBe(noteText);
+  await page.evaluate(() => window.flushCallSheetFormatterFrames());
   await page.reload();
   await dismissFirstUse(page);
   await goToTab(page, "callsheet");
   expect(await page.evaluate(() => {
     const play = callSheet["2nd-medium"].left[0];
     return { variant: play.personnelVariantId, note: play.cellNote };
-  })).toEqual({ variant: "heavy", note: "Only from left hash" });
+  })).toEqual({ variant: "heavy", note: noteText });
 });
 
 test("cell actions that close the formatter require an unsaved note to be saved first", async ({ page }) => {

@@ -904,13 +904,7 @@ function showPlayContextMenu(event, categoryId, hash, index, replacingMenu = nul
     const reopenedNote = reopened.querySelector(".cs-ctx-note-input");
     if (preserveNote && reopenedNote && noteDraft !== undefined) reopenedNote.value = noteDraft;
     reopened.scrollTop = scrollTop;
-    if (focusIndex >= 0) {
-      requestAnimationFrame(() => {
-        if (reopened.isConnected) {
-          reopened.querySelectorAll("button, input, select")[focusIndex]?.focus({ preventScroll: true });
-        }
-      });
-    }
+    focusLayerElement(reopened.querySelectorAll("button, input, select")[Math.max(0, focusIndex)]);
   };
 
   // ─── Event handlers ───
@@ -1182,7 +1176,7 @@ function showPlayContextMenu(event, categoryId, hash, index, replacingMenu = nul
   };
   return showContextMenu(event, menu, ".cs-context-menu", {
     canDismiss,
-    initialFocus: "button",
+    initialFocus: replacingMenu ? null : "button",
     onEscape: () => {
       if (menuGeneration !== _csAuthGeneration || callSheet[categoryId]?.[hash]?.[index] !== play) return;
       const row = document.querySelector(

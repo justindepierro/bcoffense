@@ -470,7 +470,7 @@ test.describe("pending workspace sync ledger", () => {
           db.close();
         }, { team: teamId, revision, legacy, pending });
 
-        await routeAnnouncementWorkspace(page, { teamId, revision, managedCoach: true });
+        const managedPublishRequests = await routeAnnouncementWorkspace(page, { teamId, revision, managedCoach: true });
         await page.goto("/", { waitUntil: "domcontentloaded" });
         await page.waitForFunction(() => document.body.classList.contains("app-ready"));
         expect(await page.evaluate(() => ({ readOnly: !canEditUser(), motd: storageManager.get(STORAGE_KEYS.MOTD, "") })))
@@ -488,16 +488,30 @@ test.describe("pending workspace sync ledger", () => {
           };
         });
         expect(migration).toEqual({ value: legacy, team: teamId });
+        expect((await readAnnouncementRecords(page, teamId)).pending).toEqual(pending);
+        expect(managedPublishRequests()).toBe(0);
 
         const staff = await page.context().newPage();
         try {
-          await routeAnnouncementWorkspace(staff, { teamId, revision, role: "admin" });
+          const staffPublishRequests = await routeAnnouncementWorkspace(staff, { teamId, revision, role: "admin" });
           await staff.bringToFront();
           await staff.goto("/", { waitUntil: "domcontentloaded" });
           await staff.waitForFunction(() => document.body.classList.contains("app-ready") && getCurrentAuthUser()?.role === "admin");
+          // Staff can resume the journal as soon as startup finishes. Exercise
+          // that path explicitly so the assertion does not depend on the timer.
+          expect(await staff.evaluate(() => flushCloudAutoPush())).toBe(false);
           expect(await staff.evaluate(() => storageManager.get(STORAGE_KEYS.MOTD, "")))
             .toBe(hasPending ? legacy : "Previously published notice");
-          expect((await readAnnouncementRecords(staff, teamId)).pending).toEqual(pending);
+          expect((await readAnnouncementRecords(staff, teamId)).pending).toEqual(pending ? {
+            ...pending,
+            seasonOrigin: null,
+            seasonOriginConflict: false,
+            reviewRequired: false,
+            queuedAt: "",
+            updatedAt: "",
+            lastAttemptAt: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/),
+          } : null);
+          if (!hasPending) expect(staffPublishRequests()).toBe(0);
         } finally {
           await staff.close();
         }

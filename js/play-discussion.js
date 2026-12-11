@@ -171,15 +171,17 @@ function _discReactionsHtml(postId, reactions, isQuestion, isReply) {
 
 // ── Reaction picker ───────────────────────────────────────────────────────────
 
-let _discPickerPostId = null;
 let _discPickerTrigger = null;
 let _discPickerScopeRoot = null;
 let _discPickerEscHandler = null;
 let _discPickerArrowHandler = null;
 let _discReplyTrigger = null;
 
+function _discOverlayHost(trigger) {
+  return document.fullscreenElement || trigger?.closest(".app-layer-active") || document.body;
+}
+
 function openDiscReactionPicker(postId, el) {
-  _discPickerPostId = postId;
   _discPickerTrigger = el instanceof Element ? el : null;
   _discPickerScopeRoot = _discScopeRoot(_discPickerTrigger);
   if (!_discPickerTrigger) {
@@ -194,7 +196,6 @@ function openDiscReactionPicker(postId, el) {
     picker.className = "disc-reaction-picker";
     picker.setAttribute("role", "dialog");
     picker.setAttribute("aria-label", "Choose a reaction");
-    document.body.appendChild(picker);
   }
   let pickerOverlay = document.getElementById("discReactionPickerOverlay");
   if (!pickerOverlay) {
@@ -202,8 +203,9 @@ function openDiscReactionPicker(postId, el) {
     pickerOverlay.id = "discReactionPickerOverlay";
     pickerOverlay.className = "disc-reaction-picker-overlay";
     pickerOverlay.addEventListener("click", closeDiscReactionPicker);
-    document.body.appendChild(pickerOverlay);
   }
+  const host = _discOverlayHost(_discPickerTrigger);
+  if (picker.parentElement !== host) host.append(pickerOverlay, picker);
 
   // Find user's current reaction for this post from the reactions bar
   const reactionsEl = _discPostInScope(_discPickerScopeRoot, postId)?.querySelector(".disc-reactions") || null;
@@ -242,17 +244,31 @@ function openDiscReactionPicker(postId, el) {
   pickerOverlay.setAttribute("aria-hidden", useBottomSheet ? "false" : "true");
   pickerOverlay.classList.toggle("visible", useBottomSheet);
   picker.classList.add("visible");
-  if (useBottomSheet && typeof openLayer === "function") {
-    // Phone reactions are a true blocking sheet. Keep the desktop picker a
-    // lightweight anchored popover, but give the touch surface the same body
-    // lock and focus behavior as every other mobile decision layer.
+  const more = picker.querySelector(".disc-picker-more");
+  more.querySelector("summary").tabIndex = 0;
+  const moreGrid = more.querySelector(".disc-picker-grid");
+  const focusBtn = picker.querySelector(".disc-picker-btn.is-mine") || picker.querySelector(".disc-picker-btn");
+  if (more.contains(focusBtn)) more.open = true;
+  const syncMore = () => moreGrid.toggleAttribute("inert", !more.open);
+  syncMore();
+  more.addEventListener("toggle", syncMore);
+
+  if (typeof openLayer === "function") {
     openLayer(picker, {
       id: "discussion-reaction-picker",
-      scrollElement: picker,
-      blocking: true,
+      scrollElement: useBottomSheet ? picker : host,
+      initialFocus: focusBtn,
+      blocking: useBottomSheet,
+      trapFocus: useBottomSheet,
       exclusive: false,
       safeArea: false,
+      onEscape: closeDiscReactionPicker,
     });
+  } else {
+    focusLayerElement(focusBtn);
+    if (_discPickerEscHandler) document.removeEventListener("keydown", _discPickerEscHandler);
+    _discPickerEscHandler = (e) => { if (e.key === "Escape") { e.stopPropagation(); closeDiscReactionPicker(); } };
+    document.addEventListener("keydown", _discPickerEscHandler);
   }
 
   if (!useBottomSheet && _discPickerTrigger) {
@@ -269,22 +285,12 @@ function openDiscReactionPicker(postId, el) {
     picker.style.left = "";
   }
 
-  // Focus: user's current reaction button, or the first button
-  const focusBtn = picker.querySelector(".disc-picker-btn.is-mine") || picker.querySelector(".disc-picker-btn");
-  focusBtn?.focus();
-
-  // Escape key handler
-  if (_discPickerEscHandler) document.removeEventListener("keydown", _discPickerEscHandler);
-  _discPickerEscHandler = (e) => { if (e.key === "Escape") { e.stopPropagation(); closeDiscReactionPicker(); } };
-  document.addEventListener("keydown", _discPickerEscHandler);
-
   // Arrow key navigation (4-column grid)
   if (_discPickerArrowHandler) document.removeEventListener("keydown", _discPickerArrowHandler);
   _discPickerArrowHandler = (e) => {
-    const p = document.getElementById("discReactionPicker");
-    if (!p?.classList.contains("visible")) return;
+    if (!picker.contains(e.target)) return;
     if (!["ArrowRight", "ArrowLeft", "ArrowDown", "ArrowUp"].includes(e.key)) return;
-    const pickerBtns = Array.from(p.querySelectorAll(".disc-picker-btn"));
+    const pickerBtns = getLayerFocusableElements(picker).filter((button) => button.matches(".disc-picker-btn"));
     const idx = pickerBtns.indexOf(document.activeElement);
     if (idx < 0) { pickerBtns[0]?.focus(); return; }
     e.preventDefault();
@@ -310,7 +316,6 @@ function closeDiscReactionPicker() {
   const pickerOverlay = document.getElementById("discReactionPickerOverlay");
   pickerOverlay?.classList.remove("visible");
   pickerOverlay?.setAttribute("aria-hidden", "true");
-  _discPickerPostId = null;
   if (_discPickerEscHandler) {
     document.removeEventListener("keydown", _discPickerEscHandler);
     _discPickerEscHandler = null;
@@ -320,7 +325,7 @@ function closeDiscReactionPicker() {
     _discPickerArrowHandler = null;
   }
   // Restore focus to the trigger button that opened the picker
-  _discPickerTrigger?.focus();
+  focusLayerElement(_discPickerTrigger);
   _discPickerTrigger = null;
   _discPickerScopeRoot = null;
 }
@@ -1543,7 +1548,6 @@ function openDiscReplyComposer(arg, el) {
         const currentPostId = currentSheet?.dataset?.parentPostId || "";
         if (currentPostId) closeDiscReplyComposer(currentPostId);
       });
-      document.body.appendChild(overlay);
     }
     if (!sheet) {
       sheet = document.createElement("div");
@@ -1560,10 +1564,13 @@ function openDiscReplyComposer(arg, el) {
         const currentPostId = sheet.dataset.parentPostId || "";
         if (currentPostId) closeDiscReplyComposer(currentPostId);
       });
-      document.body.appendChild(sheet);
     }
+    const host = _discOverlayHost(_discReplyTrigger);
+    if (sheet.parentElement !== host) host.append(overlay, sheet);
     sheet.dataset.parentPostId = String(parentPostId);
     sheet.dataset.discScope = scopeRoot?.dataset?.discScope || "";
+    sheet.classList.add("visible");
+    sheet.setAttribute("aria-hidden", "false");
     sheet.innerHTML =
       `<div class="disc-reply-sheet-head">` +
       `<div class="disc-reply-sheet-handle" aria-hidden="true"></div>` +
@@ -1571,8 +1578,6 @@ function openDiscReplyComposer(arg, el) {
       `</div>` + bannerHtml + _discComposerHtml(playId, playSig, parentPostId);
     overlay.classList.add("visible");
     overlay.setAttribute("aria-hidden", "false");
-    sheet.classList.add("visible");
-    sheet.setAttribute("aria-hidden", "false");
     if (typeof openLayer === "function") {
       openLayer(sheet, {
         id: "discussion-reply-sheet",
@@ -1581,6 +1586,7 @@ function openDiscReplyComposer(arg, el) {
         blocking: true,
         exclusive: false,
         safeArea: false,
+        onEscape: () => closeDiscReplyComposer(parentPostId, sheet),
       });
     }
     _discWireReplyComposerDraft(sheet, playId, parentPostId);
@@ -1609,8 +1615,10 @@ async function closeDiscReplyComposer(parentPostId, el, { accepted = false } = {
         confirmText: "Discard",
         cancelText: "Keep Writing",
         danger: true,
+        mount: sheet,
+        returnFocus: textarea,
       });
-      if (!confirmed) return;
+      if (!confirmed || !sheet.classList.contains("visible") || !sheet.contains(textarea)) return;
     }
     if (typeof closeLayer === "function") {
       closeLayer(sheet, { returnFocus: false });
@@ -1622,7 +1630,7 @@ async function closeDiscReplyComposer(parentPostId, el, { accepted = false } = {
     overlay?.setAttribute("aria-hidden", "true");
     if (!accepted) textarea?.closest(".disc-composer")?._discDraft?.clear().catch(() => {});
     _discClearClosedReplySheet(sheet);
-    _discReplyTrigger?.focus?.();
+    focusLayerElement(_discReplyTrigger);
     _discReplyTrigger = null;
     return;
   }
@@ -1636,11 +1644,14 @@ async function closeDiscReplyComposer(parentPostId, el, { accepted = false } = {
       confirmText: "Discard",
       cancelText: "Keep Writing",
       danger: true,
+      mount: _discOverlayHost(textarea),
+      returnFocus: textarea,
     });
-    if (!confirmed) return;
+    if (!confirmed || !slot.isConnected || !slot.contains(textarea)) return;
   }
   if (!accepted) textarea?.closest(".disc-composer")?._discDraft?.clear().catch(() => {});
   slot.innerHTML = "";
+  focusLayerElement(_discPostInScope(scopeRoot, parentPostId)?.querySelector(".disc-reply-btn"));
 }
 
 async function loadMoreDiscReplies(arg, el) {

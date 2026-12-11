@@ -585,7 +585,7 @@ function showToast(message, durationOrOpts = 2000) {
 /**
  * Show a styled confirm modal (replaces confirm())
  * @param {string} message - The message to display
- * @param {object} opts - Options: { title, icon, iconName, confirmText, cancelText, danger, returnFocus }
+ * @param {object} opts - Options: { title, icon, iconName, confirmText, cancelText, danger, returnFocus, mount }
  * @returns {Promise<boolean>}
  */
 function showConfirm(message, opts = {}) {
@@ -614,7 +614,8 @@ function showConfirm(message, opts = {}) {
         </div>
       </div>
     `;
-    document.body.appendChild(overlay);
+    const mount = opts.mount instanceof HTMLElement ? opts.mount : document.body;
+    mount.appendChild(overlay);
 
     const confirmBtn = overlay.querySelector(`#modalConfirmBtn${mid}`);
     const cancelBtn = overlay.querySelector(`#modalCancelBtn${mid}`);

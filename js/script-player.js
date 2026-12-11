@@ -411,8 +411,16 @@ async function recordPlayerPublishStatus(kind, details = {}, opts = {}) {
   return publishResult !== false;
 }
 
-function _getLatestPlayerScriptPublish(savedScripts = getSavedScripts({ repair: false })) {
-  const visible = savedScripts.filter((savedScript) => savedScript.playerVisible && !isPlayerScriptPublishPending(savedScript));
+function _savedScriptHasPlays(savedScript) {
+  return savedScript.plays.some((play) => play && !play.isSeparator);
+}
+
+function _getLatestPlayerScriptPublish() {
+  const visible = getActiveSavedScripts({ repair: false }).filter((savedScript) =>
+    savedScript.playerVisible &&
+    _savedScriptHasPlays(savedScript) &&
+    !isPlayerScriptPublishPending(savedScript),
+  );
   const latest = visible
     .map((savedScript) => ({
       savedScript,
@@ -472,12 +480,12 @@ function renderCoachPublishStatus() {
     return;
   }
   panel.hidden = false;
-  const savedScripts = getSavedScripts({ repair: false });
-  const scriptStatus = _getLatestPlayerScriptPublish(savedScripts);
+  const scriptStatus = _getLatestPlayerScriptPublish();
   const mediaStatus = getPlayerPublishStatus();
   const diagramStatus = mediaStatus.diagrams || {};
   const clipStatus = mediaStatus.clips || {};
   const quizStatus = _getLatestQuizSourcePublish();
+  const diagramCount = Number(diagramStatus.count) || 0;
   const visibleLabel = scriptStatus.count === 1 ? "1 script visible to players" : `${scriptStatus.count} scripts visible to players`;
   const quizLabel = quizStatus.count === 1 ? "1 quiz source configured" : `${quizStatus.count} quiz sources configured`;
   panel.innerHTML = `
@@ -500,7 +508,9 @@ function renderCoachPublishStatus() {
           kind: "Diagrams",
           title: diagramStatus.updatedAt ? "Last diagram update" : "No diagram update tracked",
           updatedAt: diagramStatus.updatedAt,
-          label: diagramStatus.label || (diagramStatus.count ? `${diagramStatus.count} diagrams published` : "Tracked after next upload."),
+          label: diagramStatus.label || (diagramCount > 0
+            ? `${diagramCount} diagram${diagramCount === 1 ? "" : "s"} published`
+            : "Tracked after next upload."),
         })}
         ${_coachPublishStatusItem({
           kind: "Clips",
@@ -512,7 +522,7 @@ function renderCoachPublishStatus() {
           kind: "Quizzes",
           title: quizStatus.updatedAt ? "Last quiz source change" : "No quiz source changes",
           updatedAt: quizStatus.updatedAt,
-          label: quizStatus.label || quizLabel,
+          label: quizStatus.label ? `${quizLabel} - ${quizStatus.label}` : quizLabel,
         })}
       </div>
     </section>
@@ -524,6 +534,9 @@ const SAVED_SCRIPT_PLAYER_BADGE = '<span class="saved-card-badge saved-card-badg
 function renderSavedScriptPublishMeta(savedScript) {
   const publishedAt = savedScript.playerPublishedAt || "";
   const unpublishedAt = savedScript.playerUnpublishedAt || "";
+  if (savedScript.playerVisible && !_savedScriptHasPlays(savedScript)) {
+    return '<div class="saved-card-publish-meta"><span>Add plays to publish</span></div>';
+  }
   if (isPlayerScriptPublishPending(savedScript)) {
     return `<div class="saved-card-publish-meta" role="status">
       <span>${savedScript.playerVisible ? "Publish pending" : "Removal pending"}</span>
@@ -554,7 +567,7 @@ function refreshSavedScriptPublishReceipts() {
     const savedScript = scripts.get(card?.dataset.savedScriptId);
     if (!savedScript || isPlayerScriptPublishPending(savedScript)) continue;
     receipt.outerHTML = renderSavedScriptPublishMeta(savedScript);
-    if (savedScript.playerVisible) {
+    if (savedScript.playerVisible && _savedScriptHasPlays(savedScript)) {
       card.querySelector(".saved-card-title-row")?.insertAdjacentHTML("beforeend", SAVED_SCRIPT_PLAYER_BADGE);
     }
   }
@@ -985,7 +998,7 @@ function loadSavedScriptsList() {
   const focusedVisibilityId = container.contains(focused) &&
     focused.matches('[data-onchange="togglePlayerScriptAccess"]') ? focused.dataset.arg : "";
 
-  if (savedScripts.length === 0 && deletedScripts.length === 0 && !isAdminUser()) {
+  if (savedScripts.length === 0 && deletedScripts.length === 0 && !canEditUser()) {
     section.classList.add("hidden");
     renderCoachPublishStatus();
     loadFullDayScriptList();
@@ -1011,7 +1024,7 @@ function loadSavedScriptsList() {
 	                  <div class="saved-card-title-row">
 	                    <div class="saved-card-title">${escapeHtml(savedScript.name)}</div>
 	                    ${isCurrent ? '<span class="saved-card-badge">Current</span>' : ""}
-	                      ${savedScript.playerVisible && !isPlayerScriptPublishPending(savedScript) ? SAVED_SCRIPT_PLAYER_BADGE : ""}
+	                      ${savedScript.playerVisible && _savedScriptHasPlays(savedScript) && !isPlayerScriptPublishPending(savedScript) ? SAVED_SCRIPT_PLAYER_BADGE : ""}
 	                  </div>
 	                  <div class="saved-card-meta">
 	                    <span>📅 ${stats.dateStr}</span>
