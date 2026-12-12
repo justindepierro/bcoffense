@@ -107,6 +107,7 @@ Batch 48 closed the control inventory. The worklist in `.gate-artifacts/desktop-
   - [x] Verify Play Discussion Publish post, Lock thread, and Mute author as a full coach and a managed coach with both grants. Verify failed publish and retry, prompt cancellation, exact scope, and the resulting player view. Check that a managed coach missing a grant has no Review launcher.
   - [x] Verify My Questions Outbox Retry, Review & send, Edit Cancel, and Discard. Compare exact message bodies, record IDs, delivery receipts, keyboard focus, and account visibility before and after each action.
   - [x] Verify Roster Remove player cancellation, a changed row, refused roster and sub-package writes, and a successful retry. Compare exact roster and depth order after reload.
+  - [x] Verify Call Sheet Category options for Rename, Add and Edit Note, Target Save and Clear, Clear Category and Undo, and custom Delete. Check keyboard return, the updated state after a stale confirmation, and the neighboring category after reload.
   - [ ] Map the remaining inventory entries to verified outcomes or explicit gaps.
 - [x] **06. Establish the automated baseline.** Run quick checks, the static UI audit, and focused local desktop browser specs. Record results with the tested commit.
 - [x] **07. Capture visual baselines.** Capture representative tabs, layers, and populated, empty, selected, and error states with deterministic fixtures.
@@ -937,6 +938,12 @@ Use the log for scope, evidence, and confirmed defects. Prioritize data loss, wr
 | Point | Fix and verification |
 | --- | --- |
 | 05, 86–87, 91, 100 | Remove player names the selected roster member and the affected depth charts. Chromium and desktop WebKit verified Cancel, a changed roster row, and rollback after separately refused sub-package and roster writes. Failed attempts queued no workspace changes. Retry removed Riley Arc only, promoted Avery Bend in Flex, retained Avery Bend then Jordan Edge in Changeup, and preserved the neighboring package and sub package. The reopened roster and charts matched storage. [Roster removal checks](tests/specs/47-desktop-team-settings.spec.js#L242) |
+
+### Fifty-fifth fix batch
+
+| Point | Fix and verification |
+| --- | --- |
+| 05, 54–55, 100 | Call Sheet category edits restore keyboard focus to Category options. Target validation appears beside its field and clears on edit. A stale custom Delete shows the updated category for review, and successful deletion moves focus to Call Sheet Actions. Chromium and desktop WebKit verified exact name, note, and target saves, both hashes through Clear and Undo, and the surviving category and its metadata after reload. [Category menu checks](tests/specs/145-desktop-callsheet-category-actions.spec.js#L209) |
 
 ### Open desktop findings
 

@@ -154,3 +154,179 @@ test("Call Sheet category menu applies and clears exact hash presets and removes
   await goToTab(page, "callsheet");
   await expect.poll(inspect).toEqual(cleared);
 });
+
+const reviewCategoryId = "audit-tempo-review";
+const neighborCategoryId = "audit-tempo-neighbor";
+
+async function seedCategoryReview(page) {
+  await page.evaluate(({ id, neighbor }) => {
+    for (const [categoryId, name, color] of [[id, "Audit Tempo", "#593f92"], [neighbor, "Audit Neighbor", "#205647"]]) {
+      _csRegisterCustomCategory({ id: categoryId, name, color, manual: true, custom: true }, "front");
+    }
+    callSheet[id] = {
+      left: [{ id: "review-counter", play: "Audit Counter", formation: "Trips", cellNote: "Keep left note" },
+        { id: "review-divider", _divider: true, label: "Tempo divider" }],
+      right: [{ id: "review-iso", play: "Audit Iso", formation: "Ace", cellBold: true }, { _blank: true }],
+    };
+    callSheet[neighbor] = { left: [{ id: "review-jet", play: "Audit Jet" }], right: [] };
+    csNotes[neighbor] = "Neighbor note";
+    csTargets[neighbor] = 4;
+    csTargets[id] = 6;
+    saveCallSheetSettings();
+    persistCallSheetCategoryOrder();
+    _csWriteWorkingRecord(STORAGE_KEYS.CALLSHEET_NOTES, csNotes);
+    _csWriteWorkingRecord(STORAGE_KEYS.CALLSHEET_TARGETS, csTargets);
+    saveCallSheet();
+    resetCallSheetHistoryBaseline();
+    switchCallSheetPage("front");
+    renderCallSheet();
+  }, { id: reviewCategoryId, neighbor: neighborCategoryId });
+}
+
+function categoryReviewState(page) {
+  return page.evaluate((ids) => {
+    const sheet = storageManager.get(STORAGE_KEYS.CALL_SHEET, {});
+    const settings = storageManager.get(STORAGE_KEYS.CALL_SHEET_SETTINGS, {});
+    const notes = storageManager.get(STORAGE_KEYS.CALLSHEET_NOTES, {});
+    const targets = storageManager.get(STORAGE_KEYS.CALLSHEET_TARGETS, {});
+    const order = storageManager.get(STORAGE_KEYS.CALLSHEET_CATEGORY_ORDER, {});
+    return ids.map((id) => ({
+      bucket: sheet[id] || null, custom: settings.customCategories?.front?.find((entry) => entry.id === id) || null,
+      name: settings.customNames[id] || null, note: notes[id] || null, target: targets[id] ?? null,
+      ordered: order.front?.includes(id) ?? false,
+    }));
+  }, [reviewCategoryId, neighborCategoryId]);
+}
+
+async function chooseCategoryAction(page, name) {
+  const menu = page.locator(".cs-context-menu");
+  const opener = category(page, reviewCategoryId).locator('[data-action="openCategoryMenu"]');
+  await opener.press("Enter");
+  await menu.getByRole("button", { name, exact: true }).press("Enter");
+  return opener;
+}
+
+test("Call Sheet category menu saves Rename, Note, and Target on the selected category", async ({ page }, testInfo) => {
+  await seedCategoryReview(page);
+  const original = await categoryReviewState(page);
+  const row = category(page, reviewCategoryId);
+  const rename = row.getByRole("textbox", { name: "Rename category" });
+  const open = await chooseCategoryAction(page, "Rename");
+  await expect(rename).toBeFocused();
+  await rename.fill("Discarded rename");
+  await rename.press("Escape");
+  await expect(open).toBeFocused();
+  expect(await categoryReviewState(page)).toEqual(original);
+  await chooseCategoryAction(page, "Rename");
+  await rename.fill("Tempo Checked");
+  await rename.press("Enter");
+  await expect(open).toHaveAccessibleName("Tempo Checked category options");
+  await expect(open).toBeFocused();
+
+  await chooseCategoryAction(page, "Add Note");
+  const note = row.getByRole("textbox", { name: "Category note" });
+  await expect(note).toBeFocused();
+  await note.fill("First note");
+  await note.press("Enter");
+  await expect(open).toBeFocused();
+  await chooseCategoryAction(page, "Edit Note");
+  await note.fill("Discarded note");
+  await note.press("Escape");
+  await expect(open).toBeFocused();
+  await expect(row).toContainText("First note");
+  await chooseCategoryAction(page, "Edit Note");
+  await note.fill("Tempo note for Friday");
+  await note.press("Enter");
+  await expect(open).toBeFocused();
+
+  const popup = page.getByRole("dialog", { name: "Category target", exact: true });
+  const target = popup.getByRole("spinbutton");
+  await chooseCategoryAction(page, "Edit Target (6)");
+  await expect(target).toBeFocused();
+  await target.fill("9");
+  await popup.getByRole("button", { name: "Cancel", exact: true }).press("Enter");
+  await expect(open).toBeFocused();
+  expect((await categoryReviewState(page))[0].target).toBe(6);
+  await chooseCategoryAction(page, "Edit Target (6)");
+  await target.fill("51");
+  await target.press("Enter");
+  await expect(target).toBeFocused();
+  await expect(popup).toBeVisible();
+  await expect(target).toHaveAttribute("aria-invalid", "true");
+  await expect(popup.getByRole("alert")).toHaveText("Enter a whole number from 0 to 50.");
+  expect((await categoryReviewState(page))[0].target).toBe(6);
+  await target.fill("9");
+  await expect(popup.getByRole("alert")).toBeHidden();
+  await target.press("Enter");
+  await expect(popup).toHaveCount(0);
+  await expect(open).toBeFocused();
+  await chooseCategoryAction(page, "Edit Target (9)");
+  await popup.getByRole("button", { name: "Clear", exact: true }).press("Enter");
+  await expect(open).toBeFocused();
+  expect((await categoryReviewState(page))[0].target).toBeNull();
+  await chooseCategoryAction(page, "Set Target Count");
+  await target.fill("9");
+  await page.screenshot({ path: testInfo.outputPath("category-target-review.png"), animations: "disabled", scale: "css" });
+  await target.press("Enter");
+  await expect(open).toBeFocused();
+
+  const expected = [{ ...original[0], name: "Tempo Checked", note: "Tempo note for Friday", target: 9 }, original[1]];
+  expect(await categoryReviewState(page)).toEqual(expected);
+  await page.reload();
+  await goToTab(page, "callsheet");
+  await expect(open).toHaveAccessibleName("Tempo Checked category options");
+  await expect(row).toContainText("Tempo note for Friday");
+  expect(await categoryReviewState(page)).toEqual(expected);
+});
+
+test("Call Sheet category menu clears and undoes both hashes and guards custom deletion", async ({ page }, testInfo) => {
+  await seedCategoryReview(page);
+  await page.evaluate((id) => {
+    callSheetSettings.customNames[id] = "Remove This Category";
+    csNotes[id] = "Original note";
+    _csWriteWorkingRecord(STORAGE_KEYS.CALLSHEET_NOTES, csNotes);
+    saveCallSheetSettings();
+    renderCallSheet();
+  }, reviewCategoryId);
+  const original = await categoryReviewState(page);
+
+  const open = await chooseCategoryAction(page, "Clear Category");
+  await expect(open).toBeFocused();
+  expect(await categoryReviewState(page)).toEqual([{ ...original[0], bucket: { left: [], right: [] } }, original[1]]);
+  await page.locator("#callsheetUndoBtn").press("Enter");
+  expect(await categoryReviewState(page)).toEqual(original);
+  await expect(category(page, reviewCategoryId)).toContainText("Audit Counter");
+  await expect(category(page, reviewCategoryId)).toContainText("Audit Iso");
+
+  const dialog = page.getByRole("dialog", { name: "Delete Category", exact: true });
+  await chooseCategoryAction(page, "Delete Category");
+  await expect(dialog).toContainText("Remove This Category");
+  await dialog.getByRole("button", { name: "Cancel", exact: true }).press("Enter");
+  await expect(open).toBeFocused();
+  expect(await categoryReviewState(page)).toEqual(original);
+
+  await chooseCategoryAction(page, "Delete Category");
+  await page.evaluate((id) => {
+    csNotes[id] = "Newer note from another editor";
+    _csWriteWorkingRecord(STORAGE_KEYS.CALLSHEET_NOTES, csNotes);
+  }, reviewCategoryId);
+  const changed = [{ ...original[0], note: "Newer note from another editor" }, original[1]];
+  await dialog.getByRole("button", { name: "Delete", exact: true }).press("Enter");
+  await expect(page.locator(".toast.show")).toContainText("The category changed");
+  await expect(open).toBeFocused();
+  await expect(category(page, reviewCategoryId)).toContainText("Newer note from another editor");
+  expect(await categoryReviewState(page)).toEqual(changed);
+
+  await chooseCategoryAction(page, "Delete Category");
+  await page.screenshot({ path: testInfo.outputPath("delete-custom-category.png"), animations: "disabled", scale: "css" });
+  await dialog.getByRole("button", { name: "Delete", exact: true }).press("Enter");
+  await expect(category(page, reviewCategoryId)).toHaveCount(0);
+  await expect(page.locator("#callsheet .cs-toolbar").getByRole("button", { name: "Actions", exact: true })).toBeFocused();
+  const expected = [{ bucket: null, custom: null, name: null, note: null, target: null, ordered: false }, original[1]];
+  expect(await categoryReviewState(page)).toEqual(expected);
+  await page.reload();
+  await goToTab(page, "callsheet");
+  await expect(category(page, reviewCategoryId)).toHaveCount(0);
+  await expect(category(page, neighborCategoryId)).toContainText("Audit Jet");
+  expect(await categoryReviewState(page)).toEqual(expected);
+});

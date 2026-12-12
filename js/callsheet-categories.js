@@ -51,10 +51,12 @@ function editCategoryName(categoryId) {
     if (e.key === "Enter") {
       e.preventDefault();
       input.blur();
+      _csRestoreCategoryOptionsFocus(categoryId);
     }
     if (e.key === "Escape") {
       cancelled = true;
       headerEl.innerHTML = originalHTML;
+      _csRestoreCategoryOptionsFocus(categoryId);
     }
   });
 }
@@ -206,20 +208,29 @@ async function deleteCustomCallSheetCategory(categoryId) {
   if (!cat?.custom) return;
   const originalState = JSON.stringify([callSheet[categoryId], callSheetSettings, csNotes, csTargets, csCategoryOrder, [...csCollapsed]]);
   const originalGeneration = _csAuthGeneration;
+  const originalSheet = callSheet;
+  const originalSettings = callSheetSettings;
 
   const ok = await showConfirm(
-    `Delete "${getCategoryDisplayName(cat)}"? Plays in this custom category will be removed from the sheet.`,
+    `Delete "${escapeHtml(getCategoryDisplayName(cat))}"? Plays in this custom category will be removed from the sheet.`,
     {
       title: "Delete Category",
       icon: "🗑️",
       confirmText: "Delete",
       danger: true,
+      returnFocus: _csCategoryOptionsButton(categoryId),
     },
   );
-  if (!ok) return;
-  if (originalGeneration !== _csAuthGeneration ||
+  if (originalGeneration !== _csAuthGeneration) return;
+  if (!ok) {
+    _csRestoreCategoryOptionsFocus(categoryId);
+    return;
+  }
+  if (originalSheet !== callSheet || originalSettings !== callSheetSettings ||
       originalState !== JSON.stringify([callSheet[categoryId], callSheetSettings, csNotes, csTargets, csCategoryOrder, [...csCollapsed]])) {
     showToast("The category changed. Review it before deleting.", { type: "warning" });
+    scheduleRenderCallSheet();
+    _csRestoreCategoryOptionsFocus(categoryId);
     return;
   }
 
@@ -248,5 +259,6 @@ async function deleteCustomCallSheetCategory(categoryId) {
   _csWriteWorkingRecord(STORAGE_KEYS.CALLSHEET_COLLAPSED, [...csCollapsed]);
   saveCallSheet();
   scheduleRenderCallSheet();
+  _csRestoreCategoryOptionsFocus(categoryId, true);
   if (!hasUnsavedCallSheetWrites()) showToast("🗑️ Category deleted");
 }

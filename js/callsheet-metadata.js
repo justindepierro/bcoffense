@@ -1,3 +1,16 @@
+function _csCategoryOptionsButton(categoryId) {
+  return document.querySelector(`#callSheetGrid [data-action="openCategoryMenu"][data-arg="${CSS.escape(categoryId)}"]`);
+}
+
+function _csRestoreCategoryOptionsFocus(categoryId, fallbackToActions = false) {
+  requestAnimationFrame(() => {
+    if (document.activeElement !== document.body) return;
+    const target = _csCategoryOptionsButton(categoryId) || (fallbackToActions
+      ? document.querySelector('#callsheet .cs-toolbar [data-action="openPageActions"]') : null);
+    focusLayerElement(target);
+  });
+}
+
 function editCategoryNote(categoryId) {
   const cat = CALLSHEET_CATEGORIES.find((c) => c.id === categoryId);
   if (!cat) return;
@@ -25,6 +38,7 @@ function editCategoryNote(categoryId) {
   input.value = current;
   input.className = "cs-note-input";
   input.placeholder = "Add a note...";
+  input.setAttribute("aria-label", "Category note");
 
   noteEl.innerHTML = "";
   noteEl.appendChild(input);
@@ -55,10 +69,12 @@ function editCategoryNote(categoryId) {
     if (e.key === "Enter") {
       e.preventDefault();
       input.blur();
+      _csRestoreCategoryOptionsFocus(categoryId);
     }
     if (e.key === "Escape") {
       cancelled = true;
       scheduleRenderCallSheet();
+      _csRestoreCategoryOptionsFocus(categoryId);
     }
   });
 }
@@ -78,9 +94,12 @@ function setCategoryTarget(categoryId) {
 
   const overlay = document.createElement("div");
   overlay.className = "cs-target-popup";
+  overlay.setAttribute("role", "dialog");
+  overlay.setAttribute("aria-label", "Category target");
   overlay.innerHTML = `
     <label for="csTargetPlayCount">Target play count for <strong>${escapeHtml(getCategoryDisplayName(cat))}</strong> (0-50; 0 clears):</label>
-    <input type="number" id="csTargetPlayCount" name="targetPlayCount" min="0" max="50" value="${current}" class="cs-target-input" placeholder="e.g. 6">
+    <input type="number" id="csTargetPlayCount" name="targetPlayCount" min="0" max="50" value="${current}" class="cs-target-input" placeholder="e.g. 6" aria-describedby="csTargetError">
+    <p id="csTargetError" class="cs-target-error" role="alert" hidden></p>
     <div class="cs-target-actions">
       <button class="btn btn-sm btn-primary cs-target-save">Save</button>
       <button class="btn btn-sm cs-target-clear">Clear</button>
@@ -90,19 +109,21 @@ function setCategoryTarget(categoryId) {
 
   document.body.appendChild(overlay);
   const input = overlay.querySelector("input");
+  const error = overlay.querySelector(".cs-target-error");
   const initialInput = input.value;
   input.focus();
   input.select();
 
   let closed = false;
   const hasDraft = () => input.value !== initialInput || input.validity.badInput;
-  const close = () => {
+  const close = (returnFocus = false) => {
     if (closed) return;
     closed = true;
     document.removeEventListener("mousedown", onOutside, true);
     document.removeEventListener("click", onOutsideClick, true);
     document.removeEventListener("keydown", onEscKey, true);
     overlay.remove();
+    if (returnFocus) _csRestoreCategoryOptionsFocus(categoryId);
   };
   const onOutside = (e) => {
     if (overlay.contains(e.target)) return;
@@ -124,7 +145,7 @@ function setCategoryTarget(categoryId) {
     if (e.key === "Escape") {
       e.preventDefault();
       e.stopPropagation();
-      close();
+      close(true);
     }
   };
   setTimeout(() => {
@@ -139,7 +160,7 @@ function setCategoryTarget(categoryId) {
         originalTarget === csTargets[categoryId] &&
         originalCategory === callSheet[categoryId] &&
         CALLSHEET_CATEGORIES.some((candidate) => candidate.id === categoryId)) return true;
-    close();
+    close(true);
     showToast("The category target or sheet changed. Review it before editing again.", { type: "warning" });
     return false;
   };
@@ -148,7 +169,9 @@ function setCategoryTarget(categoryId) {
     if (!canUpdate()) return;
     const val = input.value === "" ? 0 : Number(input.value);
     if (!input.validity.valid || !Number.isInteger(val) || val < 0 || val > 50) {
-      showToast("Enter a whole number from 0 to 50.", { type: "warning" });
+      error.hidden = false;
+      error.textContent = "Enter a whole number from 0 to 50.";
+      input.setAttribute("aria-invalid", "true");
       input.focus();
       return;
     }
@@ -158,23 +181,28 @@ function setCategoryTarget(categoryId) {
       delete csTargets[categoryId];
     }
     _csWriteWorkingRecord(STORAGE_KEYS.CALLSHEET_TARGETS, csTargets);
-    close();
     scheduleRenderCallSheet();
+    close(true);
   });
 
   overlay.querySelector(".cs-target-clear").addEventListener("click", () => {
     if (!canUpdate()) return;
     delete csTargets[categoryId];
     _csWriteWorkingRecord(STORAGE_KEYS.CALLSHEET_TARGETS, csTargets);
-    close();
     scheduleRenderCallSheet();
+    close(true);
   });
 
-  overlay.querySelector(".cs-target-cancel").addEventListener("click", close);
+  overlay.querySelector(".cs-target-cancel").addEventListener("click", () => close(true));
 
+  input.addEventListener("input", () => {
+    error.hidden = true;
+    error.textContent = "";
+    input.removeAttribute("aria-invalid");
+  });
   input.addEventListener("keydown", (e) => {
     if (e.key === "Enter") overlay.querySelector(".cs-target-save").click();
-    if (e.key === "Escape") close();
+    if (e.key === "Escape") close(true);
   });
 }
 
@@ -253,4 +281,5 @@ function clearCategory(categoryId) {
   _csClearCategoryPlays(categoryId);
   scheduleRenderCallSheet();
   if (saveCallSheet()) showToast("🗑️ Category cleared. Use Undo to restore it.");
+  _csRestoreCategoryOptionsFocus(categoryId);
 }

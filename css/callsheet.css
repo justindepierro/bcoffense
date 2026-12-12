@@ -3357,6 +3357,11 @@ body.is-mobile-screen .cs-context-menu :is(.cs-ctx-note-input, .cs-ctx-note-save
   margin-bottom: 10px;
   box-sizing: border-box;
 }
+.cs-target-error {
+  margin: 0 0 var(--space-sm);
+  color: var(--color-text);
+  font-size: var(--font-size-sm);
+}
 .cs-target-actions {
   display: flex;
   gap: 6px;
