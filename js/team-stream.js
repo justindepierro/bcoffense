@@ -1146,6 +1146,14 @@ function _teamStreamForgetPost(state, id) {
   if (event) invalidateTeamCalendarVisibility(state.owner, id);
 }
 
+function teamStreamForgetRemovedEvent(id, seasonId) {
+  const state = _teamStreamState();
+  if (!state || (state.seasonId !== undefined && state.seasonId !== seasonId)) return;
+  _teamStreamForgetPost(state, id);
+  _teamStreamRender(state);
+  _teamStreamInvalidateFeedFilters(state);
+}
+
 function teamStreamRemovePendingPost(id) {
   const state = _teamStream;
   if (!state || !_teamStreamIsCurrent(state) || !state.posts.get(id)?.pending) return false;
@@ -1326,10 +1334,11 @@ function _teamStreamEventHtml(post, view) {
   const event = post.event;
   if (!event || !Object.hasOwn(TEAM_STREAM_EVENT_LABELS, event.kind) || !event.title || !event.date) return "";
   const canceled = event.status === "canceled";
-  const updated = !canceled && event.sequence > 0;
+  const postponed = event.status === "postponed";
+  const updated = !canceled && !postponed && event.sequence > 0;
   const calendar = `/api/team-stream?${new URLSearchParams({ post: post.id, calendar: "1" })}`;
   const calendarLabel = updated ? "Add updated date" : view === "calendar" ? "Add to personal calendar" : "Add to calendar";
-  const calendarLinks = post.pending || canceled ? "" : `<a class="btn btn-primary" data-team-stream-calendar="ical"
+  const calendarLinks = post.pending || canceled || postponed ? "" : `<a class="btn btn-primary" data-team-stream-calendar="ical"
     href="${escapeAttr(calendar)}" target="_blank" rel="noopener noreferrer">${communicationIcon("calendar")} ${calendarLabel}</a>
     <a class="btn btn-ghost" data-team-stream-calendar="google" href="${escapeAttr(`${calendar}&provider=google`)}"
       target="_blank" rel="noopener noreferrer" aria-label="Add to Google Calendar">${communicationIcon("external-link")} Google Calendar</a>`;
@@ -1338,17 +1347,18 @@ function _teamStreamEventHtml(post, view) {
       ? '<span class="team-stream-event-unavailable">Published practice unavailable</span>'
       : `<button type="button" class="btn btn-ghost" ${_teamStreamStudyAttrs(post.id, { practice: event.practiceId })}>${communicationIcon("clipboard-list")} Open published practice</button>`
     : "";
-  const edit = !post.pending && !canceled && post.canEdit === true
-    ? `<button type="button" class="btn btn-ghost" data-action="openTeamStreamEventEditor" data-arg="${escapeAttr(post.id)}">${communicationIcon("pencil")} Edit event</button>` : "";
-  const status = canceled ? "Event canceled" : updated ? "Event updated" : "";
+  const edit = !post.pending && post.canEdit === true
+    ? `<button type="button" class="btn btn-ghost" data-action="openTeamStreamEventEditor" data-arg="${escapeAttr(post.id)}">${communicationIcon("pencil")} ${canceled ? "Remove from calendar" : postponed ? "Set new date" : "Edit event"}</button>` : "";
+  const status = postponed ? "Postponed · date TBA" : canceled ? "Event canceled" : updated ? "Event updated" : "";
   return `<section class="team-stream-event" data-team-stream-event="${event.kind}"${status ? ` data-team-stream-event-status="${canceled ? "canceled" : "updated"}"` : ""}>
     <div class="team-stream-event-details">
       <div class="team-stream-event-kinds"><p class="team-stream-event-type">${communicationIcon(TEAM_STREAM_EVENT_ICONS[event.kind])} ${TEAM_STREAM_EVENT_LABELS[event.kind]}</p>
         ${status ? `<span class="team-stream-event-status">${communicationIcon(canceled ? "x" : "refresh")} ${status}</span>` : ""}</div>
-      <h3>${escapeHtml(event.title)}</h3>
-      <p class="team-stream-event-when">${communicationIcon("calendar")} ${_teamStreamEventWhen(event)}</p>
+      <h3>${postponed ? "POSTPONED · " : ""}${escapeHtml(event.title)}</h3>
+      <p class="team-stream-event-when">${communicationIcon("calendar")} ${postponed ? "Originally " : ""}${_teamStreamEventWhen(event)}</p>
+      ${event.previousDates?.length ? `<p>Rescheduled from ${event.previousDates.map(({ date, startTime }) => `${_teamStreamEventTime(date)}${startTime ? ` · ${_teamStreamEventTime(date, startTime)}` : ""}`).join(", ")}</p>` : ""}
       ${event.location ? `<p>${communicationIcon("map-pin")} ${escapeHtml(event.location)}</p>` : ""}
-      ${canceled ? '<p class="team-stream-event-copy">If you added this event individually, remove that copy from your calendar.</p>' :
+      ${canceled || postponed ? '<p class="team-stream-event-copy">If you added this event individually, remove that copy from your calendar.</p>' :
         updated ? '<p class="team-stream-event-copy">If you added this event individually, check for a duplicate after adding the updated event.</p>' : ""}
     </div>
     ${_teamEventRsvpHtml(post, view)}

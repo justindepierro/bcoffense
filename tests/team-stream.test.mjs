@@ -2482,3 +2482,60 @@ test("Bulletin Board share preview uses exact released identities without publis
   assert.equal((await call("coach-a", "", { ...collection, practiceId: walk.id })).status, 422);
   assert.equal(sqlite.prepare("SELECT COUNT(*) AS total FROM team_stream_posts").get().total, 0);
 });
+
+test("postponing, rescheduling and removing events update the scoped calendar and coach follow-up", async (t) => {
+  const { call, sqlite } = await fixture(t);
+  const event = { ...walkthroughEvent, practiceId: null };
+  const post = message({ body: "", event, postToBulletin: false });
+  const position = { id: post.id, seasonId: null, expectedActor: "coach-a", expectedTeamId: "team-a" };
+  const edit = (payload) => call("coach-a", "", { ...position, ...payload });
+  const agenda = async (actor, month) => (await call(actor, `?month=${month}`, null,
+    { "X-BC-Expected-Actor": actor, "X-BC-Expected-Team": "team-a" }, "team-calendar")).body;
+  const originalMonth = event.date.slice(0, 7);
+  const replacement = { ...event, date: "2026-12-12", endDate: "2026-12-12" };
+  const replacementMonth = replacement.date.slice(0, 7);
+  const detail = `?post=${post.id}&calendarDetail=1`;
+
+  assert.equal((await call("coach-a", "", post)).status, 201);
+  const postpone = { action: "event-postpone", editId: crypto.randomUUID(), expectedRevision: 0 };
+  const postponed = await edit(postpone);
+  assert.equal(postponed.body.post.event.status, "postponed");
+  assert.equal((await edit(postpone)).body.appliedRevision, 1);
+  assert.deepEqual((await agenda("coach-a", replacementMonth)).postponed, [{ id: post.id, title: event.title, date: event.date }]);
+  const originalPage = await agenda("player-a", originalMonth);
+  assert.equal(originalPage.postponed, undefined);
+  assert.equal(originalPage.events[0].event.status, "postponed");
+  assert.equal((await call("player-a", "", {
+    postId: post.id, status: "going", eventSequence: 1, expectedRevision: 0, operationId: crypto.randomUUID(),
+    expectedActor: "player-a", expectedTeamId: "team-a", seasonId: null,
+  }, {}, "team-event-rsvp")).body.code, "stream_event_postponed");
+
+  const reschedule = { action: "event-reschedule", editId: crypto.randomUUID(), expectedRevision: 1, event: replacement };
+  assert.equal((await edit({ ...reschedule, event })).status, 422);
+  const rescheduled = await edit(reschedule);
+  assert.equal(rescheduled.body.post.event.status, "scheduled");
+  assert.equal(rescheduled.body.post.event.date, replacement.date);
+  assert.equal((await edit(reschedule)).body.appliedRevision, 2);
+  const [history] = (await agenda("player-a", originalMonth)).events;
+  assert.equal(history.sourceId, post.id);
+  assert.equal(history.event.status, "rescheduled");
+  assert.equal(history.event.date, event.date);
+  assert.equal(history.replacementDate, replacement.date);
+  assert.equal((await agenda("player-a", replacementMonth)).events[0].id, post.id);
+  assert.equal((await agenda("coach-a", replacementMonth)).postponed, undefined);
+
+  const remove = { action: "event-remove", editId: crypto.randomUUID(), expectedRevision: 2 };
+  const receipt = { ok: true, postId: post.id, removed: true, appliedRevision: 3 };
+  assert.deepEqual((await edit(remove)).body, receipt);
+  assert.deepEqual((await edit(remove)).body, receipt);
+  assert.equal((await call("player-a", detail)).status, 404);
+  assert.deepEqual((await agenda("player-a", originalMonth)).events, []);
+  assert.deepEqual((await agenda("player-a", replacementMonth)).events, []);
+
+  const bulletin = message({ body: "Keep this announcement.", event });
+  assert.equal((await call("coach-a", "", bulletin)).status, 201);
+  const detached = await edit({ ...remove, id: bulletin.id, editId: crypto.randomUUID(), expectedRevision: 0 });
+  assert.equal(detached.body.post.body, bulletin.body);
+  assert.equal(detached.body.post.event, undefined);
+  assert.equal(sqlite.prepare("SELECT COUNT(*) AS count FROM team_stream_notification_events WHERE event_key LIKE 'bulletin:correction:%'").get().count, 0);
+});

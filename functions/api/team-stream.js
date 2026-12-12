@@ -7,7 +7,7 @@ import {
   setTeamStreamConversationPreference,
 } from "../_lib/team-stream-conversation-preferences.js";
 import {
-  TEAM_STREAM_POST_ID, TeamStreamError, assertTeamStreamScope, canEditTeamStreamPost, canPublishTeamStream,
+  TEAM_STREAM_POST_ID, TeamStreamError, assertTeamStreamScope, TEAM_STREAM_EVENT_EDIT_ACTIONS, canEditTeamStreamPost, canPublishTeamStream,
   editTeamStreamEvent, editTeamStreamPost, formatTeamStreamPost, isTeamStreamReadRole, isTeamStreamReference, listTeamStreamPosts,
   listWithdrawnTeamStreamPosts,
   normalizeTeamStreamEventEdit, normalizeTeamStreamPost, parseTeamStreamFeedFilter,
@@ -414,7 +414,7 @@ export async function onRequestPost(context) {
     const changeSchedule = body.action === "reschedule" || body.action === "cancel-scheduled";
     const previewShare = body.action === "preview-share";
     const edit = body.action === "edit";
-    const eventEdit = body.action === "event-update" || body.action === "event-cancel";
+    const eventEdit = TEAM_STREAM_EVENT_EDIT_ACTIONS.has(body.action);
     if ((publish || schedule || changeSchedule || previewShare || edit || eventEdit) && !canPublishTeamStream(session)) {
       throw new TeamStreamError("Coach publishing access is required.", 403, "stream_publish_denied");
     }
@@ -443,7 +443,10 @@ export async function onRequestPost(context) {
     const { post, catalog, appliedRevision } = await (publish
       ? publishTeamStreamPost(context.env, session, teamId, scope, input)
       : revise(context.env, session, scope, input));
-    if (post.post_to_bulletin !== 0 && (eventEdit || input.notifyTeam || (publish && input.tags.length))) {
+    if (input.action === "event-remove" && post.withdrawn_at !== null) {
+      return authJson({ ok: true, postId: post.id, removed: true, appliedRevision });
+    }
+    if (post.post_to_bulletin !== 0 && input.action !== "event-remove" && (eventEdit || input.notifyTeam || (publish && input.tags.length))) {
       await scheduleStreamAlerts(context, teamId, post.id);
     }
     const [card] = await loadCards(context, session, scope, [post], streamCatalogReader(context, teamId, scope, catalog), catalog);

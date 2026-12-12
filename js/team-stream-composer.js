@@ -141,6 +141,7 @@ function _streamComposerElements() {
     playReview: document.getElementById("teamStreamComposerPlayReview"),
     poll: document.getElementById("teamStreamComposerPoll"),
     eventAlert: document.getElementById("teamStreamEventAlert"),
+    eventActions: document.getElementById("teamStreamComposerEventActions"),
     eventCancel: document.getElementById("teamStreamComposerCancelEvent"),
     discardDraft: document.getElementById("teamStreamComposerDiscardDraft"),
     search: document.getElementById("teamStreamComposerPlaySearch"),
@@ -335,6 +336,7 @@ function closeTeamStreamComposer({ returnFocus = true } = {}) {
   overlay.removeAttribute("data-calendar-entry");
   overlay.removeAttribute("data-calendar-only");
   if (view.calendarEntry) view.els.attachments.after(view.els.event);
+  view.els.eventActions.hidden = true;
   view.els.eventCancel.hidden = true;
   view.els.eventAlert.hidden = true;
   view.els.discardDraft.hidden = true;
@@ -387,6 +389,11 @@ function _streamComposerWire(view) {
   if (!view.edit) _streamComposerWireAudience(view, options);
   if (view.edit?.eventOnly) {
     view.els.eventCancel.addEventListener("click", () => void _streamComposerConfirmEventCancel(view), options);
+    view.els.eventActions.addEventListener("click", (event) => {
+      const action = event.target.closest("[data-event-edit-action]")?.dataset.eventEditAction;
+      if (action === "event-reschedule") _streamComposerSaveEdit(view, action);
+      if (action === "event-postpone" || action === "event-remove") void _streamComposerConfirmEventChange(view, action);
+    }, options);
   }
   notifyTeam.addEventListener("change", () => {
     if (_streamComposerCanEdit(view)) _streamComposerSave(view, { ...view.record.draft, notifyTeam: notifyTeam.checked });
@@ -436,9 +443,9 @@ function _streamComposerWire(view) {
   }, options);
 }
 
-function _streamComposerCanEdit(view) {
+function _streamComposerCanEdit(view, { allowCanceled = false } = {}) {
   return view && _streamComposerIsOpen(view) && view.key && !view.share && !view.starter && !view.record.pending && !view.waiting &&
-    !view.requests.edit && !view.edit?.conflict && !view.edit?.seasonChanged && !view.edit?.canceled && !view.confirming && !view.copySeasonChanged;
+    !view.requests.edit && !view.edit?.conflict && !view.edit?.seasonChanged && (allowCanceled || !view.edit?.canceled) && !view.confirming && !view.copySeasonChanged;
 }
 
 function _streamComposerWireAudience(view, options) {
@@ -1168,6 +1175,9 @@ async function _streamComposerLoadEdit(view, { replaceDraft = false } = {}) {
     edit.audience = post.audience;
     edit.postToBulletin = post.postToBulletin !== false;
     edit.canceled = edit.eventOnly && post.event.status === "canceled";
+    edit.postponed = edit.eventOnly && post.event.status === "postponed";
+    edit.originalDate = post.event?.date;
+    edit.originalStart = post.event?.startTime;
     const notes = edit.postToBulletin ? {} : { body: post.body || "", bodyFormat: post.bodyFormat || [] };
     const draft = edit.eventOnly ? { ..._streamComposerBlank().draft, ...notes, event: {
       ...post.event, dateOnly: !post.event.startTime,
@@ -1581,7 +1591,7 @@ function _streamComposerRenderControls(view) {
   if (edit || calendarOnly) {
     title = view.waiting ? (cancelPending ? "Canceling…" : "Saving…")
       : pending ? (cancelPending ? "Retry cancellation" : "Retry save")
-        : !edit || edit.eventOnly ? "Save event" : "Save changes";
+        : edit?.postponed ? "Set new date" : !edit || edit.eventOnly ? "Save event" : "Save changes";
   } else if (scheduling) {
     title = view.waiting ? "Scheduling…" : pending ? "Retry schedule" : "Schedule post";
   } else {
@@ -1616,10 +1626,20 @@ function _streamComposerRenderControls(view) {
   requireAcknowledgment.closest("label").hidden = Boolean(calendarOnly);
   requireAcknowledgment.checked = draft.requiresAcknowledgment === true;
   publish.hidden = Boolean(edit?.eventOnly && edit.canceled && !pending);
+  const changedStart = validEvent && (validEvent.date !== edit?.originalDate || validEvent.startTime !== edit?.originalStart);
   publish.disabled = !view.key || Boolean(view.share || view.starter) || view.waiting || Boolean(blockedEdit) || view.confirming || view.copySeasonChanged || (!pending &&
     (!hasContent || (!calendarOnly && view.attachmentPicker.uploads.size > 0) || Boolean((draft.event || view.calendarEntry) && !validEvent) || (!calendarOnly && _streamComposerTagsNeedReview(draft)) ||
       Boolean(review.error) || Boolean(poll.error) || Boolean(scheduling && (!schedule.payload || view.canSchedule === false)) ||
-      !_streamComposerReadAudience(view) || Boolean(edit && edit.baseline === editedContent)));
+      !_streamComposerReadAudience(view) || Boolean(edit && edit.baseline === editedContent) || (edit?.postponed && !changedStart)));
+  const eventActions = view.els.eventActions;
+  eventActions.hidden = !edit?.eventOnly || !edit.hasEvent || Boolean(pending);
+  for (const button of eventActions.querySelectorAll("[data-event-edit-action]")) {
+    const action = button.dataset.eventEditAction;
+    const remove = action === "event-remove";
+    button.hidden = eventActions.hidden || (!remove && (edit?.canceled || edit?.postponed));
+    button.disabled = !_streamComposerCanEdit(view, { allowCanceled: remove }) || (action === "event-reschedule" && !changedStart);
+  }
+  eventActions.querySelector("[data-event-reschedule-hint]").hidden = eventActions.hidden || edit.canceled || edit.postponed || Boolean(changedStart);
   addAnother.hidden = !view.calendarEntry || Boolean(view.eventCopy || pending || !view.key);
   addAnother.disabled = publish.disabled;
   discardDraft.hidden = !view.calendarEntry || Boolean(view.eventCopy) || _streamComposerCalendarDraftState(view.record) !== "draft";
@@ -1629,8 +1649,8 @@ function _streamComposerRenderControls(view) {
   eventAlert.hidden = eventCancel.hidden || staffOnly || edit?.postToBulletin === false;
   if (!eventAlert.hidden) {
     eventAlert.textContent = audience?.kind === "groups"
-      ? "Saving event changes or canceling the event notifies active players in this audience."
-      : "Saving event changes or canceling the event notifies active players.";
+      ? "Updates, cancellations, postponements, and rescheduling notify active players in this audience."
+      : "Updates, cancellations, postponements, and rescheduling notify active players.";
   }
   editRecovery.hidden = !edit || edit.seasonChanged || edit.canceled || Boolean(pending) || !(edit.conflict || edit.loadFailed);
   editRecovery.disabled = editLoading;
@@ -2273,13 +2293,31 @@ async function _streamComposerConfirmEventCancel(view) {
   return false;
 }
 
+async function _streamComposerConfirmEventChange(view, action) {
+  const remove = action === "event-remove";
+  if (!view.edit?.eventOnly || !view.edit.hasEvent || !_streamComposerCanEdit(view, { allowCanceled: remove })) return false;
+  view.confirming = showConfirm(remove
+    ? "The event will disappear from the team calendar without a cancellation notice."
+    : "The original date will show as postponed, with the new date TBA.", {
+    title: remove ? "Remove this event?" : "Postpone this event?", iconName: "calendar",
+    confirmText: remove ? "Remove from calendar" : "Postpone event", cancelText: "Keep event", danger: remove,
+  });
+  _streamComposerRenderControls(view);
+  const confirmed = await view.confirming;
+  view.confirming = null;
+  if (!_streamComposerIsOpen(view)) return false;
+  if (confirmed) return _streamComposerSaveEdit(view, action);
+  _streamComposerRenderControls(view);
+  return false;
+}
+
 function _streamComposerSaveEdit(view, requestedAction = "") {
   if (view.edit.conflict || view.edit.seasonChanged || view.requests.edit || view.waiting || view.confirming) return false;
   const stored = _streamComposerRead(view.key);
   if (stored.pending) {
     view.record = stored;
     view.els.text.value = stored.draft.body;
-    if (requestedAction === "event-cancel" && stored.pending.payload.action !== requestedAction) {
+    if (requestedAction && stored.pending.payload.action !== requestedAction) {
       view.status = "An event update is already waiting for confirmation.";
       _streamComposerRender(view);
       return false;
@@ -2293,12 +2331,16 @@ function _streamComposerSaveEdit(view, requestedAction = "") {
   };
   let payload;
   if (view.edit.eventOnly) {
-    if (view.edit.canceled || !view.edit.hasEvent) return false;
-    if (requestedAction === "event-cancel") payload = { ...scope, action: "event-cancel" };
-    else {
+    if (!view.edit.hasEvent || (view.edit.canceled && requestedAction !== "event-remove")) return false;
+    if (["event-cancel", "event-postpone", "event-remove"].includes(requestedAction)) {
+      payload = { ...scope, action: requestedAction };
+    } else {
       const { payload: event } = _streamComposerReadEvent(draft.event);
       if (!event || view.edit.baseline === _streamComposerEventEditContent(view.edit, draft, event)) return false;
-      payload = { ...scope, action: "event-update", releaseRevision: view.revision, event, ..._streamComposerEventEditNotes(view.edit, draft) };
+      const reschedule = requestedAction === "event-reschedule" || view.edit.postponed;
+      if (reschedule && event.date === view.edit.originalDate && event.startTime === view.edit.originalStart) return false;
+      payload = { ...scope, action: reschedule ? "event-reschedule" : "event-update", releaseRevision: view.revision,
+        event, ..._streamComposerEventEditNotes(view.edit, draft) };
     }
   } else {
     const { payload: playReview, error: reviewError } = _streamComposerReadPlayReview(draft);
@@ -2341,7 +2383,7 @@ async function _streamComposerSendEdit(view, intent) {
   _streamComposerClearMentions(view);
   _streamComposerRender(view);
 
-  let post, rejected, code;
+  let post, removed, rejected, code;
   let error = cancel ? "Cancellation is unconfirmed. Retry to check the result." : "Couldn’t confirm the edit. Retry to use the same save.";
   try {
     const { response, data } = await _streamComposerRequest("/api/team-stream", {
@@ -2350,6 +2392,9 @@ async function _streamComposerSendEdit(view, intent) {
     if (response.ok && data?.ok && data.post?.id === intent.payload.id &&
         data.appliedRevision === intent.payload.expectedRevision + 1 && data.post.revision >= data.appliedRevision) {
       post = data.post;
+    } else if (response.ok && data?.ok && intent.payload.action === "event-remove" &&
+        data.removed === true && data.postId === intent.payload.id && data.appliedRevision === intent.payload.expectedRevision + 1) {
+      removed = true;
     } else if (response.status >= 400 && response.status < 500 && ![408, 429].includes(response.status)) {
       rejected = true;
       code = data?.code;
@@ -2366,7 +2411,7 @@ async function _streamComposerSendEdit(view, intent) {
     _streamComposerIsOpen(active) ? active : null;
   const saved = _streamComposerRead(key);
   const samePending = saved.pending?.id === intent.id;
-  if (post && samePending) _streamComposerClearEdit(key);
+  if ((post || removed) && samePending) _streamComposerClearEdit(key);
   if (rejected && (samePending || editor)) {
     const original = samePending ? saved : editor.record;
     const reviewTags = ["stream_tags_changed", "stream_invalid_tag"].includes(code);
@@ -2376,17 +2421,27 @@ async function _streamComposerSendEdit(view, intent) {
     if (reviewTags && ownerIsCurrent) _teamStreamInvalidateTagDirectory(_teamStreamState());
   }
   if (!ownerIsCurrent) return false;
-  if (post) {
+  if (post || removed) {
     // Return focus to the existing card before it applies the confirmed
     // revision. Its keyed render preserves focus on the replacement action.
     if (editor) closeTeamStreamComposer();
+    if (intent.payload.action === "event-remove") {
+      invalidateTeamCalendarVisibility(_teamStreamOwner(), intent.payload.id);
+      if (removed) teamStreamForgetRemovedEvent(intent.payload.id, seasonId);
+      else teamStreamUpsertPost({ ...post, seasonId });
+      showToast("Event removed from calendar", { type: "success" });
+      return true;
+    }
     const calendarOnly = post.postToBulletin === false;
     if (post.event && typeof teamCalendarEventSaved === "function") {
       teamCalendarEventSaved({ ...post, seasonId }, { selectDate: view.selectDate });
     }
     if (calendarOnly || teamStreamUpsertPost({ ...post, seasonId })) {
       if (editor) _streamComposerFocusEventCard(editor.launchCard);
-      const message = view.edit.eventOnly ? (post.event?.status === "canceled" ? "Event canceled" : "Event updated") : "Post updated";
+      const message = ({
+        "event-cancel": "Event canceled", "event-postpone": "Event postponed", "event-reschedule": "Event rescheduled",
+        "event-update": "Event updated",
+      })[intent.payload.action] || "Post updated";
       showToast(`✓ ${message}`, { type: "success" });
     }
     return true;

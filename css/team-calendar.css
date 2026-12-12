@@ -579,3 +579,24 @@ body:has(:is(#teamCalendarEventDetail, #teamCalendarSubscriptionOverlay).app-lay
     border-inline-start: 1px solid var(--color-border-light);
   }
 }
+
+.team-calendar-follow-up {
+  padding: 0.75rem 1rem;
+  border: 1px solid var(--color-border-light);
+  border-radius: 0.75rem;
+}
+
+.team-calendar-follow-up h4 {
+  margin: 0;
+}
+
+.team-calendar-follow-up ul {
+  list-style: none;
+  margin: 0.25rem 0 0;
+  padding: 0;
+}
+
+.team-calendar-follow-up button {
+  text-align: start;
+  white-space: normal;
+}

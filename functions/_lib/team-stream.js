@@ -172,14 +172,18 @@ function normalizePostEvent(input) {
   return event;
 }
 
+export const TEAM_STREAM_EVENT_EDIT_ACTIONS = new Set([
+  "event-update", "event-cancel", "event-postpone", "event-reschedule", "event-remove",
+]);
+
 export function normalizeTeamStreamEventEdit(input) {
   if (input.poll !== undefined) throw pollIsLocked();
   rejectTeamStreamAudienceEdit(input);
   const identity = { ...normalizePostIdentity(input), ...normalizePostEditIdentity(input) };
   const releaseRevision = normalizePostReleaseRevision(input.releaseRevision);
-  if (input.action === "event-cancel") {
+  if (["event-cancel", "event-postpone", "event-remove"].includes(input.action)) {
     if (input.event != null || input.eventNotes !== undefined) {
-      throw new TeamStreamError("Cancel the event separately from changes to its details.", 400, "stream_invalid_event");
+      throw new TeamStreamError("Change the event status separately from its details.", 400, "stream_invalid_event");
     }
     return { ...identity, action: input.action, releaseRevision, event: null };
   }
@@ -467,9 +471,9 @@ function postAudienceBinds(session) {
   return [Number(session?.role !== "player"), session?.d1UserId || null];
 }
 
-export async function readTeamStreamPost(db, teamId, seasonId, id, session, { includeCalendar = false } = {}) {
+export async function readTeamStreamPost(db, teamId, seasonId, id, session, { includeCalendar = false, includeWithdrawn = false } = {}) {
   const row = await db.prepare(`SELECT * FROM team_stream_posts
-    WHERE team_id = ? AND season_id IS ? AND id = ? AND withdrawn_at IS NULL
+    WHERE team_id = ? AND season_id IS ? AND id = ? ${includeWithdrawn ? "" : "AND withdrawn_at IS NULL"}
       ${includeCalendar ? "" : "AND post_to_bulletin = 1"} AND ${POST_AUDIENCE_FILTER}`)
     .bind(teamId, seasonId, id, ...postAudienceBinds(session)).first();
   return row ? decodePost(row) : null;
@@ -486,7 +490,7 @@ const FEED_FILTER_SQL = {
   questions: `AND EXISTS (SELECT 1 FROM team_stream_messages message
     WHERE message.team_id = post.team_id AND message.post_id = post.id AND message.parent_id IS NULL
       AND message.kind = 'question' AND message.moderation_status = 'approved')`,
-  upcoming: `AND post.event_json IS NOT NULL AND json_extract(post.event_json, '$.status') IS NOT 'canceled'
+  upcoming: `AND post.event_json IS NOT NULL AND COALESCE(json_extract(post.event_json, '$.status'), 'scheduled') = 'scheduled'
     AND CASE WHEN ${EVENT_TIME_SQL} = ''
       THEN COALESCE(NULLIF(json_extract(post.event_json, '$.details.endDate'), ''), ${EVENT_DATE_SQL}) >= ?
       ELSE COALESCE(json_extract(post.event_json, '$.endsAt'), json_extract(post.event_json, '$.startsAt')) > ? END`,
@@ -778,9 +782,9 @@ async function findPostEditReceipt(db, teamId, postId, editId) {
     WHERE team_id = ? AND post_id = ? AND operation_id = ?`).bind(teamId, postId, editId).first();
 }
 
-async function readPostEditTarget(db, session, scope, input, { includeCalendar = false } = {}) {
+async function readPostEditTarget(db, session, scope, input, { includeCalendar = false, includeWithdrawn = false } = {}) {
   if (scope.seasonId !== input.seasonId) throw seasonAdvanced();
-  const original = await readTeamStreamPost(db, session.teamId, scope.seasonId, input.id, session, { includeCalendar });
+  const original = await readTeamStreamPost(db, session.teamId, scope.seasonId, input.id, session, { includeCalendar, includeWithdrawn });
   if (!original) throw postEditUnavailable();
   if (!canEditTeamStreamPost(session, original)) {
     throw new TeamStreamError("Only the author can edit this Bulletin Board post.", 403, "stream_edit_denied");
@@ -788,9 +792,9 @@ async function readPostEditTarget(db, session, scope, input, { includeCalendar =
   return original;
 }
 
-async function replayPostEdit(db, teamId, scope, id, receipt, { includeCalendar = false } = {}) {
+async function replayPostEdit(db, teamId, scope, id, receipt, { includeCalendar = false, includeWithdrawn = false } = {}) {
   await assertTeamStreamScope(db, teamId, scope, false);
-  const post = await readTeamStreamPost(db, teamId, scope.seasonId, id, null, { includeCalendar });
+  const post = await readTeamStreamPost(db, teamId, scope.seasonId, id, null, { includeCalendar, includeWithdrawn });
   if (!post) throw postEditUnavailable();
   return { post, catalog: null, appliedRevision: receipt.revision };
 }
@@ -801,11 +805,11 @@ function postEditFenceBinds(session, scope, input, original, validateRelease) {
     scope.releaseRevision, teamId, ...teamStreamPublisherFenceBinds(session)];
 }
 
-async function postEditAfterWriteMiss(db, teamId, scope, input, validateRelease, replay, { includeCalendar = false } = {}) {
+async function postEditAfterWriteMiss(db, teamId, scope, input, validateRelease, replay, { includeCalendar = false, includeWithdrawn = false } = {}) {
   await assertTeamStreamScope(db, teamId, scope, false);
   const concurrent = await findPostEditReceipt(db, teamId, input.id, input.editId);
   if (concurrent) return replay(concurrent);
-  const latest = await readTeamStreamPost(db, teamId, scope.seasonId, input.id, null, { includeCalendar });
+  const latest = await readTeamStreamPost(db, teamId, scope.seasonId, input.id, null, { includeCalendar, includeWithdrawn });
   if (!latest) throw postEditUnavailable();
   if (latest.revision !== input.expectedRevision) throw editConflict();
   if (validateRelease) await assertTeamStreamScope(db, teamId, scope, true);
@@ -935,9 +939,9 @@ export async function editTeamStreamPost(env, session, scope, input) {
 export async function editTeamStreamEvent(env, session, scope, input) {
   const { teamId } = session;
   const { DB: db } = env;
-  const calendarScope = { includeCalendar: true };
+  const remove = input.action === "event-remove";
+  const calendarScope = { includeCalendar: true, includeWithdrawn: remove };
   const original = await readPostEditTarget(db, session, scope, input, calendarScope);
-  if (!original.event) throw new TeamStreamError("This Bulletin Board post has no event to change.", 422, "stream_event_required");
   const { eventNotes } = input;
   if (eventNotes && original.post_to_bulletin !== 0) {
     throw new TeamStreamError("Edit the Bulletin Board post to change these instructions.", 400, "stream_invalid_event");
@@ -951,12 +955,26 @@ export async function editTeamStreamEvent(env, session, scope, input) {
   };
   const receipt = await findPostEditReceipt(db, teamId, input.id, input.editId);
   if (receipt) return replay(receipt);
+  if (original.withdrawn_at !== null) throw postEditUnavailable();
   if (original.revision !== input.expectedRevision) throw editConflict();
+  if (!original.event) throw new TeamStreamError("This Bulletin Board post has no event to change.", 422, "stream_event_required");
   const { sequence, status } = teamStreamEventLifecycle(original.event);
-  if (status === "canceled") throw new TeamStreamError("This event has already been canceled.", 409, "stream_event_canceled");
+  if (!remove && status === "canceled") {
+    throw new TeamStreamError("This event has already been canceled.", 409, "stream_event_canceled");
+  }
 
   const cancel = input.action === "event-cancel";
-  const detailsChanged = cancel || !sameEvent(original.event, input.event);
+  const postpone = input.action === "event-postpone";
+  const reschedule = input.action === "event-reschedule";
+  const changedStart = input.event && (input.event.details.date !== original.event.details.date ||
+    input.event.details.startTime !== original.event.details.startTime);
+  if ((reschedule && !changedStart) || (status === "postponed" && input.event && !reschedule)) {
+    throw new TeamStreamError("Choose a different date or start time to reschedule.", 422, "stream_invalid_event");
+  }
+  if (postpone && status === "postponed") {
+    throw new TeamStreamError("This event is already postponed.", 409, "stream_invalid_event");
+  }
+  const detailsChanged = cancel || postpone || reschedule || !sameEvent(original.event, input.event);
   const practiceId = input.event?.details.practiceId;
   const validateRelease = Boolean(practiceId && practiceId !== original.event.details.practiceId);
   let catalog = null;
@@ -967,20 +985,36 @@ export async function editTeamStreamEvent(env, session, scope, input) {
   }
 
   const now = Math.floor(Date.now() / 1000);
-  const event = detailsChanged ? { ...(input.event ?? original.event),
+  const history = original.event.history ?? [];
+  if (reschedule) {
+    const digest = await sha256Hex(JSON.stringify([original.id, input.editId]));
+    const id = `${digest.slice(0, 8)}-${digest.slice(8, 12)}-${digest.slice(12, 16)}-${digest.slice(16, 20)}-${digest.slice(20, 32)}`;
+    const { details, startsAt, endsAt } = original.event;
+    history.push({ id, details, startsAt, endsAt, sequence: sequence + 1, status: "rescheduled", changedAt: now });
+  }
+  const keepPost = original.post_to_bulletin !== 0 && Boolean(original.body.trim() || original.playIds.length ||
+    original.tutorials.length || original.attachments.length || original.playReview || original.poll);
+  const withdraw = remove && !keepPost;
+  const event = remove && !withdraw ? null : remove || !detailsChanged ? original.event : { ...(input.event ?? original.event),
+    ...(history.length ? { history } : {}),
     initialDetails: original.event.initialDetails ?? original.event.details,
-    sequence: sequence + 1, status: cancel ? "canceled" : "scheduled", changedAt: now } : original.event;
-  const { storedBody, eventJson } = postBodyStorage({ ...original, body: eventNotes?.body ?? original.body, event });
+    sequence: sequence + 1, status: cancel ? "canceled" : postpone ? "postponed" : "scheduled", changedAt: now };
+  const { storedBody, eventJson, tutorialOnly, attachmentOnly, reviewJson, pollJson } = postBodyStorage({
+    ...original, body: eventNotes?.body ?? original.body, event,
+  });
   const bodyFormatJson = !eventNotes ? original.body_format_json
     : eventNotes.bodyFormat.length ? JSON.stringify(eventNotes.bodyFormat) : null;
   const publishDigest = original.publish_digest || await publishPostDigest(
     { ...original, tags: JSON.parse(original.tags_json || "[]") }, Boolean(original.notify_team));
   const changed = await db.prepare(`UPDATE team_stream_posts
     SET body = ?, body_format_json = ?, event_json = ?, edited_at = ?, revision = revision + 1,
-        edit_operation_id = ?, edit_digest = ?, edit_notify_team = ?, publish_digest = ?
+        edit_operation_id = ?, edit_digest = ?, edit_notify_team = ?, publish_digest = ?,
+        withdrawn_at = CASE WHEN ? THEN ? ELSE withdrawn_at END, visibility_revision = visibility_revision + ?,
+        tutorial_only = ?, attachment_only = ?, play_review_json = ?, poll_json = ?
     WHERE ${POST_EDIT_FENCE} RETURNING *`)
     .bind(storedBody, bodyFormatJson, eventJson, now, input.editId, inputDigest,
-      Number(detailsChanged && original.post_to_bulletin !== 0), publishDigest,
+      Number(!remove && detailsChanged && original.post_to_bulletin !== 0), publishDigest,
+      Number(withdraw), now, Number(withdraw), Number(tutorialOnly), Number(attachmentOnly), reviewJson, pollJson,
       ...postEditFenceBinds(session, scope, input, original, validateRelease)).first();
   if (changed) return { post: decodePost(changed), catalog, appliedRevision: changed.revision };
 
@@ -1012,6 +1046,9 @@ export function formatTeamStreamPost(post, catalog, session, tutorialRows) {
     ...(post.requiresAcknowledgment ? { requiresAcknowledgment: true } : {}),
     ...(post.playReview ? { playReview: formatTeamStreamPlayReview(post.playReview, catalog, playLabel) } : {}),
     ...(event ? { event: { ...event, ...teamStreamEventLifecycle(post.event),
+      ...(post.event.history?.length ? { previousDates: post.event.history.map(({ details }) => ({
+        date: details.date, startTime: details.startTime,
+      })) } : {}),
       ...(event.practiceId ? { practiceAvailable: catalog.practices.has(event.practiceId) } : {}) } } : {}),
     ...(post.tutorials.length ? { tutorials: formatTeamStreamTutorials(post.tutorials, catalog, tutorialRows) } : {}),
     tags: publicTeamStreamTags(post.tags_json),

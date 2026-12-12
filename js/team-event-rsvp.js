@@ -11,7 +11,7 @@ let _teamEventRsvp = null;
 function _teamEventRsvpHtml(post, view) {
   if (!post.event || post.pending || post.audience?.kind === "staff") return "";
   const { role } = getCurrentAuthUser() || {};
-  if (role === "player" && post.rsvp && post.event.status !== "canceled") {
+  if (role === "player" && post.rsvp && !["canceled", "postponed"].includes(post.event.status)) {
     const selected = post.rsvp.needsConfirmation ? null : post.rsvp.status;
     return `<div class="team-event-rsvp" data-team-event-rsvp="${escapeAttr(post.id)}" data-team-event-rsvp-view="${escapeAttr(view)}">
       <div class="team-event-rsvp-choices" role="group" aria-label="RSVP">
@@ -139,7 +139,7 @@ function _teamEventRsvpRender(stream = _teamStream) {
   for (const block of document.querySelectorAll("[data-team-event-rsvp]")) {
     if (!block.querySelector("[data-event-rsvp-status]")) continue;
     const post = _teamEventRsvpPost(stream, block.dataset.teamEventRsvp);
-    if (!post?.rsvp || post.pending || post.event?.status === "canceled") continue;
+    if (!post?.rsvp || post.pending || ["canceled", "postponed"].includes(post.event?.status)) continue;
     _teamEventRsvpPaint(block, _teamEventRsvpResponse(context, post));
   }
 }
@@ -270,9 +270,9 @@ async function _teamEventRsvpSend(context, response) {
     if (rejected) {
       _teamEventRsvpForget(response);
       response.message = error.message;
-      response.needsRefresh = ["stream_event_changed", "stream_rsvp_conflict", "stream_event_canceled",
+      response.needsRefresh = ["stream_event_changed", "stream_rsvp_conflict", "stream_event_canceled", "stream_event_postponed",
         "stream_season_changed", "stream_account_changed", "stream_post_unavailable"].includes(error.code);
-      if (["stream_event_changed", "stream_event_canceled", "stream_season_changed", "stream_post_unavailable"].includes(error.code)) {
+      if (["stream_event_changed", "stream_event_canceled", "stream_event_postponed", "stream_season_changed", "stream_post_unavailable"].includes(error.code)) {
         _teamEventRsvpRefreshEvent(response.postId);
       }
     } else response.message = "Couldn’t confirm your RSVP. Retry to send the same response.";
@@ -438,7 +438,7 @@ function handleTeamEventRsvp(button) {
     _teamEventRsvpOpenRoster(context, post, button);
     return;
   }
-  if (context.role !== "player" || !post.rsvp || post.event.status === "canceled") return;
+  if (context.role !== "player" || !post.rsvp || ["canceled", "postponed"].includes(post.event.status)) return;
   const response = _teamEventRsvpResponse(context, post);
   if (button.hasAttribute("data-event-rsvp-retry")) {
     if (response.pending) void _teamEventRsvpSend(context, response);

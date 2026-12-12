@@ -106,6 +106,9 @@ export async function readPlayerEventRsvpCards(db, session, posts) {
 }
 
 function assertRsvpCurrent(row, input) {
+  if (row.eventStatus === "postponed") {
+    throw new TeamStreamError("This event is postponed. RSVP when the new date is announced.", 409, "stream_event_postponed");
+  }
   if (row.eventStatus === "canceled") {
     throw new TeamStreamError("This event has been canceled.", 409, "stream_event_canceled");
   }

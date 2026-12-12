@@ -9,7 +9,7 @@ export const TEAM_STREAM_REMINDER_CURRENT_TARGET = `
   AND json_extract(post.audience_json, '$.kind') IS NOT 'staff'
   AND (
     (reminder.kind IN ('event', 'rsvp') AND post.event_json IS NOT NULL
-      AND COALESCE(json_extract(post.event_json, '$.status'), 'scheduled') <> 'canceled'
+      AND COALESCE(json_extract(post.event_json, '$.status'), 'scheduled') = 'scheduled'
       AND COALESCE(json_extract(post.event_json, '$.sequence'), 0) = reminder.target_revision)
     OR (reminder.kind = 'review'
       AND json_extract(post.play_review_json, '$.version') = reminder.target_revision

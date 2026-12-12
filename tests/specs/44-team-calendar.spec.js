@@ -1546,3 +1546,74 @@ test("desktop Calendar keeps focus during month and agenda refresh", async ({ pa
   await assertNoHorizontalOverflow(page);
   await page.screenshot({ path: testInfo.outputPath("calendar-agenda-refresh.png"), animations: "disabled", scale: "css" });
 });
+
+test("calendar staff can postpone an event, set its new date, and remove it", async ({ page }) => {
+  test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Uses loopback workspace fixtures.");
+  const identity = { username: "coach", role: "coach", label: "Coach", teamId: "calendar-team", d1UserId: "calendar-coach" };
+  const scope = { ok: true, seasonId: SEASON, canPublish: true };
+  let post = { ...PUBLISHED, revision: 0, canEdit: true, postToBulletin: false };
+  let history;
+  const writes = [];
+  await page.clock.setFixedTime(new Date("2026-12-08T15:00:00Z"));
+  await page.route("**/auth/me", (route) => route.fulfill({ json: { authenticated: true, user: identity } }));
+  await page.route(/\/api\/team-calendar(?:\?|$)/, (route) => {
+    const month = new URL(route.request().url()).searchParams.get("month");
+    const events = [post, history].filter((item) => item?.event.date.startsWith(month));
+    const postponed = post?.event.status === "postponed" ? [{ id: post.id, title: post.event.title, date: post.event.date }] : [];
+    return route.fulfill({ json: { ...scope, month, events, postponed } });
+  });
+  await page.route(/\/api\/team-stream(?:\?|$)/, (route) => {
+    const request = route.request();
+    const query = new URL(request.url()).searchParams;
+    if (request.method() !== "POST") {
+      if (query.has("post")) return route.fulfill(post ? { json: { ...scope, post, editTags: [] } } : { status: 404, json: { ok: false } });
+      return route.fulfill({ json: { ...scope, posts: [], releaseRevision: null, plays: [], practices: [] } });
+    }
+    const { action, event, expectedRevision } = request.postDataJSON();
+    expect(expectedRevision).toBe(post.revision);
+    writes.push(action);
+    const appliedRevision = post.revision + 1;
+    if (action === "event-remove") {
+      post = history = null;
+      return route.fulfill({ json: { ok: true, removed: true, postId: PUBLISHED.id, appliedRevision } });
+    }
+    if (action === "event-reschedule") {
+      history = { id: SECOND_EVENT.id, sourceId: post.id, replacementDate: event.date,
+        event: { ...post.event, status: "rescheduled" } };
+    }
+    post = { ...post, revision: appliedRevision, event: { ...(event || post.event),
+      status: action === "event-postpone" ? "postponed" : "scheduled", sequence: appliedRevision } };
+    return route.fulfill({ json: { ...scope, post, appliedRevision } });
+  });
+
+  await login(page, { role: "coach" });
+  await dismissFirstUse(page);
+  await goToTab(page, "dashboard");
+  const calendar = page.getByRole("region", { name: "Team calendar", exact: true });
+  const row = calendar.getByRole("button", { name: `Open ${PUBLISHED.event.title} event details`, exact: true });
+  const details = page.getByRole("dialog", { name: "Event details", exact: true });
+  const editor = page.getByRole("dialog", { name: "Edit event", exact: true });
+  await row.click();
+  await details.getByRole("button", { name: "Edit event", exact: true }).click();
+  await editor.getByRole("button", { name: "Postpone · date TBA", exact: true }).click();
+  await page.getByRole("dialog", { name: "Postpone this event?" }).getByRole("button", { name: "Postpone event" }).click();
+  await expect(details.getByText("Postponed · date TBA")).toBeVisible();
+  await details.getByRole("button", { name: "Close event details" }).click();
+  const followUp = calendar.getByRole("region", { name: "Postponed events need a new date" });
+  await followUp.getByRole("button", { name: /Saturday walkthrough/ }).click();
+  await details.getByRole("button", { name: "Set new date", exact: true }).click();
+  const save = editor.getByRole("button", { name: "Set new date", exact: true });
+  await expect(save).toBeDisabled();
+  await editor.getByLabel("Event date", { exact: true }).fill("2026-12-16");
+  await save.click();
+  await expect(editor).toBeHidden();
+  await details.getByRole("button", { name: "Close event details" }).click();
+  await expect(followUp).toBeHidden();
+  await expect(row.filter({ hasText: "Canceled · rescheduled to" })).toBeVisible();
+  await row.filter({ hasText: "Updated" }).click();
+  await details.getByRole("button", { name: "Edit event", exact: true }).click();
+  await editor.getByRole("button", { name: "Remove from calendar", exact: true }).click();
+  await page.getByRole("dialog", { name: "Remove this event?" }).getByRole("button", { name: "Remove from calendar" }).click();
+  await expect(row).toHaveCount(0);
+  expect(writes).toEqual(["event-postpone", "event-reschedule", "event-remove"]);
+});

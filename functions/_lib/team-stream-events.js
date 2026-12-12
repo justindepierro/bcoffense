@@ -197,11 +197,11 @@ async function calendarEventLines(post, link) {
     `UID:${uid}@bcoffense.com`,
     `DTSTAMP:${calendarTimestamp((changedAt ?? post.created_at) * 1000)}`,
     `SEQUENCE:${sequence}`,
-    `STATUS:${status === "canceled" ? "CANCELLED" : "CONFIRMED"}`,
+    `STATUS:${status === "postponed" ? "TENTATIVE" : status === "scheduled" ? "CONFIRMED" : "CANCELLED"}`,
     ...(changedAt === null ? [] : [`LAST-MODIFIED:${calendarTimestamp(changedAt * 1000)}`]),
     `DTSTART${dateType}:${calendarDate(startsAt, allDay)}`,
     ...(endsAt === null ? [] : [`DTEND${dateType}:${calendarDate(endsAt, allDay)}`]),
-    `SUMMARY:${calendarText(details.title)}`,
+    `SUMMARY:${calendarText(status === "postponed" ? `POSTPONED · ${details.title} (Date TBA)` : details.title)}`,
     ...(details.location ? [`LOCATION:${calendarText(details.location)}`] : []),
     `DESCRIPTION:${calendarText(link)}`,
     `URL:${link}`,
@@ -226,6 +226,7 @@ export async function teamStreamCalendarResponse(post, request, provider) {
   if (provider === "google") {
     const { details, startsAt, endsAt } = post.event;
     if (post.event.status === "canceled") throw new TeamStreamError("This event has been canceled.", 410, "stream_event_canceled");
+    if (post.event.status === "postponed") throw new TeamStreamError("This event is postponed. The new date is TBA.", 409, "stream_event_postponed");
     const allDay = !details.startTime;
     const url = new URL("https://calendar.google.com/calendar/render");
     url.searchParams.set("action", "TEMPLATE");
@@ -257,7 +258,11 @@ export async function teamStreamCalendarFeedResponse(posts, request) {
   const filename = "bcoffense-team-calendar.ics";
   if (request.method === "HEAD") return calendarFileResponse(null, filename, headers);
 
-  const events = await Promise.all(posts.map((post) => calendarEventLines(post, calendarEventLink(post, request))));
+  const events = await Promise.all(posts.flatMap((post) => {
+    const link = calendarEventLink(post, request);
+    return [calendarEventLines(post, link), ...(post.event.history ?? []).map((event) =>
+      calendarEventLines({ ...post, id: event.id, event }, link))];
+  }));
   // A calendar needs at least one component even when there are no events yet.
   const components = events.length ? events.flat() : [
     "BEGIN:VTIMEZONE",

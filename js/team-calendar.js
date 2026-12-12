@@ -49,6 +49,10 @@ function _teamCalendarSection(home) {
         <button type="button" class="btn btn-primary" data-team-calendar-action="add" hidden>${communicationIcon("plus")} <span>Add event</span></button>
       </div>
     </header>
+    <section class="team-calendar-follow-up" data-team-calendar-follow-up aria-labelledby="teamCalendarFollowUpTitle" hidden>
+      <h4 id="teamCalendarFollowUpTitle">Postponed events need a new date</h4>
+      <ul data-team-calendar-postponed></ul>
+    </section>
     <div class="team-calendar-copy" data-team-calendar-clipboard hidden>
       <p class="team-calendar-status" data-team-calendar-copy-status role="status" tabindex="-1"></p>
       <div class="team-calendar-copy-actions">
@@ -121,6 +125,8 @@ function resetTeamCalendar() {
     section.querySelector("[data-team-calendar-grid]").replaceChildren();
     section.querySelector("[data-team-calendar-events]").replaceChildren();
     section.querySelector("[data-team-calendar-clipboard]").hidden = true;
+    section.querySelector("[data-team-calendar-postponed]").replaceChildren();
+    section.querySelector("[data-team-calendar-follow-up]").hidden = true;
   }
 }
 
@@ -137,6 +143,7 @@ function _teamCalendarClearMonth(state) {
 }
 
 function _teamCalendarClearScopedEvents(state) {
+  state.postponed = [];
   state.pending.clear();
   state.accepted.clear();
   state.sequences.clear();
@@ -153,7 +160,7 @@ function renderTeamCalendar(stream, home, canCompose) {
     _teamCalendar = {
       owner: stream.owner, section, month: _teamCalendarToday().slice(0, 7), selectedDay: "", focusDay: "", agendaExpanded: false,
       events: new Map(), pending: new Map(), accepted: new Map(), checkedAt: 0, checked: false, error: "",
-      sequences: new Map(),
+      sequences: new Map(), postponed: [],
       loadedPages: 0, failedCursor: "", nextCursor: null, request: null, season: undefined, responseSeason: undefined, scopeBlocked: false,
       canCompose: false, copied: null, copyRequest: null, copyError: "",
     };
@@ -171,6 +178,7 @@ function renderTeamCalendar(stream, home, canCompose) {
     state.season = stream.seasonId;
     if (state.responseSeason !== undefined && state.responseSeason !== state.season) {
       _teamCalendarClearMonth(state);
+      state.postponed = [];
       state.pending.clear();
       state.accepted.clear();
       state.sequences.clear();
@@ -209,6 +217,7 @@ function invalidateTeamCalendarVisibility(owner, id) {
   const state = _teamCalendar;
   if (!state || state.owner !== owner) return;
   if (_teamCalendarDetail?.id === id) closeTeamCalendarEvent();
+  state.postponed = state.postponed.filter((item) => item.id !== id);
   state.pending.delete(id);
   state.accepted.delete(id);
   state.sequences.delete(id);
@@ -296,6 +305,7 @@ async function _teamCalendarLoad(state, after = "", trigger = null) {
   let seasonId = previousSeason;
   let cursor = after;
   let retryCursor = after;
+  let postponed;
   try {
     do {
       const data = await _teamCalendarReadPage(state.owner, month, cursor, controller);
@@ -309,6 +319,7 @@ async function _teamCalendarLoad(state, after = "", trigger = null) {
       }
       if (seasonId !== data.seasonId) pageLimit = 1;
       seasonId = data.seasonId;
+      if (!cursor) postponed = Array.isArray(data.postponed) ? data.postponed : [];
       cursor = data.nextCursor || null;
       loadedPages += 1;
       for (const item of data.events) events.set(item.id, item);
@@ -316,6 +327,7 @@ async function _teamCalendarLoad(state, after = "", trigger = null) {
 
     if (previousSeason !== undefined && previousSeason !== seasonId) _teamCalendarClearScopedEvents(state);
     state.responseSeason = seasonId;
+    if (postponed) state.postponed = postponed;
     state.scopeBlocked = false;
     state.nextCursor = cursor;
     if (after) {
@@ -388,6 +400,8 @@ function teamCalendarEventSaved(post, { selectDate = false, copiedFrom } = {}) {
     return;
   }
   const { id, event, postToBulletin, audience } = post;
+  state.postponed = state.postponed.filter((item) => item.id !== id);
+  if (event.status === "postponed") state.postponed.push({ id, title: event.title, date: event.date });
   if (copiedFrom && state.copied?.id === copiedFrom) state.copied.lastSavedDate = event.date;
   state.accepted.set(id, { id, event, postToBulletin, audience });
   state.sequences.set(id, event.sequence || 0);
@@ -778,15 +792,17 @@ function _teamCalendarGrid(state, events) {
     const number = index + 1;
     const date = `${state.month}-${String(number).padStart(2, "0")}`;
     const onDay = events.filter(({ event }) => _teamCalendarAt(date, event));
-    const scheduled = onDay.filter(({ event }) => event.status !== "canceled");
+    const scheduled = onDay.filter(({ event }) => !["canceled", "rescheduled", "postponed"].includes(event.status));
     const count = scheduled.length;
-    const canceled = onDay.length - count;
+    const postponed = onDay.filter(({ event }) => event.status === "postponed").length;
+    const canceled = onDay.length - count - postponed;
     const label = [TEAM_CALENDAR_DATE_TOOLS.day.format(_teamCalendarDate(date)),
       count ? `${count} ${count === 1 ? "event" : "events"}` : "",
+      postponed ? `${postponed} postponed` : "",
       canceled ? `${canceled} canceled ${canceled === 1 ? "event" : "events"}` : ""].filter(Boolean).join(", ");
     const markers = count > 1 ? `<span class="team-calendar-day-count">${count > 9 ? "9+" : count}</span>` :
       count === 1 ? `<span class="team-calendar-dot" data-team-calendar-kind="${_teamCalendarEventKind(scheduled[0].event)}"></span>` :
-      canceled ? '<span class="team-calendar-dot is-canceled"></span>' : "";
+      canceled || postponed ? '<span class="team-calendar-dot is-canceled"></span>' : "";
     return `<button type="button" class="team-calendar-day" data-team-calendar-day="${date}" tabindex="${date === focusDay ? 0 : -1}"
       aria-label="${escapeAttr(label)}" aria-pressed="${date === state.selectedDay}"${date === today ? ' aria-current="date"' : ""}>
       <span>${number}</span>${markers ? `<span class="team-calendar-markers" aria-hidden="true">${markers}</span>` : ""}</button>`;
@@ -803,11 +819,13 @@ function _teamCalendarEventTime(event) {
   return `${start}${end}${zone ? ` <span>${escapeHtml(zone)}</span>` : ""}`;
 }
 
-function _teamCalendarEventHtml({ id, event, pending, postToBulletin }, dayId, canCopy, copying, canCompose) {
+function _teamCalendarEventHtml({ id, event, pending, postToBulletin, sourceId, replacementDate }, dayId, canCopy, copying, canCompose) {
   const kind = _teamCalendarEventKind(event);
   const label = TEAM_STREAM_EVENT_LABELS[kind] || "Event";
-  const canceled = event.status === "canceled";
-  const status = canceled ? "Canceled" : event.sequence > 0 ? "Updated" : "";
+  const postponed = event.status === "postponed";
+  const canceled = event.status === "canceled" || Boolean(sourceId);
+  const status = sourceId ? `Canceled · rescheduled to ${TEAM_CALENDAR_DATE_TOOLS.agendaDay.format(_teamCalendarDate(replacementDate))}`
+    : postponed ? "Date TBA" : canceled ? "Canceled" : event.sequence > 0 ? "Updated" : "";
   const calendarOnly = postToBulletin === false;
   const when = _teamCalendarEventTime(event);
   const kindId = `teamCalendarKind-${escapeAttr(id)}`;
@@ -815,7 +833,7 @@ function _teamCalendarEventHtml({ id, event, pending, postToBulletin }, dayId, c
   const placeId = `teamCalendarPlace-${escapeAttr(id)}`;
   const visibilityId = calendarOnly && canCompose ? `teamCalendarVisibility-${escapeAttr(id)}` : "";
   const description = [dayId, kindId, when && whenId, event.location && placeId, visibilityId].filter(Boolean).join(" ");
-  const summary = `<strong class="team-calendar-event-title">${escapeHtml(event.title)}</strong>
+  const summary = `<strong class="team-calendar-event-title">${postponed ? "POSTPONED · " : ""}${escapeHtml(event.title)}</strong>
     ${when ? `<span class="team-calendar-event-when" id="${whenId}">${communicationIcon(event.startTime ? "clock" : "calendar")} ${when}</span>` : ""}
     <span class="team-calendar-event-meta"><span class="team-calendar-kind" id="${kindId}">${communicationIcon(TEAM_STREAM_EVENT_ICONS[kind] || "calendar")} ${label}${status ? ` · ${status}` : ""}</span>
     ${event.location ? `<span aria-hidden="true"> · </span><span id="${placeId}">${escapeHtml(event.location)}</span>` : ""}
@@ -826,7 +844,7 @@ function _teamCalendarEventHtml({ id, event, pending, postToBulletin }, dayId, c
   return `<li class="team-calendar-event-row${canceled ? " is-canceled" : ""}" data-team-calendar-kind="${kind}">${pending ? `<div class="team-calendar-event">${summary}<span class="team-calendar-pending" role="status">${pendingText}</span></div>` :
     `<button type="button" class="team-calendar-event" data-team-calendar-post="${escapeAttr(id)}" aria-haspopup="dialog"
       aria-label="Open ${escapeAttr(event.title)} event details" aria-describedby="${description}">${summary}<span class="team-calendar-event-arrow" aria-hidden="true">${communicationIcon("chevron-right")}</span></button>
-      ${canCopy ? `<button type="button" class="btn btn-ghost team-calendar-copy-event" data-team-calendar-copy-event="${escapeAttr(id)}"
+      ${canCopy && !sourceId ? `<button type="button" class="btn btn-ghost team-calendar-copy-event" data-team-calendar-copy-event="${escapeAttr(id)}"
         aria-label="Copy ${escapeAttr(event.title)}" aria-disabled="${copying}">${communicationIcon("copy")} Copy</button>` : ""}`}</li>`;
 }
 
@@ -1025,6 +1043,13 @@ function _teamCalendarRender(state) {
     return true;
   };
   setText("[data-team-calendar-month]", monthLabel);
+  const followUp = section.querySelector("[data-team-calendar-follow-up]");
+  followUp.hidden = getCurrentAuthUser()?.role === "player" || state.scopeBlocked || !state.postponed.length;
+  const postponedList = followUp.querySelector("[data-team-calendar-postponed]");
+  setHtml(postponedList, "postponedHtml", followUp.hidden ? "" : state.postponed.map(({ id, title, date }) =>
+    `<li><button type="button" class="btn btn-ghost" data-team-calendar-post="${escapeAttr(id)}" aria-haspopup="dialog">
+      ${escapeHtml(title)} · ${escapeHtml(TEAM_CALENDAR_DATE_TOOLS.agendaDay.format(_teamCalendarDate(date)))} · Date TBA
+    </button></li>`).join(""));
   if (setHtml(grid, "gridHtml", _teamCalendarGrid(state, events)) && focused) {
     grid.querySelector(`[data-team-calendar-day="${focused}"]`)?.focus({ preventScroll: true });
   }
@@ -1144,7 +1169,7 @@ function _teamCalendarClick(event) {
       scrollElementWithinPanel(state.section.querySelector(".team-calendar-agenda"), { behavior: "auto", block: "start" });
     }
   } else if (teamCalendarPost) {
-    _teamCalendarOpenDetail(state, teamCalendarPost, button);
+    _teamCalendarOpenDetail(state, state.events.get(teamCalendarPost)?.sourceId || teamCalendarPost, button);
   } else if (teamCalendarCopyEvent) {
     void _teamCalendarCopyEvent(state, teamCalendarCopyEvent);
   } else if (teamCalendarAction === "add") {

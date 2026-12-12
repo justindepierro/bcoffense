@@ -751,3 +751,12 @@ body:has(.team-stream-composer-overlay.app-layer-active) .workspace-sync-dock {
     padding-inline: var(--space-sm);
   }
 }
+
+#teamStreamComposerEventActions {
+  margin-top: 0.75rem;
+}
+
+#teamStreamComposerEventActions p {
+  flex-basis: 100%;
+  margin: 0;
+}

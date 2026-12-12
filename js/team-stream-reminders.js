@@ -9,7 +9,7 @@ let _teamStreamReminderView = null;
 function canManageTeamStreamReminders(post) {
   return Boolean(post && !post.pending && post.audience?.kind !== "staff" &&
     (post.canEdit === true || Number.isSafeInteger(post.visibilityRevision)) &&
-    (post.playReview || (post.event && post.event.status !== "canceled")) &&
+    (post.playReview || (post.event && !["canceled", "postponed"].includes(post.event.status))) &&
     typeof canPublishTeamStream === "function" && canPublishTeamStream());
 }
 
