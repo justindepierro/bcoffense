@@ -217,3 +217,193 @@ test("Smart Builder Board reports a refused save and retries the same top picks 
   await expect(page.locator(".toast.show")).toContainText("No top picks added");
   expect(await saved()).toEqual(expected);
 });
+
+const smartOpeningCalls = ["Alpha Audit Opener", "Zulu Audit Opener"];
+
+async function openSmartTopPicks(page) {
+  await page.evaluate(() => {
+    plays = [
+      { id: "audit-opening-zulu", type: "Run", formation: "Ace", play: "Zulu Audit Opener", preferredDown: "1", preferredSituation: "Opener" },
+      { id: "audit-opening-alpha", type: "Run", formation: "Ace", play: "Alpha Audit Opener", preferredDown: "1", preferredSituation: "Opener" },
+    ];
+    invalidatePlaybookRuntimeIndex();
+  });
+  await page.getByRole("button", { name: "Build Plan", exact: true }).press("Enter");
+  const picks = page.getByRole("dialog", { name: "Smart Game Plan Builder" }).locator(".gp-smart-builder-push");
+  await expect(picks).toContainText("2 unique calls");
+  return picks;
+}
+
+async function refuseNextSmartSave(page, storageKey) {
+  await page.evaluate((storageKey) => {
+    const set = storageManager.set;
+    storageManager.set = function (key, ...args) {
+      if (key === STORAGE_KEYS[storageKey]) {
+        storageManager.set = set;
+        return false;
+      }
+      return set.call(this, key, ...args);
+    };
+  }, storageKey);
+}
+
+test("Smart Top Picks Call Sheet guards the preview and retries the exact refused entries", async ({ page }, testInfo) => {
+  const picks = await openSmartTopPicks(page);
+  const launch = picks.getByRole("button", { name: /Call Sheet$/ });
+  const review = page.getByRole("dialog", { name: "Push Smart Picks to Call Sheet" });
+  const saved = () => page.evaluate(() => storageManager.get(STORAGE_KEYS.CALL_SHEET));
+  const before = await saved();
+  await launch.press("Enter");
+  await review.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(launch).toBeFocused();
+  expect(await saved()).toEqual(before);
+
+  await launch.press("Enter");
+  await page.evaluate(() => {
+    callSheet["2nd-medium"].left[0].cellNote = "Changed after review opened";
+    saveCallSheet();
+  });
+  const changed = await saved();
+  await review.getByRole("button", { name: "Push", exact: true }).click();
+  await expect(page.locator(".toast")).toContainText("changed. Review");
+  expect(await saved()).toEqual(changed);
+
+  await launch.press("Enter");
+  const removed = await page.evaluate(() => {
+    const play = plays.pop();
+    invalidatePlaybookRuntimeIndex();
+    return play;
+  });
+  await review.getByRole("button", { name: "Push", exact: true }).click();
+  await expect(page.locator(".toast")).toContainText("changed. Review");
+  expect(await saved()).toEqual(changed);
+  await page.evaluate((play) => { plays.push(play); invalidatePlaybookRuntimeIndex(); }, removed);
+
+  await launch.press("Enter");
+  await review.getByText("Play and category details", { exact: true }).click();
+  await expect(review.getByText(/Alpha Audit Opener/).first()).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath("smart-top-picks-sheet-preview.png"), animations: "disabled", scale: "css" });
+  await refuseNextSmartSave(page, "CALL_SHEET");
+  await review.getByRole("button", { name: "Push", exact: true }).click();
+  await expect(page.locator(".toast")).toContainText("Call Sheet changes could not be saved");
+  expect(await saved()).toEqual(changed);
+  await page.locator(".toast").getByRole("button", { name: "Retry", exact: true }).click();
+  const after = await saved();
+  const newCategories = Object.fromEntries(Object.entries(after).flatMap(([id, bucket]) => {
+    const calls = [...bucket.left, ...bucket.right].map(({ play }) => play).filter((name) => smartOpeningCalls.includes(name));
+    return calls.length ? [[id, calls]] : [];
+  }));
+  expect(newCategories).toEqual(Object.fromEntries(["1st-down", "p-and-10", "openers", "base-run"].map((id) => [id, smartOpeningCalls])));
+  expect(after["2nd-medium"]).toEqual(changed["2nd-medium"]);
+  await launch.press("Enter");
+  await expect(review).toContainText("2 already placed");
+  await review.getByRole("button", { name: "Cancel", exact: true }).click();
+  expect(await saved()).toEqual(after);
+});
+
+test("Smart Top Picks Script keeps exact periods on a refused save and saves once on retry", async ({ page }, testInfo) => {
+  await page.evaluate(async () => {
+    script = [{ isSeparator: true, id: 9100, label: "Existing Period" },
+      { id: 9101, play: "Existing Script Call", formation: "Ace" }];
+    document.getElementById("scriptName").value = "Audit Practice";
+    await saveScript();
+  });
+  const picks = await openSmartTopPicks(page);
+  const launch = picks.getByRole("button", { name: /Script$/ });
+  const review = page.getByRole("dialog", { name: "Push Smart Picks to Script" });
+  const state = () => page.evaluate(() => {
+    const rows = (data) => data.map((row) => [row.label || row.play, row.playbookId || null]);
+    return { open: rows(script), saved: rows(getSavedScripts().find(({ id }) => id === activeScriptSaveId).plays) };
+  });
+  const before = await state();
+  await launch.press("Enter");
+  await review.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(launch).toBeFocused();
+  expect(await state()).toEqual(before);
+
+  await launch.press("Enter");
+  await page.evaluate(() => { script[0].label = "Updated Period"; });
+  const changed = await state();
+  await review.getByRole("button", { name: "Push", exact: true }).click();
+  await expect(page.locator(".toast")).toContainText("changed. Review");
+  expect(await state()).toEqual(changed);
+
+  await launch.press("Enter");
+  await expect(review).toContainText("Smart Openers — vs Audit Owls");
+  await expect(review.getByText(smartOpeningCalls[0], { exact: true })).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath("smart-top-picks-script-preview.png"), animations: "disabled", scale: "css" });
+  await refuseNextSmartSave(page, "SAVED_SCRIPTS");
+  await review.getByRole("button", { name: "Push", exact: true }).click();
+  const expected = [...changed.open, ["Smart Openers — vs Audit Owls", null],
+    [smartOpeningCalls[0], "audit-opening-alpha"], [smartOpeningCalls[1], "audit-opening-zulu"]];
+  await expect(page.locator(".toast")).toContainText("Use Save to retry");
+  expect(await state()).toEqual({ open: expected, saved: before.saved });
+  await expect(page.locator("#script.panel.active")).toBeVisible();
+  await page.getByRole("group", { name: "Primary script actions" }).getByRole("button", { name: "Save", exact: true }).click();
+  await expect.poll(state).toEqual({ open: expected, saved: expected });
+});
+
+test("Smart Top Picks Wristband rechecks capacity and preserves numbered calls on save retry", async ({ page }, testInfo) => {
+  await page.evaluate(() => {
+    startClassicWristband(3);
+    wbNumberStyle = "continuous";
+    wristbandCards = [{ id: "audit-existing", name: "Existing Card", data: createEmptyWristbandCardData() }];
+    wristbandCards[0].data[0] = { id: "audit-existing-call", play: "Existing Card Call" };
+    currentCardIndex = 0;
+    const record = buildWristbandSaveRecord("Audit Wristband");
+    storageManager.set(STORAGE_KEYS.SAVED_WRISTBANDS, [record]);
+    finalizeWristbandSave(record);
+  });
+  const picks = await openSmartTopPicks(page);
+  const launch = picks.getByRole("button", { name: /Wristband$/ });
+  const review = page.getByRole("dialog", { name: "Build Smart Wristband" });
+  const state = () => page.evaluate(() => {
+    const cards = (items, getNumber) => items.map(({ name, data }, cardIndex) => ({
+      name,
+      plays: data.flatMap((play, cellIndex) => play ? [[cellIndex, getNumber(cardIndex, cellIndex), play.play, play.playbookId || null]] : []),
+    }));
+    const saved = storageManager.get(STORAGE_KEYS.SAVED_WRISTBANDS)[0];
+    return {
+      open: cards(wristbandCards, getWristbandCellNumber),
+      saved: cards(saved.cards, (cardIndex, cellIndex) => getWristbandRecordCellNumber(saved, cardIndex, cellIndex)),
+    };
+  });
+  const before = await state();
+  await launch.press("Enter");
+  await review.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(launch).toBeFocused();
+  expect(await state()).toEqual(before);
+
+  await launch.press("Enter");
+  const maximum = await page.evaluate(() => {
+    while (wristbandCards.length < MAX_CARDS) {
+      wristbandCards.push({ name: "Newly occupied card", data: createEmptyWristbandCardData() });
+    }
+    return MAX_CARDS;
+  });
+  await review.getByRole("button", { name: "Build Card", exact: true }).click();
+  await expect(page.locator(".toast")).toContainText("changed. Review");
+  expect((await state()).open).toHaveLength(maximum);
+  await launch.press("Enter");
+  await expect(page.locator(".toast")).toContainText(`Maximum ${maximum} wristband cards reached`);
+  await expect(review).toHaveCount(0);
+  await page.evaluate(() => { wristbandCards.splice(1); });
+
+  await launch.press("Enter");
+  await expect(review.getByText(smartOpeningCalls[0], { exact: true })).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath("smart-top-picks-wristband-preview.png"), animations: "disabled", scale: "css" });
+  await refuseNextSmartSave(page, "SAVED_WRISTBANDS");
+  await review.getByRole("button", { name: "Build Card", exact: true }).click();
+  await expect(page.getByRole("dialog", { name: "Smart Game Plan Builder" })).toHaveCount(0);
+  await expect(page.locator(".toast")).toContainText("Use Save to retry");
+  await expect(page.locator("#wristband").getByRole("tab", { name: /Smart Plan vs Audit Owls/ })).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByRole("gridcell", { name: /Wristband number 71, Ace Alpha Audit Opener/ })).toBeVisible();
+  await expect(page.getByRole("gridcell", { name: /Wristband number 72, Ace Zulu Audit Opener/ })).toBeVisible();
+  const expected = [...before.open, { name: "Smart Plan vs Audit Owls", plays: [
+    [0, 71, smartOpeningCalls[0], "audit-opening-alpha"],
+    [3, 72, smartOpeningCalls[1], "audit-opening-zulu"],
+  ] }];
+  expect(await state()).toEqual({ open: expected, saved: before.saved });
+  await page.getByTestId("save-wristband").click();
+  await expect.poll(state).toEqual({ open: expected, saved: expected });
+});

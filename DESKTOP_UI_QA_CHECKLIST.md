@@ -102,6 +102,7 @@ Batch 48 closed the control inventory. The worklist in `.gate-artifacts/desktop-
   - [x] Verify Script period Reverse, Preferred, Copy, and From Call Sheet. Compare exact order and selection history, metadata, clipboard contents, imported rows, and keyboard dismissal and return.
   - [x] Verify Wristband Clear, compact pane switching, and the exact saved phone add. Verify Smart Game Plan Builder Board saves the two top picks only after retry confirms the write.
   - [x] Verify Playbook Load Plan and Reset Plan. Cancel preserves both opponents. Append deduplicates snapshot tags, Replace keeps the active board and replaces only its tags, and Reset clears the selected opponent's board and tags. Check save refusal, opponent changes during confirmation, and reload persistence.
+  - [x] Verify Smart Builder Top Picks previews, cancellation, stale source and destination checks, and save retries in Call Sheet, Script, and Wristband. Compare exact category IDs, Script period and call order, and Wristband cell numbers and capacity.
   - [ ] Map the remaining inventory entries to verified outcomes or explicit gaps.
 - [x] **06. Establish the automated baseline.** Run quick checks, the static UI audit, and focused local desktop browser specs. Record results with the tested commit.
 - [x] **07. Capture visual baselines.** Capture representative tabs, layers, and populated, empty, selected, and error states with deterministic fixtures.
@@ -902,6 +903,12 @@ Use the log for scope, evidence, and confirmed defects. Prioritize data loss, wr
 | Point | Fix and verification |
 | --- | --- |
 | 05, 62–63, 100 | Playbook Load Plan and Reset Plan recheck the opponent before writing and show a warning when storage refuses the change. Reset restores the active board if clearing its tags fails. In Chromium and desktop WebKit, the fixture confirmed both cancel paths, exact filtered rows after Append and Replace, the other opponent's unchanged board and tags, and both saved snapshots after Reset and reload. [Playbook plan checks](tests/specs/61-desktop-gameplan-plans.spec.js#L239) |
+
+### Fiftieth fix batch
+
+| Point | Fix and verification |
+| --- | --- |
+| 05, 63, 65, 100 | Smart Builder Top Picks lists the calls and destination before writing, rechecks both at confirmation, and shows the save failure with a retry path. Chromium and desktop WebKit verified Cancel focus, stale review and full Wristband guards, the exact Openers, 1st Down, P and 10, and Base Run entries, the ordered Smart Openers period and source IDs, and Wristband cells 71 and 72. The existing destination records survived the refused writes and each retry saved the reviewed entries once. [Smart Builder handoff checks](tests/specs/60-desktop-gameplan-smart.spec.js#L250) |
 
 ### Open desktop findings
 

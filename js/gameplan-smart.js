@@ -893,16 +893,6 @@ function _gpSmartGroupPushItems(items) {
   return groups;
 }
 
-function _gpSmartEnsureCallSheetBuckets() {
-  if (typeof callSheet !== "object" || !callSheet) return;
-  if (typeof CALLSHEET_CATEGORIES === "undefined" || !Array.isArray(CALLSHEET_CATEGORIES)) return;
-  CALLSHEET_CATEGORIES.forEach((cat) => {
-    if (!callSheet[cat.id]) callSheet[cat.id] = { left: [], right: [] };
-    if (!Array.isArray(callSheet[cat.id].left)) callSheet[cat.id].left = [];
-    if (!Array.isArray(callSheet[cat.id].right)) callSheet[cat.id].right = [];
-  });
-}
-
 function _gpSmartArg(payload) {
   return escapeAttr(JSON.stringify(payload));
 }
@@ -1211,175 +1201,141 @@ function addSmartGamePlanTopPicks() {
   );
 }
 
+function _gpSmartTransferSource(entries = _gpSmartCollectPushItems()) {
+  return JSON.stringify([
+    blockedArtifactReviewAuthGeneration, _gpActiveOpponentKey(), _gpEnsureBoard(),
+    entries.map(({ group, play }) => [group?.targetId, group?.label, play]),
+  ]);
+}
+
 async function pushSmartGamePlanRecommendationsToCallSheet() {
-  if (typeof callSheet !== "object" || !callSheet) {
-    showToast("Call sheet isn't ready yet.", { type: "error" });
-    return;
-  }
   const entries = _gpSmartCollectPushItems();
-  if (entries.length === 0) {
+  if (!entries.length) {
     showToast("No smart recommendations available yet.", { type: "warning" });
     return;
   }
-  if (typeof _gpComputeCallSheetTargets !== "function" || typeof _gpPushPlayIntoCategory !== "function") {
-    showToast("Call sheet push tools are not ready yet.", { type: "error" });
+  const destination = _csPrepareTransfer();
+  if (!destination) return;
+
+  const source = _gpSmartTransferSource(entries);
+  const plan = planCallSheetPlayTransfer(entries.map(({ play, group }) => ({
+    play, sourceBoxId: group?.targetId,
+  })));
+  const confirmed = await showConfirm(renderCallSheetPlayTransferPreview(plan), {
+    title: "Push Smart Picks to Call Sheet", icon: "➡️", confirmText: "Push",
+  });
+  if (!confirmed) return;
+  if (!_csTransferIsCurrent(destination) || source !== _gpSmartTransferSource()) {
+    _csTransferChanged();
     return;
   }
-
-  const playerTargets = typeof buildPlayerCategoryAutoFillTargets === "function"
-    ? buildPlayerCategoryAutoFillTargets(entries, { getPlay: (entry) => entry.play })
-    : [];
-  const fanOut = entries.map((entry, index) => {
-    const targets = _gpComputeCallSheetTargets(entry.play, entry.group?.targetId);
-    (playerTargets[index] || new Set()).forEach((catId) => targets.add(catId));
-    return { ...entry, targets };
-  });
-  const byCat = {};
-  fanOut.forEach(({ targets }) => {
-    targets.forEach((id) => {
-      byCat[id] = (byCat[id] || 0) + 1;
-    });
-  });
-  const filledCatIds = Object.keys(byCat);
-  if (filledCatIds.length === 0) {
-    showToast("Top picks do not match any call sheet categories yet.", { type: "warning" });
-    return;
-  }
-
-  const orderIds = Array.isArray(CALLSHEET_CATEGORIES) ? CALLSHEET_CATEGORIES.map((cat) => cat.id) : filledCatIds;
-  const summaryItems = orderIds
-    .filter((id) => byCat[id])
-    .map((id) => {
-      const cat = Array.isArray(CALLSHEET_CATEGORIES) ? CALLSHEET_CATEGORIES.find((item) => item.id === id) : null;
-      const label = cat
-        ? (typeof getCategoryDisplayName === "function" ? getCategoryDisplayName(cat) : cat.name)
-        : id;
-      return `<li>${escapeHtml(label)}: <strong>${byCat[id]}</strong></li>`;
-    })
-    .join("");
-
-  const ok = await showConfirm(
-    `<p>Append <strong>${entries.length}</strong> top smart pick${entries.length === 1 ? "" : "s"} into <strong>${filledCatIds.length}</strong> call sheet categor${filledCatIds.length === 1 ? "y" : "ies"}?</p>
-     <details style="font-size:var(--font-size-sm);"><summary style="cursor:pointer;color:var(--color-text-muted);">Show breakdown</summary><ul style="margin:var(--space-xs) 0 0 var(--space-md);">${summaryItems}</ul></details>`,
-    { title: "Push Smart Picks to Call Sheet", icon: "➡️", confirmText: "Push" },
-  );
-  if (!ok) return;
-
-  _gpSmartEnsureCallSheetBuckets();
-  let pushed = 0;
-  fanOut.forEach(({ play, targets }) => {
-    targets.forEach((id) => {
-      if (_gpPushPlayIntoCategory(play, id)) pushed += 1;
-    });
-  });
-  if (typeof saveCallSheet === "function") saveCallSheet();
-  if (typeof scheduleRenderCallSheet === "function") {
-    scheduleRenderCallSheet();
-  } else if (typeof renderCallSheet === "function") {
-    renderCallSheet();
-  }
-  showToast(`Pushed ${pushed} entr${pushed === 1 ? "y" : "ies"} from Smart Builder to Call Sheet`, {
-    type: "success",
-    duration: 3500,
-  });
+  finishCallSheetPlayTransfer(plan, false, "Smart Picks transfer undone");
 }
 
 async function pushSmartGamePlanRecommendationsToScript() {
-  if (typeof script === "undefined" || !Array.isArray(script)) {
-    showToast("Script tab isn't ready yet.", { type: "error" });
-    return;
-  }
+  if (_storageArtifactHeldForReview("script", true)) return;
   const entries = _gpSmartCollectPushItems();
-  if (entries.length === 0) {
+  if (!entries.length) {
     showToast("No smart recommendations available yet.", { type: "warning" });
     return;
   }
-  const grouped = _gpSmartGroupPushItems(entries);
-  const ok = await showConfirm(
-    `Add ${entries.length} top smart pick${entries.length === 1 ? "" : "s"} to the practice script as ${grouped.length} labeled period${grouped.length === 1 ? "" : "s"}?`,
+  const source = _gpSmartTransferSource(entries);
+  const saved = getActiveSavedScriptForAutosave();
+  const editorState = () => JSON.stringify([activeScriptSaveId, scriptEditorRevision,
+    document.getElementById("scriptName")?.value, document.getElementById("scriptDate")?.value, script]);
+  const destination = editorState();
+  const title = saved?.active.name || "the open Script";
+  const opponent = getGameWeek()?.opponentName;
+  const periods = _gpSmartGroupPushItems(entries).map(({ group, entries: groupEntries }) => ({
+    label: `Smart ${group?.label || "Picks"}${opponent ? ` — vs ${opponent}` : ""}`,
+    plays: groupEntries.map(({ play }) => play),
+  }));
+  const confirmed = await showConfirm(
+    `<p>Append ${entries.length} top pick${entries.length === 1 ? "" : "s"} in ${periods.length} new period${periods.length === 1 ? "" : "s"} to <strong>${escapeHtml(title)}</strong>.</p>${_gpRenderHandoffReview(periods)}`,
     { title: "Push Smart Picks to Script", icon: "📋", confirmText: "Push" },
   );
-  if (!ok) return;
+  if (!confirmed || _storageArtifactHeldForReview("script", true)) return;
+  const activeSave = getActiveSavedScriptForAutosave()?.active;
+  if (saved?.active.id !== activeSave?.id || saved?.active.name !== activeSave?.name ||
+      destination !== editorState() || source !== _gpSmartTransferSource()) {
+    showToast("The Game Plan or Script changed. Review the transfer again.", { type: "warning" });
+    return;
+  }
 
-  const gw = typeof getGameWeek === "function" ? getGameWeek() : null;
-  const opp = gw?.opponentName || "";
-  let pushed = 0;
-  grouped.forEach(({ group, entries: groupEntries }) => {
-    if (!groupEntries.length) return;
-    const label = `Smart ${group?.label || "Picks"}${opp ? ` — vs ${opp}` : ""}`;
-    script.push({
-      isSeparator: true,
-      label,
-      id: Date.now() + Math.random(),
-    });
-    groupEntries.forEach((entry) => {
-      script.push({ ...entry.play, id: Date.now() + Math.random() });
-      pushed += 1;
+  saveScriptState();
+  periods.forEach(({ label, plays }) => {
+    script.push({ isSeparator: true, label, id: Date.now() + Math.random() });
+    plays.forEach((play) => {
+      script.push(copyPlayWithSourceIdentity(_gpStripFlags(_gpExternalPlayCopy(play)), { id: Date.now() + Math.random() }));
     });
   });
-
-  if (typeof markScriptDirty === "function") markScriptDirty();
-  if (typeof scheduleScriptAutosave === "function") scheduleScriptAutosave();
-  if (typeof renderScript === "function") renderScript();
-  showToast(`Pushed ${pushed} Smart Builder play${pushed === 1 ? "" : "s"} to the script`, {
-    type: "success",
-    duration: 3500,
-  });
+  renderScript();
+  closeSmartGamePlanBuilder({ returnFocus: false, immediate: true });
+  showTab("script");
+  const summary = `Added ${entries.length} Smart Builder play${entries.length === 1 ? "" : "s"} to the Script.`;
+  if (!saved) {
+    showToast(`${summary} Use Save to add it to the Script Library.`, { type: "info" });
+  } else if (!flushPendingScriptAutosaveBeforeWorkspaceChange()) {
+    showToast(summary + " Changes are still open. Use Save to retry.", { type: "warning" });
+  } else {
+    showToast(summary, { type: "success" });
+  }
 }
 
 async function pushSmartGamePlanRecommendationsToWristband() {
-  if (typeof wristbandCards === "undefined" || !Array.isArray(wristbandCards)) {
-    showToast("Wristband module not ready yet.", { type: "error" });
-    return;
-  }
+  if (_storageArtifactHeldForReview("wristband", true)) return;
   if (wristbandCards.length >= MAX_CARDS) {
-    showToast(`Maximum ${MAX_CARDS} wristband cards reached. Remove one first.`, {
-      duration: 3500,
-      type: "error",
-    });
+    showToast(`Maximum ${MAX_CARDS} wristband cards reached. Remove one first.`, { type: "error" });
     return;
   }
   const entries = _gpSmartCollectPushItems();
-  if (entries.length === 0) {
+  if (!entries.length) {
     showToast("No smart recommendations available yet.", { type: "warning" });
     return;
   }
+  const source = _gpSmartTransferSource(entries);
+  const saved = getActiveSavedWristbandForAutosave();
+  const destination = _gpWristbandTransferFingerprint();
   const cellsPerCard = getActiveWristbandCellCount();
+  const cellOrder = getWristbandCellIndexesInNumberOrder(cellsPerCard);
   const toAdd = entries.slice(0, cellsPerCard);
+  const opponent = getGameWeek()?.opponentName;
+  const cardName = opponent ? `Smart Plan vs ${opponent}` : "Smart Plan";
   const trimText = entries.length > cellsPerCard ? ` Only the first ${cellsPerCard} will fit on one card.` : "";
-  const ok = await showConfirm(
-    `Build a new wristband card from ${toAdd.length} top smart pick${toAdd.length === 1 ? "" : "s"}?${trimText}`,
+  const review = _gpRenderHandoffReview([{ label: cardName, plays: toAdd.map(({ play }) => play) }]);
+  const confirmed = await showConfirm(
+    `<p>Build a new card with ${toAdd.length} top smart pick${toAdd.length === 1 ? "" : "s"} in <strong>${escapeHtml(saved?.active.title || "the open Wristband")}</strong>?${trimText}</p>${review}`,
     { title: "Build Smart Wristband", icon: "🃏", confirmText: "Build Card" },
   );
-  if (!ok) return;
-
-  const gw = typeof getGameWeek === "function" ? getGameWeek() : null;
-  const opp = gw?.opponentName || "";
-  const cardName = opp ? `Smart Plan vs ${opp}` : "Smart Plan";
-  const data = createEmptyWristbandCardData();
-  const cellOrder = getWristbandCellIndexesInNumberOrder(cellsPerCard);
-  toAdd.forEach((entry, index) => {
-    const copy = { ...entry.play };
-    delete copy._gpFlags;
-    data[cellOrder[index]] = copy;
-  });
-  if (typeof mutateWristbandState === "function") {
-    mutateWristbandState(() => {
-      wristbandCards.push({ name: cardName, data, cardColor: "#dff3e3" });
-      currentCardIndex = wristbandCards.length - 1;
-    }, { updateCardColorPicker: true });
-  } else {
-    wristbandCards.push({ name: cardName, data, cardColor: "#dff3e3" });
-    currentCardIndex = wristbandCards.length - 1;
-    if (typeof markWristbandDirty === "function") markWristbandDirty();
-    if (typeof scheduleWristbandAutosave === "function") scheduleWristbandAutosave();
-    if (typeof refreshWristbandCardView === "function") refreshWristbandCardView({ updateCardColorPicker: true });
+  if (!confirmed || _storageArtifactHeldForReview("wristband", true)) return;
+  const activeSave = getActiveSavedWristbandForAutosave()?.active;
+  if (saved?.active.id !== activeSave?.id || saved?.active.title !== activeSave?.title ||
+      destination !== _gpWristbandTransferFingerprint() || source !== _gpSmartTransferSource()) {
+    showToast("The Game Plan or Wristband changed. Review the transfer again.", { type: "warning" });
+    return;
   }
-  showToast(`Created wristband card "${cardName}" with ${toAdd.length} play${toAdd.length === 1 ? "" : "s"}.`, {
-    type: "success",
-    duration: 3500,
+
+  const data = createEmptyWristbandCardData();
+  toAdd.forEach(({ play }, index) => {
+    data[cellOrder[index]] = copyPlayWithSourceIdentity(_gpStripFlags(_gpExternalPlayCopy(play)));
   });
-  if (typeof showTab === "function") showTab("wristband");
+  mutateWristbandState(() => {
+    wristbandCards.push({ id: createPlayId("wb-card"), name: cardName, data, cardColor: "#dff3e3" });
+    currentCardIndex = wristbandCards.length - 1;
+  }, { updateCardColorPicker: true });
+  if (!wristbandType) startClassicWristband();
+  closeSmartGamePlanBuilder({ returnFocus: false, immediate: true });
+  showTab("wristband");
+  focusWristbandCardTab();
+
+  const summary = `Created wristband card "${cardName}" with ${toAdd.length} play${toAdd.length === 1 ? "" : "s"}.`;
+  if (!saved) {
+    showToast(`${summary} Use Save to add it to the Wristband Library.`, { type: "info" });
+  } else if (!flushPendingWristbandAutosaveBeforeWorkspaceChange()) {
+    showToast(summary + " Changes are still open. Use Save to retry.", { type: "warning" });
+  } else {
+    showToast(summary, { type: "success" });
+  }
 }
 /* -------------------------------------------------------------------------
    Add Bucket — template-driven custom box creator
