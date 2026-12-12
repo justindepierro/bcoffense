@@ -409,7 +409,7 @@ function _pportOutgoingCard(job) {
       ${job.editable && job.teamId ? `<button class="btn btn-sm" data-action="pportEditOutgoing" data-arg="${id}">${communicationIcon("pencil")} Edit</button>` : ""}
       <button class="btn btn-sm" data-action="pportDiscardOutgoing" data-arg="${id}">Discard</button>`;
   const date = new Date(job.updatedAt).toLocaleDateString(undefined, { month: "short", day: "numeric" });
-  return `<li class="pport-item" data-outgoing-id="${id}">
+  return `<li class="pport-item" data-outgoing-id="${id}"${sending ? " data-outgoing-sending" : ""}>
     <div class="pport-item-head">
       <span class="pport-play-label">${play} · ${kind}</span>
       <span class="pport-state-badge ${pill}">${status}</span>
@@ -447,10 +447,16 @@ async function _pportFillOutgoing(region, { playId, standalone = false } = {}) {
     const waiting = jobs.filter((job) => job.state !== "sent" ||
       (awaiting(job) && !visibleQuestions.has(job.sentPostId || job.id)));
     const sent = playId ? [] : jobs.filter((job) => job.state === "sent" && !awaiting(job));
+    const active = document.activeElement;
+    const focusedRow = region.contains(active) ? active.closest("[data-outgoing-id]") : null;
+    const focusedSummary = active?.matches("summary") && region.contains(active);
+    const close = document.querySelector("#playerPortalOverlay .pport-close");
     if (!waiting.length && !sent.length && !standalone) {
+      if (region.contains(active)) focusLayerElement(close);
       region.hidden = true;
       region._pportMarkup = "";
       region.replaceChildren();
+      delete region.dataset.focusOutgoingId;
       return;
     }
     const recentWasOpen = region.querySelector("details")?.open;
@@ -465,12 +471,23 @@ async function _pportFillOutgoing(region, { playId, standalone = false } = {}) {
     if (region._pportMarkup !== markup) {
       region._pportMarkup = markup;
       region.innerHTML = markup;
+    } else if (active !== region) {
+      return;
     }
-    if (document.activeElement === region) {
-      const id = region.dataset.focusOutgoingId;
-      const row = id && region.querySelector(`[data-outgoing-id="${CSS.escape(id)}"]`);
-      const next = row?.querySelector("[data-action='pportRetryOutgoing']") || region.querySelector("summary") ||
-        document.querySelector("#playerPortalOverlay .pport-close");
+    if (focusedRow || focusedSummary || active === region) {
+      const id = focusedRow?.dataset.outgoingId || (active === region ? region.dataset.focusOutgoingId : "");
+      const row = id ? region.querySelector(`[data-outgoing-id="${CSS.escape(id)}"]`) : null;
+      if (row?.hasAttribute("data-outgoing-sending")) {
+        region.dataset.focusOutgoingId = id;
+        focusLayerElement(region);
+        return;
+      }
+      const action = focusedRow && active.dataset.action;
+      const sameControl = row && action && row.querySelector(`[data-action="${CSS.escape(action)}"]`);
+      const summary = region.querySelector("summary");
+      const retry = "[data-action='pportRetryOutgoing']";
+      const next = sameControl || row?.querySelector(retry) || (focusedSummary || row ? summary : null) ||
+        region.querySelector(retry) || summary || close;
       if (focusLayerElement(next)) scrollElementWithinPanel(next, { block: "nearest" });
     }
     delete region.dataset.focusOutgoingId;
@@ -492,7 +509,8 @@ async function pportRetryOutgoing(id) {
     const job = (await window.discussionOutbox.list()).find((entry) => entry.id === id);
     if (!job || user !== getCurrentAuthUser()) return;
     if (!job.teamId) {
-      const agreed = await showConfirm("Send this previously saved message to your current team?", {
+      const agreed = await showConfirm(`Send this previously saved message to your current team?\n${escapeHtml(job.body || "")}`, {
+        title: "Review saved message",
         iconName: "send",
         confirmText: "Send to current team",
         cancelText: "Cancel",

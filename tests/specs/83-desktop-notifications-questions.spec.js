@@ -741,3 +741,146 @@ test("Play Discussion hides staff moderation when the managed coach is missing a
   await expect(page.getByRole("dialog", { name: "Moderation queue" })).toHaveCount(0);
   expect(requests).toEqual([]);
 });
+
+test("My Questions Outbox retries, reviews legacy messages and discards only the chosen record", async ({ page }, testInfo) => {
+  const session = { actor: player };
+  const original = { id: "audit-original", body: "Check the pulling guard landmark.", teamId };
+  const legacy = { id: "audit-legacy", body: "Review this older question before sending." };
+  const discard = { id: "audit-discard", body: "Remove this scratch question.", teamId };
+  const jobs = [original, legacy, discard];
+  const writes = [];
+  const delivered = [];
+  const holdRetry = Promise.withResolvers();
+  await signedIn(page, session);
+  await page.route("**/api/questions/mine?**", (route) => {
+    const questions = session.actor === player ? delivered.map(({ id, body }) => myQuestion(id, body, "open")) : [];
+    return route.fulfill({ json: { ok: true, questions, hasMore: false, summary: { open: questions.length, answered: 0, resolved: 0 } } });
+  });
+  await page.route(`**/api/threads/${power._id}*`, async (route) => {
+    const request = route.request();
+    if (request.method() !== "POST") return fulfillThread(route, delivered);
+    const payload = request.postDataJSON();
+    writes.push(payload);
+    expect(request.headers()["x-bc-expected-actor"]).toBe(player.d1UserId);
+    expect(request.headers()["x-bc-expected-team"]).toBe(teamId);
+    expect(session.actor).toBe(player);
+    if (writes.length === 1) {
+      await holdRetry.promise;
+      return route.fulfill({ status: 403, json: { ok: false, error: "This thread was locked." } });
+    }
+    const sent = post(payload.client_post_id, payload.body, { postType: "question" });
+    delivered.push(sent);
+    return route.fulfill({ json: { ok: true, post: sent } });
+  });
+  await openShell(page, player);
+  await page.evaluate(async ({ jobs, owner, playId }) => {
+    await discussionOutbox.list();
+    await new Promise((resolve, reject) => {
+      const request = indexedDB.open(workspaceScope.databaseName("bcoffense-discussion-outbox"));
+      request.onerror = () => reject(request.error);
+      request.onsuccess = () => {
+        const db = request.result;
+        const tx = db.transaction("jobs", "readwrite");
+        const store = tx.objectStore("jobs");
+        for (const [index, job] of jobs.entries()) {
+          const date = new Date(Date.UTC(2026, 11, 10, 12 - index)).toISOString();
+          store.put({ ...job, owner, playId, playSig: "Trips Audit Power", postType: "question", state: "failed",
+            editable: true, attempts: 1, lastError: "Previous send failed.", updatedAt: date, createdAt: date });
+        }
+        tx.oncomplete = () => { db.close(); resolve(); };
+        tx.onerror = () => { db.close(); reject(tx.error); };
+      };
+    });
+  }, { jobs, owner: player.d1UserId, playId: power._id });
+
+  const records = () => page.evaluate(async () => (await discussionOutbox.list()).map(({ id, teamId, body, state }) => ({ id, teamId, body, state })));
+  session.actor = teammate;
+  await openShell(page, teammate);
+  await page.locator("#playerPortalBtn").click();
+  await expect(myQuestions(page).getByText("You have no questions yet.")).toBeVisible();
+  await expect(myQuestions(page).getByRole("region", { name: "Outbox" })).toBeHidden();
+  expect(await records()).toEqual([]);
+  expect(writes).toEqual([]);
+
+  session.actor = player;
+  await openShell(page, player);
+  await page.locator("#playerPortalBtn").click();
+  const outbox = myQuestions(page).getByRole("region", { name: "Outbox" });
+  const row = (job) => outbox.locator(`[data-outgoing-id="${job.id}"]`);
+  const control = (job, name) => row(job).getByRole("button", { name, exact: true });
+  await expect(row(legacy)).toContainText("Review before sending");
+  await expect(outbox.locator("[data-outgoing-id]")).toHaveCount(3);
+  const before = await records();
+
+  const edit = control(original, "Edit");
+  await edit.press("Enter");
+  const text = row(original).getByRole("textbox", { name: "Edit message" });
+  await expect(text).toHaveValue(original.body);
+  await text.fill("This unsaved edit should be canceled.");
+  await control(original, "Cancel").press("Enter");
+  await expect(edit).toBeFocused();
+  expect(await records()).toEqual(before);
+
+  const review = control(legacy, "Review & send");
+  const reviewPrompt = page.getByRole("dialog", { name: "Review saved message", exact: true });
+  await review.press("Enter");
+  await expect(reviewPrompt.getByText(legacy.body, { exact: true })).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath("legacy-outbox-review.png"), animations: "disabled", scale: "css" });
+  await reviewPrompt.getByRole("button", { name: "Cancel", exact: true }).press("Enter");
+  await expect(review).toBeFocused();
+  expect(await records()).toEqual(before);
+  expect(writes).toEqual([]);
+
+  const remove = control(discard, "Discard");
+  const discardPrompt = page.getByRole("dialog", { name: "Confirm", exact: true }).filter({ hasText: "Discard this saved message" });
+  await remove.press("Enter");
+  await discardPrompt.getByRole("button", { name: "Keep message", exact: true }).press("Enter");
+  await expect(remove).toBeFocused();
+  expect(await records()).toEqual(before);
+  await remove.press("Enter");
+  await discardPrompt.getByRole("button", { name: "Discard", exact: true }).press("Enter");
+  await expect(row(discard)).toHaveCount(0);
+  expect(await records()).toEqual(before.filter(({ id }) => id !== discard.id));
+  const retry = control(original, "Retry");
+  await expect(retry).toBeFocused();
+
+  try {
+    await retry.press("Enter");
+    await expect(row(original)).toContainText("Sending…");
+    await expect(outbox).toBeFocused();
+    await expect.poll(() => writes.length).toBe(1);
+  } finally {
+    holdRetry.resolve();
+  }
+  await expect(row(original)).toContainText("This thread was locked.");
+  await expect(retry).toBeFocused();
+  await page.keyboard.press("Enter");
+  const recent = outbox.getByText("Recently sent (1)", { exact: true });
+  await expect(recent).toBeFocused();
+  await expect(recent).toBeVisible();
+  expect(writes[0]).toEqual(writes[1]);
+  expect(writes[1]).toMatchObject({ client_post_id: original.id, body: original.body, post_type: "question", parent_post_id: null });
+
+  await review.press("Enter");
+  await reviewPrompt.getByRole("button", { name: "Send to current team", exact: true }).press("Enter");
+  const receipts = outbox.getByText("Recently sent (2)", { exact: true });
+  await expect(receipts).toBeFocused();
+  await receipts.press("Enter");
+  await expect(row(original).getByText("Sent", { exact: true })).toBeVisible();
+  await expect(row(legacy).getByText("Sent", { exact: true })).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath("outbox-sent-receipts.png"), animations: "disabled", scale: "css" });
+  expect(writes).toHaveLength(3);
+  expect(writes[2]).toMatchObject({ client_post_id: legacy.id, body: legacy.body, post_type: "question" });
+  expect(delivered.map(({ id }) => id)).toEqual([original.id, legacy.id]);
+  expect(await records()).toEqual(expect.arrayContaining([
+    { id: original.id, teamId, body: "", state: "sent" },
+    { id: legacy.id, teamId, body: "", state: "sent" },
+  ]));
+
+  session.actor = teammate;
+  await openShell(page, teammate);
+  await page.locator("#playerPortalBtn").click();
+  await expect(myQuestions(page).getByRole("region", { name: "Outbox" })).toBeHidden();
+  expect(await records()).toEqual([]);
+  expect(writes).toHaveLength(3);
+});
