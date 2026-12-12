@@ -3005,7 +3005,7 @@ function clearGamePlanTagsForOpponent(opponentName) {
   const count = existing.length;
   if (!(opponentName in tags)) return 0;
   delete tags[opponentName];
-  storageManager.set(STORAGE_KEYS.GAME_PLAN_TAGS, tags);
+  if (!storageManager.set(STORAGE_KEYS.GAME_PLAN_TAGS, tags)) return null;
   return count;
 }
 

@@ -235,3 +235,142 @@ test("open plan and template confirmations protect newer working boards", async 
   expect(await page.evaluate(() => _gpLoadBoards())).toEqual(opponents);
   await expect(boardTitle(page)).toHaveText("Alternate Plan");
 });
+
+test("Playbook Load Plan and Reset Plan preserve the other opponent and saved plans", async ({ page }) => {
+  await page.evaluate(async () => {
+    plays = [...plays,
+      { id: "audit-plan-tag", formation: "Bunch", play: "Audit Existing", type: "Run" },
+      { id: "audit-plan-away", formation: "Wing", play: "Audit Away", type: "Run" },
+    ];
+    await storageManager.setPlaybook(plays);
+    invalidatePlaybookRuntimeIndex();
+    const [, counter, existing, away] = plays;
+    const homeBoard = _gpLoadBoards()[_gpActiveOpponentKey()];
+    const awayBoard = { ..._gpCreateEmptyBoard(), sheetTitle: "Away Plan" };
+    awayBoard.assignments.Run = [away];
+    storageManager.set(STORAGE_KEYS.DEFENSIVE_TENDENCIES, [
+      { id: "audit-home", name: "Audit Home", plays: [] },
+      { id: "audit-away", name: "Audit Away", plays: [] },
+    ]);
+    setGameWeek(0, "Audit Week");
+    _gpSaveBoards({ "Audit Home": homeBoard, "Audit Away": awayBoard });
+    storageManager.set(STORAGE_KEYS.GAME_PLAN_TAGS, { "Audit Home": [existing.id], "Audit Away": [away.id] });
+    const archived = _gpCreateEmptyBoard();
+    archived.assignments.Run = [counter];
+    archived.assignments.Pass = [counter];
+    _gpSaveAllSnapshots({
+      "Audit Home": [{ id: "home-plan", name: "Saved Home", savedAt: 0, board: archived }],
+      "Audit Away": [{ id: "away-plan", name: "Saved Away", savedAt: 0, board: awayBoard }],
+    });
+    populateFilters();
+    filterPlays();
+  });
+  await goToTab(page, "playbook");
+  const filters = page.locator("#pbFilterToggleBtn");
+  const load = page.getByRole("button", { name: "Load Plan", exact: true });
+  const reset = page.getByRole("button", { name: "Reset Plan", exact: true });
+  const choice = page.getByRole("dialog", { name: "Load Plan", exact: true });
+  const picker = page.getByRole("dialog", { name: /Load Plan into Playbook/ });
+  const current = page.locator("#pbGamePlanFilter");
+  const read = () => page.evaluate(() => ({
+    tags: getGamePlanTags(), boards: _gpLoadBoards(), saved: _gpLoadAllSnapshots(),
+  }));
+  const refuseSave = (key) => page.evaluate((name) => {
+    const set = storageManager.set;
+    storageManager.set = function (storedKey, ...args) {
+      if (storedKey === STORAGE_KEYS[name]) {
+        storageManager.set = set;
+        return false;
+      }
+      return set.call(this, storedKey, ...args);
+    };
+  }, key);
+  const expectRows = async (names) => {
+    const rows = page.locator("#playbookTable tbody tr[data-idx] .play-cell strong");
+    await expect.poll(async () => (await rows.allTextContents()).map((text) => text.trim()).sort()).toEqual([...names].sort());
+  };
+  const selectPlan = async () => {
+    await load.press("Enter");
+    await expect(picker.getByRole("button", { name: /Saved Away/ })).toHaveCount(0);
+    await picker.getByRole("button", { name: /Saved Home/ }).press("Enter");
+  };
+  await filters.press("Enter");
+  await expect(load).toBeVisible();
+  const initial = await read();
+  await load.press("Enter");
+  await picker.getByRole("button", { name: "Cancel", exact: true }).press("Enter");
+  await expect(load).toBeFocused();
+  await selectPlan();
+  await choice.getByRole("button", { name: "Cancel", exact: true }).press("Enter");
+  await expect(load).toBeFocused();
+  expect(await read()).toEqual(initial);
+  await expect(current).not.toBeChecked();
+
+  await selectPlan();
+  await page.evaluate(() => setGameWeek(1));
+  await choice.getByRole("button", { name: /^Replace/ }).press("Enter");
+  await expect(page.locator(".toast.show")).toContainText("The opponent or saved plan changed");
+  expect(await read()).toEqual(initial);
+  await page.evaluate(() => setGameWeek(0));
+
+  await selectPlan();
+  await refuseSave("GAME_PLAN_TAGS");
+  await choice.getByRole("button", { name: /^Append/ }).press("Enter");
+  await expect(page.locator(".toast.show")).toContainText("Could not load the plan");
+  await expect(current).not.toBeChecked();
+  expect(await read()).toEqual(initial);
+
+  await selectPlan();
+  await choice.getByRole("button", { name: /^Append/ }).press("Enter");
+  await expect(current).toBeChecked();
+  await expectRows(["Audit Counter", "Audit Existing", "Audit Power"]);
+  expect(await read()).toEqual({ ...initial, tags: {
+    ...initial.tags, "Audit Home": ["audit-plan-tag", "audit-plan-counter"],
+  } });
+  await expect(load).toBeFocused();
+  await selectPlan();
+  await choice.getByRole("button", { name: /^Replace/ }).press("Enter");
+  await expectRows(["Audit Counter", "Audit Power"]);
+  const replaced = { ...initial, tags: { ...initial.tags, "Audit Home": ["audit-plan-counter"] } };
+  expect(await read()).toEqual(replaced);
+
+  await page.reload();
+  await goToTab(page, "playbook");
+  await expectRows(["Audit Counter", "Audit Power"]);
+  expect(await read()).toEqual(replaced);
+  await filters.press("Enter");
+  await reset.press("Enter");
+  await confirm(page, "Reset Game Plan", "Cancel");
+  await expect(reset).toBeFocused();
+  expect(await read()).toEqual(replaced);
+  await reset.press("Enter");
+  await page.evaluate(() => setGameWeek(1));
+  await confirm(page, "Reset Game Plan", "Reset");
+  await expect(page.locator(".toast.show")).toContainText("The current game plan changed");
+  expect(await read()).toEqual(replaced);
+  await page.evaluate(() => setGameWeek(0));
+  for (const key of ["GAME_PLAN_BOARDS", "GAME_PLAN_TAGS"]) {
+    await reset.press("Enter");
+    await refuseSave(key);
+    await confirm(page, "Reset Game Plan", "Reset");
+    await expect(page.locator(".toast.show")).toContainText("Could not reset the game plan");
+    await expect(current).toBeChecked();
+    expect(await read()).toEqual(replaced);
+  }
+  await reset.press("Enter");
+  await confirm(page, "Reset Game Plan", "Reset");
+  await expect(current).not.toBeChecked();
+  await expectRows(["Audit Away", "Audit Counter", "Audit Existing", "Audit Power"]);
+  await page.reload();
+  await goToTab(page, "playbook");
+  await expect(current).not.toBeChecked();
+  await expectRows(["Audit Away", "Audit Counter", "Audit Existing", "Audit Power"]);
+  const after = await read();
+  expect(after.tags).toEqual({ "Audit Away": initial.tags["Audit Away"] });
+  expect(after.boards["Audit Away"]).toEqual(initial.boards["Audit Away"]);
+  const home = after.boards["Audit Home"];
+  expect(Object.values(home?.assignments ?? {}).flat()).toEqual([]);
+  expect(home?.targets ?? {}).toEqual({});
+  expect(home?.notes ?? {}).toEqual({});
+  expect(after.saved).toEqual(initial.saved);
+});

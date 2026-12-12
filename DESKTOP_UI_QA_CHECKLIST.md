@@ -101,6 +101,7 @@ Batch 48 closed the control inventory. The worklist in `.gate-artifacts/desktop-
   - [x] Verify exact Call Sheet category order, category color, and Reset Default cancel and apply. Verify Game Plan Auto-route rule priority, type fallback, duplicate and personnel variant handling, focus, and retry after a save failure. Confirm Bulletin Thread Retry restores heading focus and respects a move to Search.
   - [x] Verify Script period Reverse, Preferred, Copy, and From Call Sheet. Compare exact order and selection history, metadata, clipboard contents, imported rows, and keyboard dismissal and return.
   - [x] Verify Wristband Clear, compact pane switching, and the exact saved phone add. Verify Smart Game Plan Builder Board saves the two top picks only after retry confirms the write.
+  - [x] Verify Playbook Load Plan and Reset Plan. Cancel preserves both opponents. Append deduplicates snapshot tags, Replace keeps the active board and replaces only its tags, and Reset clears the selected opponent's board and tags. Check save refusal, opponent changes during confirmation, and reload persistence.
   - [ ] Map the remaining inventory entries to verified outcomes or explicit gaps.
 - [x] **06. Establish the automated baseline.** Run quick checks, the static UI audit, and focused local desktop browser specs. Record results with the tested commit.
 - [x] **07. Capture visual baselines.** Capture representative tabs, layers, and populated, empty, selected, and error states with deterministic fixtures.
@@ -895,6 +896,12 @@ Use the log for scope, evidence, and confirmed defects. Prioritize data loss, wr
 | 04–05, 18, 23–24, 44–49, 100 | Wristband Clear returns focus to an enabled control and preserves both working and saved cards. The phone Library and Builder remain usable after a resize from a collapsed desktop rail. Adding Four Verts from the phone Library focuses the exact new cell. Eight focused and adjacent cases passed. See [desktop navigation](tests/specs/111-desktop-wristband-format-navigation.spec.js) and [phone editor](tests/specs/39-wristband-cell-display.spec.js). |
 | 05, 23, 61–63, 100 | Smart Game Plan Builder Board reports a refused save with focus on Board. One keyboard retry saves the two exact Openers IDs, and repeating the action leaves the assignments intact. Eight smart and neighboring cases passed across both desktop engines. See [Smart Builder checks](tests/specs/60-desktop-gameplan-smart.spec.js). |
 | 06, 19, 100 | The iPad Playbook filter test samples the target viewport and all drawer bounds together while opening. Three relevant profiles passed locally, and the separate Linux season release retry passed all eight cases on v2172. See [tablet drawer checks](tests/specs/11-playbook-tablet-drawers.spec.js). |
+
+### Forty-ninth fix batch
+
+| Point | Fix and verification |
+| --- | --- |
+| 05, 62–63, 100 | Playbook Load Plan and Reset Plan recheck the opponent before writing and show a warning when storage refuses the change. Reset restores the active board if clearing its tags fails. In Chromium and desktop WebKit, the fixture confirmed both cancel paths, exact filtered rows after Append and Replace, the other opponent's unchanged board and tags, and both saved snapshots after Reset and reload. [Playbook plan checks](tests/specs/61-desktop-gameplan-plans.spec.js#L239) |
 
 ### Open desktop findings
 

@@ -1105,7 +1105,7 @@ function _gpRenderCompareModal(a, b) {
 
 async function loadGamePlanSnapshotToPlaybook() {
   const gw = typeof getGameWeek === "function" ? getGameWeek() : {};
-  const opponentKey = (gw && gw.opponentName) ? gw.opponentName : "__unassigned__";
+  const opponentKey = _gpActiveOpponentKey();
 
   if (!gw.opponentName) {
     const ok = await showConfirm(
@@ -1151,6 +1151,12 @@ async function loadGamePlanSnapshotToPlaybook() {
   );
   if (!action) return;
 
+  const current = _gpSnapshotsForOpponent().find((entry) => entry.id === snapId);
+  if (opponentKey !== _gpActiveOpponentKey() || JSON.stringify(current) !== JSON.stringify(snap)) {
+    showToast("The opponent or saved plan changed. Open Load Plan again.", { type: "warning" });
+    return;
+  }
+
   // Collect all play signatures from every box in the snapshot
   const assignments = snap.board?.assignments || {};
   const snapSigs = new Set();
@@ -1174,7 +1180,10 @@ async function loadGamePlanSnapshotToPlaybook() {
     snapSigs.forEach((sig) => existing.add(sig));
     tags[opponentKey] = [...existing];
   }
-  storageManager.set(STORAGE_KEYS.GAME_PLAN_TAGS, tags);
+  if (!storageManager.set(STORAGE_KEYS.GAME_PLAN_TAGS, tags)) {
+    showToast("Could not load the plan. Try again.", { type: "warning" });
+    return;
+  }
 
   // Enable the game plan filter so the user sees the result immediately
   const gpFilter = document.getElementById("pbGamePlanFilter");

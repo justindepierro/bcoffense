@@ -104,10 +104,8 @@ async function resetCurrentGamePlan() {
   const existingBoard = boards[key] || null;
   const draftedCount = existingBoard ? _gpAllAssignedSigs(existingBoard).size : 0;
   const hasBoardSetup = _gpBoardHasResettableSetup(existingBoard);
-  const taggedCount =
-    opponent && typeof getGamePlanCount === "function"
-      ? getGamePlanCount(opponent)
-      : 0;
+  const tagged = opponent ? getGamePlanTags()[opponent] || [] : [];
+  const taggedCount = tagged.length;
 
   if (!opponent && draftedCount === 0 && !hasBoardSetup) {
     showToast("Select an opponent on the Dashboard first.", {
@@ -142,11 +140,34 @@ async function resetCurrentGamePlan() {
   if (!ok) return;
 
   const latestBoards = _gpLoadBoards();
-  delete latestBoards[key];
-  _gpSaveBoards(latestBoards);
-  if (opponent && typeof clearGamePlanTagsForOpponent === "function") {
-    clearGamePlanTagsForOpponent(opponent);
+  if (key !== _gpActiveOpponentKey() || JSON.stringify(latestBoards[key] || null) !== JSON.stringify(existingBoard) ||
+    (opponent && JSON.stringify(getGamePlanTags()[opponent] || []) !== JSON.stringify(tagged))) {
+    showToast("The current game plan changed. Review it before resetting.", { type: "warning" });
+    return;
   }
+  const remainingBoards = { ...latestBoards };
+  delete remainingBoards[key];
+  // Schedule sync only after the two local records agree.
+  const localOnly = { skipCloudAutoPush: true };
+  if (existingBoard && !_gpSaveBoards(remainingBoards, localOnly)) {
+    showToast("Could not reset the game plan. Try again.", { type: "warning" });
+    return;
+  }
+  let tagsCleared = false;
+  let boardRestored = true;
+  try {
+    tagsCleared = !opponent || clearGamePlanTagsForOpponent(opponent) !== null;
+  } finally {
+    if (!tagsCleared && existingBoard) boardRestored = _gpSaveBoards(latestBoards, localOnly);
+  }
+  if (!tagsCleared) {
+    showToast(boardRestored
+      ? "Could not reset the game plan. Try again."
+      : "Could not restore the board after the reset failed. Review the game plan before continuing.",
+    { type: "warning" });
+    return;
+  }
+  if (existingBoard) window.queueCloudAutoPush?.(STORAGE_KEYS.GAME_PLAN_BOARDS, "set");
   _gpSelected.clear();
 
   [
