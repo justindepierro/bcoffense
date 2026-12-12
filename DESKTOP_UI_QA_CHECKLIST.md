@@ -106,6 +106,7 @@ Batch 48 closed the control inventory. The worklist in `.gate-artifacts/desktop-
   - [x] Verify Bulletin Board Retry post keeps keyboard focus on the original card and confirms the same post ID and one alert after a lost receipt. Verify Edit message restores the exact rejected reply and parent, sends one corrected reply, and preserves the neighboring draft.
   - [x] Verify Play Discussion Publish post, Lock thread, and Mute author as a full coach and a managed coach with both grants. Verify failed publish and retry, prompt cancellation, exact scope, and the resulting player view. Check that a managed coach missing a grant has no Review launcher.
   - [x] Verify My Questions Outbox Retry, Review & send, Edit Cancel, and Discard. Compare exact message bodies, record IDs, delivery receipts, keyboard focus, and account visibility before and after each action.
+  - [x] Verify Roster Remove player cancellation, a changed row, refused roster and sub-package writes, and a successful retry. Compare exact roster and depth order after reload.
   - [ ] Map the remaining inventory entries to verified outcomes or explicit gaps.
 - [x] **06. Establish the automated baseline.** Run quick checks, the static UI audit, and focused local desktop browser specs. Record results with the tested commit.
 - [x] **07. Capture visual baselines.** Capture representative tabs, layers, and populated, empty, selected, and error states with deterministic fixtures.
@@ -930,6 +931,12 @@ Use the log for scope, evidence, and confirmed defects. Prioritize data loss, wr
 | Point | Fix and verification |
 | --- | --- |
 | 05, 84, 100 | My Questions Outbox keeps keyboard focus through Sending, a refused retry, confirmation, and removal. Chromium and desktop WebKit verified Retry reuses the exact original body and message ID, Edit Cancel retains the saved body, and Discard removes only the confirmed message. A legacy record stays unassigned until the player confirms its destination. Both sent receipts remain private to the sending account. [Outbox controls](tests/specs/83-desktop-notifications-questions.spec.js#L745) |
+
+### Fifty-fourth fix batch
+
+| Point | Fix and verification |
+| --- | --- |
+| 05, 86–87, 91, 100 | Remove player names the selected roster member and the affected depth charts. Chromium and desktop WebKit verified Cancel, a changed roster row, and rollback after separately refused sub-package and roster writes. Failed attempts queued no workspace changes. Retry removed Riley Arc only, promoted Avery Bend in Flex, retained Avery Bend then Jordan Edge in Changeup, and preserved the neighboring package and sub package. The reopened roster and charts matched storage. [Roster removal checks](tests/specs/47-desktop-team-settings.spec.js#L242) |
 
 ### Open desktop findings
 

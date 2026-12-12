@@ -1052,35 +1052,61 @@ function addTeamSwapGroup() {
   showToast(`${group.name} sub package added`);
 }
 
-function removeTeamPlayer(playerId) {
-  if (!playerId) return;
-  const roster = getTeamRoster().filter((player) => player.id !== playerId);
-  if (saveTeamRoster(roster) === false) {
-    showToast("Could not save roster", { type: "warning" });
+async function removeTeamPlayer(playerId, trigger) {
+  const player = getTeamRoster().find(({ id }) => id === playerId);
+  if (!player) return;
+  const user = getCurrentAuthUser();
+  const confirmed = await showConfirm(`Remove <strong>${escapeHtml(player.name)}</strong> from the roster and all personnel and sub-package depth charts?`, {
+    title: "Remove roster player", iconName: "alert-triangle", confirmText: "Remove player", danger: true, returnFocus: trigger,
+  });
+  if (!confirmed || user !== getCurrentAuthUser()) return;
+
+  const read = (key) => {
+    const records = storageManager.get(key, [], { throwOnError: true });
+    if (!Array.isArray(records)) throw new Error(`Invalid ${key} records.`);
+    return records;
+  };
+  const changes = [];
+  try {
+    const roster = read(STORAGE_KEYS.TEAM_ROSTER);
+    const matchesPlayer = (entry) => String(entry?.id || "") === playerId;
+    const current = roster.find(matchesPlayer);
+    if (!current || JSON.stringify(normalizeTeamPlayer(current)) !== JSON.stringify(player)) {
+      showToast("The roster player changed. Review the row before removing them.", { type: "warning" });
+      return;
+    }
+    for (const key of [STORAGE_KEYS.TEAM_PERSONNEL_PACKAGES, STORAGE_KEYS.TEAM_SWAP_GROUPS]) {
+      const records = read(key);
+      const updated = records.map((record) => {
+        const depthChart = normalizeTeamDepthChart(record.depthChart, record.assignments);
+        if (!Object.values(depthChart).some((ids) => ids.includes(playerId))) return record;
+        for (const [slot, ids] of Object.entries(depthChart)) {
+          const remaining = ids.filter((id) => id !== playerId);
+          if (remaining.length) depthChart[slot] = remaining;
+          else delete depthChart[slot];
+        }
+        return { ...record, depthChart, assignments: getPrimaryAssignmentsFromDepthChart(depthChart) };
+      });
+      if (updated.some((record, index) => record !== records[index])) changes.push([key, updated]);
+    }
+    changes.push([STORAGE_KEYS.TEAM_ROSTER, roster.filter((entry) => !matchesPlayer(entry))]);
+    if (!storageManager.setLocalRecordsTogether(changes)) {
+      updateTeamSettingsAutosaveStatus(false);
+      showToast("Could not save roster", { type: "warning" });
+      return;
+    }
+  } catch (error) {
+    console.error("Could not complete roster removal:", error);
+    _teamInvalidateReadCache();
+    updateTeamSettingsAutosaveStatus(false);
+    showToast("Could not complete roster removal. Review your saved Team Settings before retrying.", { type: "error" });
     return;
   }
 
-  const packages = getTeamPersonnelPackages().map((pkg) => {
-    const depthChart = normalizeTeamDepthChart(pkg.depthChart, pkg.assignments);
-    Object.keys(depthChart).forEach((slotKey) => {
-      depthChart[slotKey] = depthChart[slotKey].filter((value) => value !== playerId);
-      if (!depthChart[slotKey].length) delete depthChart[slotKey];
-    });
-    return { ...pkg, depthChart, assignments: getPrimaryAssignmentsFromDepthChart(depthChart) };
-  });
-  saveTeamPersonnelPackages(packages);
-
-  const swapGroups = getTeamSwapGroups().map((group) => {
-    const depthChart = normalizeTeamDepthChart(group.depthChart, group.assignments);
-    Object.keys(depthChart).forEach((slotKey) => {
-      depthChart[slotKey] = depthChart[slotKey].filter((value) => value !== playerId);
-      if (!depthChart[slotKey].length) delete depthChart[slotKey];
-    });
-    return { ...group, depthChart, assignments: getPrimaryAssignmentsFromDepthChart(depthChart) };
-  });
-  saveTeamSwapGroups(swapGroups);
-
-  syncTeamSettingsDependents();
+  changes.forEach(([key]) => _teamInvalidateReadCache(key));
+  updateTeamSettingsAutosaveStatus(true);
+  syncTeamSettingsDependents({ id: "teamRosterSearchInput" });
+  changes.forEach(([key]) => window.queueCloudAutoPush?.(key, "set"));
   showToast("Player removed from roster");
 }
 

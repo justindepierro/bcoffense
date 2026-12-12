@@ -2825,6 +2825,36 @@ const storageManager = {
     }
   },
 
+  setLocalRecordsTogether(entries) {
+    const records = entries.map(([key, value]) => {
+      const storageKey = _localStorageKeyFor(key);
+      return { key, value, storageKey, previous: localStorage.getItem(storageKey) };
+    });
+    let attempted = 0;
+    try {
+      for (const { key, value } of records) {
+        attempted++;
+        if (!this.set(key, value, { skipCloudAutoPush: true })) throw new Error(`Could not save ${key}.`);
+      }
+      return true;
+    } catch (error) {
+      let restoreError = null;
+      for (const { storageKey, previous } of records.slice(0, attempted).reverse()) {
+        try {
+          // Use the exact previous bytes, including legacy values and absent keys.
+          if (localStorage.getItem(storageKey) === previous) continue;
+          if (previous === null) localStorage.removeItem(storageKey);
+          else localStorage.setItem(storageKey, previous);
+        } catch (failedRestore) {
+          restoreError ??= failedRestore;
+        }
+      }
+      if (restoreError) throw new Error("The previous local records could not be restored.", { cause: restoreError });
+      console.warn("Local record update was rolled back:", error);
+      return false;
+    }
+  },
+
   remove(key) {
     _storageAssertWriteReady(key);
     const storageKey = _localStorageKeyFor(key);

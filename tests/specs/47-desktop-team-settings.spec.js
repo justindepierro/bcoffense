@@ -225,6 +225,7 @@ test.describe("Desktop Team Settings", () => {
     await expect(status).toHaveText("Could not save changes");
     await expect(inlineName).toHaveValue("Riley Pending");
     await riley.getByRole("button", { name: "Remove Riley Arc", exact: true }).press("Enter");
+    await page.getByRole("dialog", { name: "Remove roster player" }).getByRole("button", { name: "Remove player" }).press("Enter");
     await expect(toast).toHaveText("Could not save roster");
     expect(await savedNames()).toEqual(originalNames);
     expect(await page.evaluate(() => getPersonnelPackageDepthChart("Flex").qb)).toEqual(["settings-riley", "settings-avery"]);
@@ -236,6 +237,108 @@ test.describe("Desktop Team Settings", () => {
     await expect.poll(savedNames).toEqual([...originalNames, "Morgan Fade", "Shay Motion", "Evan North"]);
     await expect(name).toHaveValue("");
     await expect(paste).toHaveValue("");
+  });
+
+  test("roster removal confirms one player and rolls back refused depth and roster writes", async ({ page }, testInfo) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.evaluate(() => {
+      const changeup = getTeamSwapGroups();
+      changeup[0].depthChart = { qb: ["settings-avery", "settings-riley", "settings-jordan"], lt: ["settings-riley"] };
+      saveTeamSwapGroups(changeup);
+    });
+    await openTeamSettings(page, "roster");
+    const before = await page.evaluate(() => ({
+      roster: storageManager.get(STORAGE_KEYS.TEAM_ROSTER),
+      packages: storageManager.get(STORAGE_KEYS.TEAM_PERSONNEL_PACKAGES),
+      groups: storageManager.get(STORAGE_KEYS.TEAM_SWAP_GROUPS),
+    }));
+    const snapshot = () => page.evaluate(() => ({
+      roster: storageManager.get(STORAGE_KEYS.TEAM_ROSTER),
+      packages: storageManager.get(STORAGE_KEYS.TEAM_PERSONNEL_PACKAGES),
+      groups: storageManager.get(STORAGE_KEYS.TEAM_SWAP_GROUPS),
+    }));
+    const riley = page.locator('.team-roster-row[data-player-id="settings-riley"]');
+    await riley.getByRole("button", { name: "Edit", exact: true }).press("Enter");
+    const start = riley.getByRole("button", { name: "Remove Riley Arc", exact: true });
+    const dialog = page.getByRole("dialog", { name: "Remove roster player", exact: true });
+    const confirm = dialog.getByRole("button", { name: "Remove player", exact: true });
+    const status = page.locator("#teamSettingsSaveStatus");
+    await start.press("Enter");
+    await expect(dialog).toContainText("Riley Arc");
+    await expect(dialog).toContainText("depth charts");
+    await expect(dialog.getByRole("button", { name: "Cancel" })).toBeFocused();
+    await page.screenshot({ path: testInfo.outputPath("remove-roster-player.png"), animations: "disabled", scale: "css" });
+    await page.keyboard.press("Escape");
+    await expect(start).toBeFocused();
+    expect(await snapshot()).toEqual(before);
+
+    await start.press("Enter");
+    await page.evaluate((roster) => storageManager.set(STORAGE_KEYS.TEAM_ROSTER,
+      roster.map((player) => player.id === "settings-riley" ? { ...player, name: "Renamed during review" } : player),
+      { skipCloudAutoPush: true }), before.roster);
+    const renamed = await snapshot();
+    await confirm.press("Enter");
+    await expect(page.locator(".toast.show")).toContainText("The roster player changed");
+    expect(await snapshot()).toEqual(renamed);
+    await page.evaluate((roster) => {
+      storageManager.set(STORAGE_KEYS.TEAM_ROSTER, roster, { skipCloudAutoPush: true });
+      _teamInvalidateReadCache(STORAGE_KEYS.TEAM_ROSTER);
+    }, before.roster);
+
+    await page.evaluate(() => {
+      const set = storageManager.set;
+      const queue = window.queueCloudAutoPush;
+      const keys = [STORAGE_KEYS.TEAM_PERSONNEL_PACKAGES, STORAGE_KEYS.TEAM_SWAP_GROUPS, STORAGE_KEYS.TEAM_ROSTER];
+      document.documentElement.dataset.rosterRemovalQueued = "[]";
+      window.queueCloudAutoPush = (key, reason) => {
+        if (!keys.includes(key)) return queue(key, reason);
+        const root = document.documentElement;
+        root.dataset.rosterRemovalQueued = JSON.stringify([...JSON.parse(root.dataset.rosterRemovalQueued), key]);
+        return true;
+      };
+      storageManager.set = function (key, value, options) {
+        if (key === document.documentElement.dataset.rejectRemovalKey) return false;
+        return set.call(this, key, value, options);
+      };
+    });
+    const queued = () => page.evaluate(() => JSON.parse(document.documentElement.dataset.rosterRemovalQueued));
+    for (const key of ["teamSwapGroups", "teamRoster"]) {
+      await page.evaluate((key) => { document.documentElement.dataset.rejectRemovalKey = key; }, key);
+      await start.press("Enter");
+      await confirm.press("Enter");
+      await expect(status).toHaveText("Could not save changes");
+      await expect(page.locator(".toast.show")).toContainText("Could not save roster");
+      await expect(start).toBeFocused();
+      expect(await snapshot()).toEqual(before);
+      expect(await queued()).toEqual([]);
+    }
+
+    await page.evaluate(() => { delete document.documentElement.dataset.rejectRemovalKey; });
+    await start.press("Enter");
+    await confirm.press("Enter");
+    await expect(riley).toHaveCount(0);
+    await expect(page.locator("#teamRosterSearchInput")).toBeFocused();
+    const expected = {
+      roster: before.roster.filter(({ id }) => id !== "settings-riley"),
+      packages: [{ ...before.packages[0], depthChart: { qb: ["settings-avery"] }, assignments: { qb: "settings-avery" } }, before.packages[1]],
+      groups: [{ ...before.groups[0], depthChart: { qb: ["settings-avery", "settings-jordan"] }, assignments: { qb: "settings-avery" } }, before.groups[1]],
+    };
+    expect(await snapshot()).toEqual(expected);
+    expect((await queued()).sort()).toEqual(["teamPersonnelPackages", "teamRoster", "teamSwapGroups"]);
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await expect(page.locator("body")).toHaveClass(/app-ready/);
+    await openTeamSettings(page, "roster");
+    await expect(riley).toHaveCount(0);
+    await expect(page.locator("#teamRosterList .team-roster-player strong")).toHaveText(["Avery Bend", "Jordan Edge"]);
+    expect(await snapshot()).toEqual(expected);
+    await page.locator('[data-action="setTeamSettingsSurface"][data-arg="personnel"]').click();
+    for (const [label, values] of [["Flex personnel package", ["settings-avery"]],
+      ["Changeup sub package", ["settings-avery", "settings-jordan"]]]) {
+      const toggle = page.getByRole("button", { name: new RegExp(`^(Expand|Collapse) ${label}$`) });
+      if (await toggle.getAttribute("aria-expanded") === "false") await toggle.press("Enter");
+      const chart = page.locator(".team-package-card").filter({ has: toggle });
+      await expect.poll(() => chart.locator('select[data-slot="qb"]').evaluateAll((selects) => selects.map((select) => select.value))).toEqual(values);
+    }
   });
 
   test("roster link failures keep the saved selection and offer the same actions for retry", async ({ page }) => {

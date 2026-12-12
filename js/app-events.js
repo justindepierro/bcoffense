@@ -823,7 +823,7 @@ document.addEventListener("click", (e) => {
       toggleWbFavorite(parseInt(el.dataset.idx, 10));
       return;
     case "removeTeamPlayer":
-      removeTeamPlayer(el.dataset.playerId);
+      removeTeamPlayer(el.dataset.playerId, el);
       return;
     case "removeTeamPersonnelPackage":
       removeTeamPersonnelPackage(parseInt(el.dataset.packageIndex, 10));
