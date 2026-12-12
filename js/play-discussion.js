@@ -1933,10 +1933,16 @@ async function warnDiscPost(postId) {
 }
 
 async function muteDiscPost(postId) {
-  const daysStr = await showPrompt("Choose 1–30 days to mute this author. The post stays in review.", "1", { title: "Mute author", iconName: "volume-off" });
-  if (daysStr === null) return; // cancelled
-  const days = parseInt(daysStr, 10);
-  if (!days || days < 1 || days > 30) { showToast("Enter a number between 1 and 30.", { duration: 2500, type: "error" }); return; }
+  const input = await showPrompt("Choose a whole number of days from 1 to 30. The post stays in review.", "1", { title: "Mute author", iconName: "volume-off" });
+  if (input === null) return;
+  const days = Number(input);
+  if (!/^\d+$/.test(input.trim()) || days < 1 || days > 30) {
+    const message = "Enter a whole number between 1 and 30.";
+    if (!_discShowModerationReceipt(_discModerationRow(postId)?.querySelector(".disc-mod-receipt"), message, true)) {
+      showToast(message, { duration: 2500, type: "error" });
+    }
+    return;
+  }
   const reason = `Muted for ${days} day${days === 1 ? "" : "s"} by coach`;
   await _discModerationAction(postId, "mute", reason, { muteDays: days });
 }
@@ -2036,21 +2042,26 @@ function _discModerationRow(postId) {
   return postId ? document.querySelector(`#discModerationOverlay [data-post-id="${CSS.escape(String(postId))}"]`) : null;
 }
 
+function _discShowModerationReceipt(receipt, message, isError = false) {
+  if (!receipt?.isConnected) return false;
+  receipt.hidden = false;
+  receipt.classList.toggle("disc-error", isError);
+  receipt.textContent = message;
+  return true;
+}
+
 async function _discModerationAction(postId, action, reason, extras = {}) {
   if (!canModerateDiscussions() || _discModerationBusy.has(postId)) return false;
   const user = _discAuthUser();
   const row = _discModerationRow(postId);
   const controls = [...(row?.querySelectorAll("button:not(:disabled)") || [])];
+  const opener = controls.find((button) => button === document.activeElement);
+  const playId = row?.dataset.playId;
   const receipt = row?.querySelector(".disc-mod-receipt");
-  const showReceipt = (message, isError = false) => {
-    if (!receipt?.isConnected) return;
-    receipt.hidden = false;
-    receipt.classList.toggle("disc-error", isError);
-    receipt.textContent = message;
-  };
   _discModerationBusy.add(postId);
+  if (opener) focusLayerElement(row);
   controls.forEach((button) => { button.disabled = true; });
-  showReceipt("Updating…");
+  _discShowModerationReceipt(receipt, "Updating…");
   try {
     const res = await fetch(`/api/moderation/${encodeURIComponent(postId)}`, {
       method: "POST",
@@ -2064,25 +2075,27 @@ async function _discModerationAction(postId, action, reason, extras = {}) {
       approve: "Post published.", edit_approve: "Edited post published.", reject: "Post kept hidden.",
       warn: "Warning logged.", mute: "Author muted.", lock_thread: "Thread locked.", account_review: "Account flagged.",
     }[action] || "Post updated.";
-    showReceipt(data.reviewPending ? `${outcome} Post remains in review.` : outcome);
+    const displayed = _discShowModerationReceipt(receipt, data.reviewPending ? `${outcome} Post remains in review.` : outcome);
     if (row?.isConnected) {
       if (typeof data.editedBody === "string") row.querySelector(".disc-mod-body").textContent = _discStoredBodyText(data.editedBody);
       const status = row.querySelector(".disc-mod-status");
       if (!data.reviewPending) {
         status.textContent = data.newStatus === "approved" ? "Published" : "Reviewed · hidden";
         row.querySelector(".disc-mod-actions")?.remove();
-        row.focus({ preventScroll: true });
-      } else if (data.threadLocked) {
-        const lock = row.querySelector("[data-action=lockDiscThreadFromQueue]");
-        if (lock) lock.textContent = "Thread locked";
       }
     }
-    if (row?.dataset.playId && (["approve", "edit_approve", "reject", "lock_thread"].includes(action))) {
-      _discInvalidateThreadCache(row.dataset.playId);
-      _discInvalidateThreadCache(encodeURIComponent(row.dataset.playId));
+    if (data.threadLocked && playId) {
+      document.querySelectorAll(`#discModerationBody [data-play-id="${CSS.escape(playId)}"] [data-action=lockDiscThreadFromQueue]`).forEach((button) => {
+        button.textContent = "Thread locked";
+        button.disabled = true;
+      });
+    }
+    if (playId && (["approve", "edit_approve", "reject", "lock_thread"].includes(action))) {
+      _discInvalidateThreadCache(playId);
+      _discInvalidateThreadCache(encodeURIComponent(playId));
       if (typeof _discRefreshVisibleThreads === "function") _discRefreshVisibleThreads();
     }
-    if (!receipt?.isConnected) showToast(outcome, { type: "success" });
+    if (!displayed) showToast(outcome, { type: "success" });
     _discModerationCountRequest?.abort();
     _discModerationCountRequest = null;
     _discCheckModerationQueue();
@@ -2090,8 +2103,7 @@ async function _discModerationAction(postId, action, reason, extras = {}) {
   } catch (err) {
     if (user === _discAuthUser()) {
       const message = err.message || "Could not update moderation.";
-      if (receipt?.isConnected) showReceipt(message, true);
-      else showToast(message, { type: "error" });
+      if (!_discShowModerationReceipt(receipt, message, true)) showToast(message, { type: "error" });
     }
     return false;
   } finally {
@@ -2099,6 +2111,7 @@ async function _discModerationAction(postId, action, reason, extras = {}) {
     controls.forEach((button) => {
       if (button.textContent !== "Thread locked") button.disabled = false;
     });
+    if (opener?.isConnected && !opener.disabled && document.activeElement === row) focusLayerElement(opener);
   }
 }
 

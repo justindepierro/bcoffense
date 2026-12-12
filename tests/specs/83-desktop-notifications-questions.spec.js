@@ -567,3 +567,177 @@ test("Player discussion Outbox preserves a pending post across reload, scopes it
   await expect(exactPost(workflow(page), accepted[0].id)).toContainText(edited);
   await expect(workflow(page)).not.toContainText(original);
 });
+
+async function openModerationAuditThread(page, user, call) {
+  await signedIn(page, { actor: user });
+  await openShell(page, user);
+  if (user.role === "coach") await seedCoachPlaybook(page);
+  await goToTab(page, "playbook");
+  await page.locator("#playbook").getByRole("button", { name: new RegExp(`Ask .* ${call.play}$`, "i") }).press("Enter");
+  await expect(workflow(page).locator("#pbWfPanelTitle")).toContainText(call.play);
+  return workflow(page);
+}
+
+for (const managed of [false, true]) {
+  test(`Play Discussion moderator ${managed ? "with both grants" : "with full coach access"} acts on the exact held post`, async ({ page, browser, baseURL }, testInfo) => {
+    const moderated = actor("coach", managed ? "managed-moderator" : "full-moderator", managed ? {
+      managedCoach: true, permissions: ["tab:playbook", "feature:questions", "feature:comments", "feature:edit_workspace"],
+    } : {});
+    const held = (id, play, label) => post(id, `Held discussion for ${label}.`, {
+      authorId: id + "-author", authorName: label, playId: play._id, moderationStatus: "pending_review", reviewPending: true,
+    });
+    const publish = held("audit-publish", power, "Avery");
+    const lock = held("audit-lock", power, "Blake");
+    const neighbor = held("audit-mute", counter, "Cameron");
+    const pending = [publish, lock, neighbor];
+    const locked = new Set();
+    const muted = new Map();
+    const writes = [];
+    const holdFirst = Promise.withResolvers();
+    let rejectPublish = true;
+    async function installDiscussion(target, isPlayer = false) {
+      await target.route("**/api/threads/**", (route) => {
+        const id = decodeURIComponent(new URL(route.request().url()).pathname.split("/").at(-1));
+        if (id === "batch-counts") return route.fulfill({ json: { ok: true, counts: {} } });
+        const selected = pending.filter((entry) => entry.playId === id && (!isPlayer || entry.moderationStatus === "approved"));
+        return route.fulfill({ json: { ok: true, posts: selected, hasMore: false,
+          thread: { id, total: selected.length, locked: locked.has(id) } } });
+      });
+    }
+    await installDiscussion(page);
+    await page.route("**/api/moderation/**", async (route) => {
+      const request = route.request();
+      if (request.method() === "GET") {
+        return route.fulfill({ json: { ok: true, count: pending.filter(({ reviewPending }) => reviewPending).length,
+          posts: pending.filter(({ reviewPending }) => reviewPending).map((entry) => ({ ...entry, threadLocked: locked.has(entry.playId) })) } });
+      }
+      const id = decodeURIComponent(new URL(request.url()).pathname.split("/").at(-1));
+      const body = request.postDataJSON();
+      writes.push({ id, ...body });
+      const entry = pending.find((record) => record.id === id);
+      expect(entry).toBeDefined();
+      if (body.action === "approve" && rejectPublish) {
+        rejectPublish = false;
+        await holdFirst.promise;
+        return route.fulfill({ status: 503, json: { ok: false, error: "Publish temporarily unavailable." } });
+      }
+      if (body.action === "approve") {
+        entry.moderationStatus = "approved";
+        entry.reviewPending = false;
+      }
+      if (body.action === "lock_thread") locked.add(entry.playId);
+      if (body.action === "mute") muted.set(entry.authorId, body.muteDays);
+      return route.fulfill({ json: { ok: true, newStatus: entry.moderationStatus,
+        reviewPending: entry.reviewPending, threadLocked: locked.has(entry.playId) } });
+    });
+
+    const panel = await openModerationAuditThread(page, moderated, power);
+    const review = panel.getByRole("button", { name: "Review", exact: true });
+    await review.press("Enter");
+    const queue = page.getByRole("dialog", { name: "Moderation queue" });
+    const row = (entry) => exactPost(queue, entry.id);
+    const button = (entry, name) => row(entry).getByRole("button", { name, exact: true });
+    const receipt = (entry) => row(entry).getByRole("status");
+    await expect(queue.getByText("3 to review")).toBeVisible();
+    const publishButton = button(publish, "Publish post");
+    try {
+      await publishButton.press("Enter");
+      await expect(receipt(publish)).toHaveText("Updating…");
+      await expect(publishButton).toBeDisabled();
+      await expect(button(lock, "Publish post")).toBeEnabled();
+      expect(writes).toHaveLength(1);
+    } finally {
+      holdFirst.resolve();
+    }
+    await expect(receipt(publish)).toHaveText("Publish temporarily unavailable.");
+    await expect(publishButton).toBeFocused();
+    await expect(row(publish)).toContainText("Held for review");
+    expect(publish.reviewPending).toBe(true);
+
+    await row(lock).getByText("More actions", { exact: true }).click();
+    const lockButton = button(lock, "Lock thread");
+    await lockButton.press("Enter");
+    const lockDialog = page.getByRole("dialog", { name: "Lock thread", exact: true });
+    await lockDialog.getByRole("button", { name: "Cancel" }).click();
+    await expect(lockButton).toBeFocused();
+    expect(writes).toHaveLength(1);
+    await lockButton.press("Enter");
+    await lockDialog.getByRole("button", { name: "Lock thread", exact: true }).click();
+    await expect(receipt(lock)).toHaveText("Thread locked. Post remains in review.");
+    await expect(button(lock, "Thread locked")).toBeDisabled();
+    await row(publish).getByText("More actions", { exact: true }).click();
+    await expect(button(publish, "Thread locked")).toBeDisabled();
+    expect([...locked]).toEqual([power._id]);
+
+    await row(neighbor).getByText("More actions", { exact: true }).click();
+    await expect(button(neighbor, "Lock thread")).toBeEnabled();
+    const muteButton = button(neighbor, "Mute author");
+    const muteDialog = page.getByRole("dialog", { name: "Mute author", exact: true });
+    await muteButton.press("Enter");
+    await muteDialog.getByRole("button", { name: "Cancel" }).click();
+    await expect(muteButton).toBeFocused();
+    expect(writes).toHaveLength(2);
+    await muteButton.press("Enter");
+    await muteDialog.getByRole("textbox").fill("2.5");
+    await muteDialog.getByRole("button", { name: "OK" }).click();
+    await expect(receipt(neighbor)).toHaveText("Enter a whole number between 1 and 30.");
+    expect(writes).toHaveLength(2);
+    await muteButton.press("Enter");
+    await muteDialog.getByRole("textbox").fill("3");
+    await muteDialog.getByRole("button", { name: "OK" }).click();
+    await expect(receipt(neighbor)).toHaveText("Author muted. Post remains in review.");
+    await expect(receipt(neighbor)).not.toHaveClass(/disc-error/);
+    expect([...muted]).toEqual([[neighbor.authorId, 3]]);
+
+    await publishButton.press("Enter");
+    await expect(receipt(publish)).toHaveText("Post published.");
+    await expect(row(publish)).toBeFocused();
+    await expect(row(publish)).toContainText("Published");
+    await expect(publishButton).toHaveCount(0);
+    await expect(queue.getByText("2 to review")).toBeVisible();
+    expect(writes).toEqual([
+      { id: publish.id, action: "approve", reason: "Approved by coach" },
+      { id: lock.id, action: "lock_thread", reason: "Thread locked from moderation queue" },
+      { id: neighbor.id, action: "mute", reason: "Muted for 3 days by coach", muteDays: 3 },
+      { id: publish.id, action: "approve", reason: "Approved by coach" },
+    ]);
+    await page.screenshot({ path: testInfo.outputPath("moderation-receipts.png"), animations: "disabled", scale: "css" });
+    await queue.getByRole("button", { name: "Close", exact: true }).press("Enter");
+    await expect(review).toBeFocused();
+
+    if (managed) return;
+    const reader = await browser.newContext({ baseURL, viewport: page.viewportSize(), serviceWorkers: "block" });
+    try {
+      const playerPage = await reader.newPage();
+      await installDiscussion(playerPage, true);
+      const thread = await openModerationAuditThread(playerPage, player, power);
+      await expect(exactPost(thread, publish.id)).toContainText(publish.body);
+      await expect(exactPost(thread, lock.id)).toHaveCount(0);
+      await expect(thread.getByText("This discussion is closed to posting.")).toBeVisible();
+      await expect(thread.getByRole("button", { name: "Review", exact: true })).toHaveCount(0);
+      await playerPage.keyboard.press("Escape");
+      const neighboringThread = await openModerationAuditThread(playerPage, player, counter);
+      await expect(exactPost(neighboringThread, neighbor.id)).toHaveCount(0);
+      await expect(neighboringThread.getByText("This discussion is closed to posting.")).toBeHidden();
+    } finally {
+      await reader.close();
+    }
+  });
+}
+
+test("Play Discussion hides staff moderation when the managed coach is missing a grant", async ({ page }) => {
+  const limited = actor("coach", "limited-moderator", {
+    managedCoach: true, permissions: ["tab:playbook", "feature:questions", "feature:comments"],
+  });
+  const requests = [];
+  await page.route("**/api/moderation/**", (route) => {
+    requests.push(route.request().url());
+    return route.fulfill({ json: { ok: true, count: 1, posts: [] } });
+  });
+  await page.route(`**/api/threads/${power._id}*`, (route) => fulfillThread(route, [question]));
+  const panel = await openModerationAuditThread(page, limited, power);
+  await expect(panel.getByText(questionText)).toBeVisible();
+  await expect(panel.getByRole("button", { name: "Review", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("dialog", { name: "Moderation queue" })).toHaveCount(0);
+  expect(requests).toEqual([]);
+});

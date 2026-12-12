@@ -104,6 +104,7 @@ Batch 48 closed the control inventory. The worklist in `.gate-artifacts/desktop-
   - [x] Verify Playbook Load Plan and Reset Plan. Cancel preserves both opponents. Append deduplicates snapshot tags, Replace keeps the active board and replaces only its tags, and Reset clears the selected opponent's board and tags. Check save refusal, opponent changes during confirmation, and reload persistence.
   - [x] Verify Smart Builder Top Picks previews, cancellation, stale source and destination checks, and save retries in Call Sheet, Script, and Wristband. Compare exact category IDs, Script period and call order, and Wristband cell numbers and capacity.
   - [x] Verify Bulletin Board Retry post keeps keyboard focus on the original card and confirms the same post ID and one alert after a lost receipt. Verify Edit message restores the exact rejected reply and parent, sends one corrected reply, and preserves the neighboring draft.
+  - [x] Verify Play Discussion Publish post, Lock thread, and Mute author as a full coach and a managed coach with both grants. Verify failed publish and retry, prompt cancellation, exact scope, and the resulting player view. Check that a managed coach missing a grant has no Review launcher.
   - [ ] Map the remaining inventory entries to verified outcomes or explicit gaps.
 - [x] **06. Establish the automated baseline.** Run quick checks, the static UI audit, and focused local desktop browser specs. Record results with the tested commit.
 - [x] **07. Capture visual baselines.** Capture representative tabs, layers, and populated, empty, selected, and error states with deterministic fixtures.
@@ -916,6 +917,12 @@ Use the log for scope, evidence, and confirmed defects. Prioritize data loss, wr
 | Point | Fix and verification |
 | --- | --- |
 | 05, 81–82, 84, 100 | Bulletin Board Retry post focuses the same card as its status changes from Send unconfirmed to Posting and then confirmed. Chromium and desktop WebKit matched both receipt lookups to the accepted post ID, one publish request, and one player alert. Edit message focused the rejected reply's original composer, sent the corrected text to its exact parent, and preserved the neighboring draft. Only the corrected reply generated a coach alert. [Bulletin Board recovery checks](tests/specs/41-team-stream.spec.js#L697) |
+
+### Fifty-second fix batch
+
+| Point | Fix and verification |
+| --- | --- |
+| 05, 42, 84, 100 | Play Discussion moderation returns keyboard focus to Publish post after a failed write. A confirmed lock disables Lock thread on queue rows for the same play. Mute author accepts whole days from 1 to 30 and replaces the selected row's validation message when retry starts. Chromium and desktop WebKit verified both permitted coach roles, zero moderation requests for a managed coach missing a grant, Cancel with zero writes, the exact three-day mute, and the published post and locked composer in the player view. The neighboring discussion stayed open and its held post stayed hidden. [Moderation checks](tests/specs/83-desktop-notifications-questions.spec.js#L582) |
 
 ### Open desktop findings
 
