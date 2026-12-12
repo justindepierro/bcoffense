@@ -109,6 +109,7 @@ Batch 48 closed the control inventory. The worklist in `.gate-artifacts/desktop-
   - [x] Verify Roster Remove player cancellation, a changed row, refused roster and sub-package writes, and a successful retry. Compare exact roster and depth order after reload.
   - [x] Verify Call Sheet Category options for Rename, Add and Edit Note, Target Save and Clear, Clear Category and Undo, and custom Delete. Check keyboard return, the updated state after a stale confirmation, and the neighboring category after reload.
   - [x] Verify the Call Sheet Sources Wristband clear button for a regular link, a link with an auto-filled category, and an empty saved card. Compare the saved link, numbers, categories, source card, and keyboard focus through write refusal, retry, and reload.
+  - [x] Open Playbook Data Health vocabulary Cleanup and use Apply Merge, Show All, and Apply Standard. Verify the filtered workset, zero writes on Cancel, exact saved rows, explicit retry after a refused write, and keyboard focus across confirmation and updated controls.
   - [ ] Map the remaining inventory entries to verified outcomes or explicit gaps.
 - [x] **06. Establish the automated baseline.** Run quick checks, the static UI audit, and focused local desktop browser specs. Record results with the tested commit.
 - [x] **07. Capture visual baselines.** Capture representative tabs, layers, and populated, empty, selected, and error states with deterministic fixtures.
@@ -951,6 +952,12 @@ Use the log for scope, evidence, and confirmed defects. Prioritize data loss, wr
 | Point | Fix and verification |
 | --- | --- |
 | 05, 57, 59, 91, 100 | Call Sheet Sources exposes Clear loaded Wristband on populated and empty links. The unlink and its row changes save together. Chromium and desktop WebKit verified that refusing either the settings or sheet write preserves the link and queues no workspace publish. Retry removes cached numbers A11 and B11 and clears Base Pass only when configured as the auto category. The source Wristband, approved personnel, other calls, notes, and targets survive reload. Focus moves to Load wristband after a successful unlink. [Linked Wristband checks](tests/specs/145-desktop-callsheet-category-actions.spec.js#L334) |
+
+### Fifty-seventh fix batch
+
+| Point | Fix and verification |
+| --- | --- |
+| 05, 20–23, 32–33, 100 | In Playbook Data Health vocabulary Cleanup, a saved merge moves focus to Show All. Show All and a saved standardization return focus to the field picker. A refused merge puts focus on Done for retry, and a refused Show All keeps focus on its own button. Chromium and desktop WebKit verified that Cancel writes nothing, merging one reviewed Trips row leaves the excluded row intact, Show All keeps the six-play workset, and applying the second standardization group changes only the selected Doubles spelling. [Vocabulary cleanup checks](tests/specs/119-desktop-playbook-reports.spec.js#L172) |
 
 ### Open desktop findings
 

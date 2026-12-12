@@ -1414,6 +1414,15 @@ function _bindSanitizeStandardizeHandlers(scope) {
   });
 }
 
+function _sanitizeRestoreActionFocus(hadFocus, selector) {
+  if (!hadFocus || document.activeElement !== document.body) return;
+  const overlay = document.querySelector("#playbookSanitizeOverlay.visible");
+  const target = selector || (_sanitizeNeedsReview
+    ? "#playbookSanitizeReviewDownload"
+    : '.custom-modal-actions [data-action="closePlaybookSanitize"]');
+  overlay?.querySelector(target)?.focus();
+}
+
 async function applySanitizeStandardizeGroup(indexStr) {
   if (!await _sanitizeFlushBeforeAction()) return;
   const index = parseInt(indexStr, 10);
@@ -1452,18 +1461,23 @@ async function applySanitizeStandardizeGroup(indexStr) {
     showToast("The playbook changed during confirmation. Review the cleanup and try again.", { type: "error", duration: 7000 });
     return;
   }
+  const hadFocus = document.activeElement?.matches(`[data-action="applySanitizeStandardizeGroup"][data-arg="${index}"]`);
   if (!_sanitizeBeginPending()) return;
   changes.forEach(({ play }) => {
     setPlayFieldPreservingRosterIdentity(play, def.key, target);
   });
   _sanitizeInvalidateVocab();
-  if (!_sanitizeRecordMutation() || !await _persistSanitizeChanges({ captureActive: false })) return;
+  if (!_sanitizeRecordMutation() || !await _persistSanitizeChanges({ captureActive: false })) {
+    _sanitizeRestoreActionFocus(hadFocus);
+    return;
+  }
   showToast(`Standardized ${changes.length} ${changes.length === 1 ? "row" : "rows"}`, {
     duration: 2200,
     type: "success",
   });
   _renderSanitizePicker();
   _renderSanitizeList();
+  _sanitizeRestoreActionFocus(hadFocus, "#playbookSanitizeField");
 }
 
 function _sanitizeFocusCounts(def, entries) {
@@ -1540,10 +1554,16 @@ function _bindSanitizeFocusHandlers() {
 }
 
 async function clearSanitizeFocus() {
-  if (hasUnsavedPlaybookCleanup() && !await _sanitizeFlushBeforeAction()) return;
+  const showAll = '[data-action="clearSanitizeFocus"]';
+  const hadFocus = document.activeElement?.matches(showAll);
+  if (hasUnsavedPlaybookCleanup() && !await _sanitizeFlushBeforeAction()) {
+    _sanitizeRestoreActionFocus(hadFocus, _sanitizeNeedsReview ? undefined : showAll);
+    return;
+  }
   _sanitizeClearFocus();
   _renderSanitizePicker();
   _renderSanitizeList();
+  _sanitizeRestoreActionFocus(hadFocus, "#playbookSanitizeField");
 }
 
 async function applySanitizeFocusedMerge() {
@@ -1578,18 +1598,23 @@ async function applySanitizeFocusedMerge() {
     showToast("The playbook changed during confirmation. Review the cleanup and try again.", { type: "error", duration: 7000 });
     return;
   }
+  const hadFocus = document.activeElement?.matches('[data-action="applySanitizeFocusedMerge"]');
   if (!_sanitizeBeginPending()) return;
   changes.forEach(({ play }) => {
     setPlayFieldPreservingRosterIdentity(play, def.key, target);
   });
   _sanitizeInvalidateVocab();
-  if (!_sanitizeRecordMutation() || !await _persistSanitizeChanges({ captureActive: false })) return;
+  if (!_sanitizeRecordMutation() || !await _persistSanitizeChanges({ captureActive: false })) {
+    _sanitizeRestoreActionFocus(hadFocus);
+    return;
+  }
   showToast(`Merged ${changes.length} ${changes.length === 1 ? "row" : "rows"}`, {
     duration: 2200,
     type: "success",
   });
   _renderSanitizePicker();
   _renderSanitizeList();
+  _sanitizeRestoreActionFocus(hadFocus, '[data-action="clearSanitizeFocus"]');
 }
 
 function _bindSanitizeRowHandlers(scope) {

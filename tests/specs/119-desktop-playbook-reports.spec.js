@@ -123,6 +123,144 @@ test("Data Health reports full counts, opens the exact excluded call, and mainta
   await expect(rows(page)).toHaveCount(1);
 });
 
+const vocabularyPlays = [
+  ["vocab-trips", "Audit Batch Trips Base", "Trips"],
+  ["vocab-trips-variant", "Audit Batch Trips Variant", "trips"],
+  ["vocab-trips-outside", "Audit Outside Trips Variant", "trips"],
+  ["vocab-bunch", "Audit Batch Bunch Base", "Bunch"],
+  ["vocab-bunch-variant", "Audit Batch Bunch Variant", "bunch"],
+  ["vocab-doubles", "Audit Batch Doubles Base", "Doubles"],
+  ["vocab-doubles-variant", "Audit Batch Doubles Variant", "doubles"],
+].map(([id, play, formation]) => ({ ...tag, id, play, formation }));
+
+async function openVocabularyCleanup(page) {
+  await page.evaluate(async (fixture) => {
+    plays = fixture;
+    if (!await storageManager.setPlaybook(plays)) throw new Error("Could not seed vocabulary cleanup.");
+    invalidateFilterCache();
+    populateFilters();
+    filterPlays();
+    const setPlaybook = storageManager.setPlaybook.bind(storageManager);
+    window.vocabularyWrites = 0;
+    storageManager.setPlaybook = (...args) => {
+      window.vocabularyWrites++;
+      return setPlaybook(...args);
+    };
+  }, vocabularyPlays);
+  await search(page).fill("Audit Batch");
+  await expect(rows(page)).toHaveCount(6);
+  const health = await openReport(page, "openPlaybookDataHealth", "Playbook Data Health");
+  const vocabulary = section(health, "Vocabulary Consistency");
+  const issue = vocabulary.locator(".pb-health-vocab-card").filter({ has: page.getByText("Trips", { exact: true }) })
+    .filter({ has: page.getByText("trips", { exact: true }) });
+  await issue.getByRole("button", { name: "Cleanup", exact: true }).press("Enter");
+  const cleanup = page.locator("#playbookSanitizeOverlay");
+  await expect(cleanup.locator("#playbookSanitizeField")).toHaveValue("formation");
+  const status = cleanup.locator("#playbookSanitizeStatus");
+  await expect(status).toHaveText("3 focused plays for Formation");
+  await cleanup.getByRole("checkbox", { name: "Only filtered plays" }).check();
+  await expect(status).toHaveText("2 focused filtered plays for Formation");
+  await expect(cleanup.locator(".pb-sanitize-input")).toHaveCount(2);
+  await expect(cleanup.locator("#pbSanitizeInput-2")).toHaveCount(0);
+  return cleanup;
+}
+
+const savedVocabulary = (page) => page.evaluate(async () => (await storageManager.getPlaybook())
+  .map(({ id, play, formation }) => [id, play, formation]));
+const expectedVocabulary = (targetById = {}) => vocabularyPlays.map(({ id, play, formation }) => [id, play, targetById[id] ?? formation]);
+
+test("Data Health vocabulary merge confirms the reviewed rows and keeps Show All in the filtered workset", async ({ page }, info) => {
+  const cleanup = await openVocabularyCleanup(page);
+  const target = cleanup.getByLabel("Merge to", { exact: true });
+  const apply = cleanup.getByRole("button", { name: "Apply Merge", exact: true });
+  const showAll = cleanup.getByRole("button", { name: "Show All", exact: true });
+  const confirm = report(page, "Apply Cleanup Merge");
+  await target.selectOption("trips");
+  await expect(cleanup.locator("#pbSanitizeMergePreview")).toHaveText("1 row will change.");
+  await apply.press("Enter");
+  await expect(confirm).toContainText("Update 1 row so Formation becomes trips?");
+  await confirm.getByRole("button", { name: "Cancel", exact: true }).press("Enter");
+  await expect(apply).toBeFocused();
+  expect(await savedVocabulary(page)).toEqual(expectedVocabulary());
+  expect(await page.evaluate(() => window.vocabularyWrites)).toBe(0);
+
+  await target.selectOption("Trips");
+  await apply.press("Enter");
+  await expect(confirm).toContainText("Update 1 row so Formation becomes Trips?");
+  await confirm.getByRole("button", { name: "Apply Merge", exact: true }).press("Enter");
+  await expect(apply).toBeDisabled();
+  await expect(showAll).toBeFocused();
+  expect(await savedVocabulary(page)).toEqual(expectedVocabulary({ "vocab-trips-variant": "Trips" }));
+  await page.screenshot({ path: info.outputPath("vocabulary-merged.png"), animations: "disabled", scale: "css" });
+
+  await showAll.press("Enter");
+  await expect(cleanup.getByRole("checkbox", { name: "Only filtered plays" })).toBeChecked();
+  await expect(cleanup.locator(".pb-sanitize-input")).toHaveCount(6);
+  await expect(cleanup.locator("#pbSanitizeInput-2")).toHaveCount(0);
+  await expect(cleanup.locator("#playbookSanitizeField")).toBeFocused();
+  await cleanup.getByRole("button", { name: "Done", exact: true }).press("Enter");
+  await expect(analytics(page)).toBeFocused();
+  await expect(search(page)).toHaveValue("Audit Batch");
+});
+
+test("Data Health vocabulary stays focused while its merge is unsaved and Show All retries it", async ({ page }) => {
+  const cleanup = await openVocabularyCleanup(page);
+  await cleanup.getByLabel("Merge to", { exact: true }).selectOption("Trips");
+  await page.evaluate(() => {
+    window.vocabularySave = storageManager.setPlaybook;
+    storageManager.setPlaybook = async () => false;
+  });
+  await cleanup.getByRole("button", { name: "Apply Merge", exact: true }).press("Enter");
+  await report(page, "Apply Cleanup Merge").getByRole("button", { name: "Apply Merge", exact: true }).press("Enter");
+  const notice = cleanup.locator("#playbookSanitizeSaveNotice");
+  await expect(notice).toContainText("Could not confirm");
+  await expect(cleanup.getByRole("button", { name: "Download Review" })).toBeVisible();
+  await expect(cleanup.getByRole("button", { name: "Done", exact: true })).toBeFocused();
+  expect(await savedVocabulary(page)).toEqual(expectedVocabulary());
+  expect(await page.evaluate(() => ({ formation: plays[1].formation, unsaved: hasUnsavedPlaybookCleanup() })))
+    .toEqual({ formation: "Trips", unsaved: true });
+
+  const showAll = cleanup.getByRole("button", { name: "Show All", exact: true });
+  await showAll.press("Enter");
+  await expect(cleanup.locator("#playbookSanitizeStatus")).toHaveText("2 focused filtered plays for Formation");
+  await expect(notice).toBeVisible();
+  await expect(showAll).toBeFocused();
+  expect(await savedVocabulary(page)).toEqual(expectedVocabulary());
+  await page.evaluate(() => { storageManager.setPlaybook = window.vocabularySave; });
+  await showAll.press("Enter");
+  await expect(showAll).toBeHidden();
+  await expect(notice).toBeHidden();
+  await expect(cleanup.locator(".pb-sanitize-input")).toHaveCount(6);
+  expect(await savedVocabulary(page)).toEqual(expectedVocabulary({ "vocab-trips-variant": "Trips" }));
+});
+
+test("Formation standardization applies the chosen target from the second group only", async ({ page }, info) => {
+  const cleanup = await openVocabularyCleanup(page);
+  await cleanup.getByRole("button", { name: "Show All", exact: true }).press("Enter");
+  const groups = cleanup.locator(".pb-sanitize-standardize-row");
+  await expect(groups).toHaveCount(3);
+  const second = groups.nth(1);
+  await expect(second).toContainText("Doubles");
+  await second.getByLabel("Standard", { exact: true }).selectOption("doubles");
+  const apply = second.getByRole("button", { name: "Apply", exact: true });
+  const confirm = report(page, "Standardize Field");
+  await apply.press("Enter");
+  await expect(confirm).toContainText("Update 1 row so Formation becomes doubles?");
+  await expect(confirm).toContainText("Changing: Doubles (1)");
+  await page.screenshot({ path: info.outputPath("vocabulary-standardization-confirm.png"), animations: "disabled", scale: "css" });
+  await confirm.getByRole("button", { name: "Cancel", exact: true }).press("Enter");
+  await expect(apply).toBeFocused();
+  expect(await savedVocabulary(page)).toEqual(expectedVocabulary());
+  expect(await page.evaluate(() => window.vocabularyWrites)).toBe(0);
+  await apply.press("Enter");
+  await confirm.getByRole("button", { name: "Apply Standard", exact: true }).press("Enter");
+  await expect(groups).toHaveCount(2);
+  await expect(groups.first()).toContainText("Bunch");
+  await expect(groups.last()).toContainText("Trips");
+  expect(await savedVocabulary(page)).toEqual(expectedVocabulary({ "vocab-doubles": "doubles" }));
+  await expect(cleanup.locator("#playbookSanitizeField")).toBeFocused();
+});
+
 test("Reports show known full counts, multi-value situation coverage, Vision slots, and no-result states", async ({ page }, info) => {
   const balance = await openReport(page, ...surfaces[0]);
   await expect(summary(balance, "Top Formation")).toContainText("Trips (67%)");
