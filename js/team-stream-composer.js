@@ -2150,6 +2150,7 @@ function retryTeamStreamPost(id, trigger) {
   if (!openTeamStreamComposer("feed", trigger, null, "", options)) return false;
   const view = _streamComposer.view;
   view.retryId = id;
+  view.retryCard = trigger instanceof HTMLElement ? trigger.closest("[data-team-stream-post]") : null;
   if (view.key && view.record.pending?.id === id) return _streamComposerSend(view, view.record.pending, { retry: true });
   return true;
 }
@@ -2550,7 +2551,15 @@ async function _streamComposerSend(view, intent, { retry = false } = {}) {
   _streamComposerRender(view);
   if (!scheduling) {
     const visible = _streamComposerPendingInFeed(view.owner, intent, "sending");
-    if (view.origin === "feed" && visible) closeTeamStreamComposer();
+    if (view.origin === "feed" && visible) {
+      closeTeamStreamComposer();
+      // The posting state replaces Retry. The card survives both renders.
+      const card = view.retryCard;
+      if (retry && card?.isConnected && card.getClientRects().length && !hasBlockingAppLayer()) {
+        card.tabIndex = -1;
+        focusLayerElement(card);
+      }
+    }
   }
 
   const canContinue = () => _streamComposerSameOwner(view.owner, view.generation) && view.seasonId === intent.payload.seasonId;

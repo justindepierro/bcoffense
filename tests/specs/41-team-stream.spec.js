@@ -356,7 +356,8 @@ const LEGACY_QUESTION = { id: "older-play-question", postId: "older-play-questio
   body: "Where should I line up on Buck Sweep?", authorName: "Fixture player", createdAt: 1796563100 };
 
 function boardFeedbackFixture({ seedPost = false, allowTags = false, secondPost = null, initialMessages = [],
-  authorEdits = false, postVisibility = false, conversationPreferences = null, uploadedAttachments = new Map() } = {}) {
+  authorEdits = false, postVisibility = false, conversationPreferences = null, uploadedAttachments = new Map(),
+  losePublishResponse = false } = {}) {
   const messages = [...initialMessages];
   const reactions = new Map(authorEdits ? [["player", "like"]] : []);
   const writes = [];
@@ -516,6 +517,10 @@ function boardFeedbackFixture({ seedPost = false, allowTags = false, secondPost 
       if (authorEdits) editTags = tags.map((tag, index) => ({ ...tag, id: body.tags[index].id }));
       if (body.notifyTeam) notify("player", "team_announcement", "New Bulletin Board post");
       else if (tags.length) notify("player", "mention", "You were tagged on Bulletin Board");
+      if (losePublishResponse) {
+        losePublishResponse = false;
+        return route.fulfill({ status: 503, json: { ok: false, error: "Fixture response lost after publishing" } });
+      }
       return route.fulfill({ status: 201, json: { ok: true, post: postFor(role) } });
     }
 
@@ -688,6 +693,126 @@ function boardFeedbackFixture({ seedPost = false, allowTags = false, secondPost 
     },
     tagRevision: () => tagRevision, postId: () => post?.id };
 }
+
+test.describe("Desktop Bulletin Board recovery controls", () => {
+  test.use({ viewport: { width: 1440, height: 900 } });
+  test.beforeEach(({}, testInfo) => {
+    test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1" || !["chromium-desktop", "desktop-webkit"].includes(testInfo.project.name),
+      "Uses a disposable desktop Bulletin Board.");
+  });
+
+  test("Retry post confirms the accepted feed card without reposting or alerting again", async ({ page }, testInfo) => {
+    const fixture = boardFeedbackFixture({ losePublishResponse: true });
+    await fixture.install(page, "coach");
+    const receipts = [];
+    const releaseReceipt = Promise.withResolvers();
+    await page.route(/\/api\/team-stream\?/, async (route) => {
+      const request = route.request();
+      const id = new URL(request.url()).searchParams.get("post");
+      if (request.method() !== "GET" || !id || id !== fixture.postId()) return route.fallback();
+      receipts.push(id);
+      if (receipts.length === 1) return route.fulfill({ status: 503, json: { ok: false } });
+      await releaseReceipt.promise;
+      return route.fallback();
+    });
+    await login(page, { role: "coach" });
+    await dismissFirstUse(page);
+    await goToTab(page, "bulletinboard");
+    const board = page.locator("#bulletinboard");
+    await openBoardComposer(board);
+    const composer = page.getByRole("dialog", { name: "New team post" });
+    await composer.getByRole("textbox", { name: "Message" }).fill(POST_COPY);
+    for (const play of RELEASED_CARDS) {
+      await composer.locator("#teamStreamComposerCatalog").getByRole("button", { name: new RegExp(play.label) }).click();
+    }
+    await composer.getByRole("checkbox", { name: "Notify team" }).check();
+    await composer.getByRole("button", { name: "Post to Bulletin Board" }).click();
+    await expect.poll(fixture.postId).toBeTruthy();
+    const id = fixture.postId();
+    const card = board.locator(`[data-team-stream-feed] [data-team-stream-post="${id}"]`);
+    const retry = card.getByRole("button", { name: "Retry post", exact: true });
+    await expect(card.getByRole("status")).toHaveText("Send unconfirmed");
+    await expect(retry).toBeVisible();
+    await page.screenshot({ path: testInfo.outputPath("post-unconfirmed.png"), animations: "disabled", scale: "css" });
+    expect(fixture.notifications.player).toHaveLength(1);
+    try {
+      await retry.press("Enter");
+      await expect(card.getByRole("status")).toHaveText("Posting…");
+      await expect(card).toBeFocused();
+      await expect(retry).toHaveCount(0);
+      await expect.poll(() => receipts).toEqual([id, id]);
+      expect(fixture.writes).toHaveLength(1);
+    } finally {
+      releaseReceipt.resolve();
+    }
+    await expect(card).toHaveCount(1);
+    await expect(card).toBeFocused();
+    await expect(card).not.toHaveAttribute("data-team-stream-pending");
+    await expect(card).toContainText(POST_COPY);
+    await expect(page.locator(".toast.show")).toContainText("Posted to Bulletin Board");
+    expect(fixture.writes.map(({ id }) => id)).toEqual([id]);
+    expect(fixture.notifications.player.map(({ deepLink, type }) => ({ deepLink, type })))
+      .toEqual([{ deepLink: `bulletin:${id}`, type: "team_announcement" }]);
+  });
+
+  test("Edit message restores the rejected reply to its exact parent and sends one correction", async ({ page }, testInfo) => {
+    const parents = ["original", "neighbor"].map((id, index) => ({ id, body: `Audit comment ${id}`, kind: "comment",
+      authorRole: "coach", authorName: "Fixture coach", createdAt: 1796563201 + index, moderationStatus: "approved", depth: 0 }));
+    const fixture = boardFeedbackFixture({ seedPost: true, initialMessages: parents });
+    fixture.released.replyWrite.resolve();
+    await fixture.install(page, "player");
+    const rejected = [];
+    const rejectedCopy = "Audit reply with a rejected field.";
+    const correctedCopy = "Audit reply with the corrected field.";
+    await page.route(/\/api\/team-stream(?:\?|$)/, (route) => {
+      const request = route.request();
+      const body = request.method() === "POST" ? request.postDataJSON() : null;
+      if (body?.action !== "reply" || body.body !== rejectedCopy) return route.fallback();
+      rejected.push(body);
+      return route.fulfill({ status: 422, json: { ok: false, error: "Review the reply before sending." } });
+    });
+    await login(page, { role: "player" });
+    await dismissFirstUse(page);
+    await goToTab(page, "bulletinboard");
+    const post = page.locator(`#bulletinboard [data-team-stream-post="${fixture.postId()}"]`);
+    await post.getByRole("button", { name: /2 comments/ }).click();
+    const thread = post.locator("[data-team-stream-thread]");
+    const message = (id) => thread.locator(`[data-team-stream-message="${id}"]`);
+    const openReply = (id) => message(id).getByRole("button", { name: "Reply", exact: true });
+    const reply = thread.getByRole("textbox", { name: "Your reply" });
+    const send = thread.getByRole("button", { name: "Send reply", exact: true });
+    await openReply("original").click();
+    await reply.fill(rejectedCopy);
+    await send.click();
+    await expect.poll(() => rejected.length).toBe(1);
+    const bad = message(rejected[0].id);
+    await expect(bad.getByRole("status")).toHaveText("Couldn’t send");
+    expect(rejected[0]).toMatchObject({ postId: fixture.postId(), parentId: "original" });
+    expect(fixture.notifications.coach).toHaveLength(0);
+    await page.screenshot({ path: testInfo.outputPath("rejected-reply.png"), animations: "disabled", scale: "css" });
+
+    await openReply("neighbor").click();
+    await reply.fill("Separate draft for the neighboring comment.");
+    await bad.getByRole("button", { name: "Edit message", exact: true }).press("Enter");
+    await expect(reply).toBeFocused();
+    await expect(reply).toHaveValue(rejectedCopy);
+    await expect(bad).toHaveCount(0);
+    await reply.fill(correctedCopy);
+    await send.click();
+    await expect.poll(() => fixture.writes.length).toBe(1);
+    const correction = fixture.writes[0];
+    expect(correction).toMatchObject({ action: "reply", postId: fixture.postId(), parentId: "original", body: correctedCopy });
+    expect(correction.id).not.toBe(rejected[0].id);
+    const sent = message(correction.id);
+    await expect(sent).toHaveCount(1);
+    await expect(sent).toContainText(correctedCopy);
+    await expect(sent.getByRole("status")).toHaveText("Sent");
+    expect(fixture.notifications.coach.map(({ deepLink }) => deepLink))
+      .toEqual([`bulletin:${fixture.postId()}?message=${correction.id}`]);
+    await openReply("neighbor").click();
+    await expect(reply).toHaveValue("Separate draft for the neighboring comment.");
+  });
+});
 
 test("withdraws a Bulletin Board post and restores its conversation and exact link", async ({ page: coach, browser, baseURL }, testInfo) => {
   test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Uses the loopback workspace and synthetic accounts.");

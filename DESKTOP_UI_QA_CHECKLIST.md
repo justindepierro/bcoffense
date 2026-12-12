@@ -103,6 +103,7 @@ Batch 48 closed the control inventory. The worklist in `.gate-artifacts/desktop-
   - [x] Verify Wristband Clear, compact pane switching, and the exact saved phone add. Verify Smart Game Plan Builder Board saves the two top picks only after retry confirms the write.
   - [x] Verify Playbook Load Plan and Reset Plan. Cancel preserves both opponents. Append deduplicates snapshot tags, Replace keeps the active board and replaces only its tags, and Reset clears the selected opponent's board and tags. Check save refusal, opponent changes during confirmation, and reload persistence.
   - [x] Verify Smart Builder Top Picks previews, cancellation, stale source and destination checks, and save retries in Call Sheet, Script, and Wristband. Compare exact category IDs, Script period and call order, and Wristband cell numbers and capacity.
+  - [x] Verify Bulletin Board Retry post keeps keyboard focus on the original card and confirms the same post ID and one alert after a lost receipt. Verify Edit message restores the exact rejected reply and parent, sends one corrected reply, and preserves the neighboring draft.
   - [ ] Map the remaining inventory entries to verified outcomes or explicit gaps.
 - [x] **06. Establish the automated baseline.** Run quick checks, the static UI audit, and focused local desktop browser specs. Record results with the tested commit.
 - [x] **07. Capture visual baselines.** Capture representative tabs, layers, and populated, empty, selected, and error states with deterministic fixtures.
@@ -909,6 +910,12 @@ Use the log for scope, evidence, and confirmed defects. Prioritize data loss, wr
 | Point | Fix and verification |
 | --- | --- |
 | 05, 63, 65, 100 | Smart Builder Top Picks lists the calls and destination before writing, rechecks both at confirmation, and shows the save failure with a retry path. Chromium and desktop WebKit verified Cancel focus, stale review and full Wristband guards, the exact Openers, 1st Down, P and 10, and Base Run entries, the ordered Smart Openers period and source IDs, and Wristband cells 71 and 72. The existing destination records survived the refused writes and each retry saved the reviewed entries once. [Smart Builder handoff checks](tests/specs/60-desktop-gameplan-smart.spec.js#L250) |
+
+### Fifty-first fix batch
+
+| Point | Fix and verification |
+| --- | --- |
+| 05, 81–82, 84, 100 | Bulletin Board Retry post focuses the same card as its status changes from Send unconfirmed to Posting and then confirmed. Chromium and desktop WebKit matched both receipt lookups to the accepted post ID, one publish request, and one player alert. Edit message focused the rejected reply's original composer, sent the corrected text to its exact parent, and preserved the neighboring draft. Only the corrected reply generated a coach alert. [Bulletin Board recovery checks](tests/specs/41-team-stream.spec.js#L697) |
 
 ### Open desktop findings
 
