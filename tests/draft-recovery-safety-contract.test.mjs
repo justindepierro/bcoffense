@@ -26,8 +26,13 @@ assert.match(
 );
 assert.match(
   callSheet,
-  /function saveCallSheet\(\{ localOnly = false \} = \{\}\)[\s\S]*?if \(!_csWriteWorkingRecord\(STORAGE_KEYS\.CALL_SHEET, callSheet, \{ localOnly \}\)\) return false;\s*if \(!localOnly\) \{\s*if \(!hasUnsavedCallSheetWrites\(\) && !_csHoldDraftRetirement\) retireCallSheetRecoveryDraft\(\);/,
+  /function saveCallSheet\(\{ localOnly = false \} = \{\}\)[\s\S]*?if \(!_csWriteWorkingRecord\(STORAGE_KEYS\.CALL_SHEET, callSheet, \{ localOnly \}\)\) return false;\s*if \(!localOnly\) _csCompleteAuthoredSave\(\);/,
   "only a successful authored Call Sheet save retires an older recovery draft",
+);
+assert.match(
+  callSheet,
+  /function _csCompleteAuthoredSave\(\) \{\s*if \(!hasUnsavedCallSheetWrites\(\) && !_csHoldDraftRetirement\) retireCallSheetRecoveryDraft\(\);/,
+  "authored saves honor pending writes and draft retirement holds",
 );
 assert.doesNotMatch(
   callSheet,

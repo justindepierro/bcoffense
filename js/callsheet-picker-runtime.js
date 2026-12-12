@@ -738,7 +738,6 @@ async function loadWristbandToCallSheet(mode) {
   saveCallSheetSettings();
 
   refreshWristbandNumbers({ recordHistory: Boolean(reviewed) });
-  updateLoadedWristbandDisplay();
 
   closeLoadWristbandModal();
   if (hasUnsavedCallSheetWrites()) return;
@@ -751,12 +750,11 @@ async function loadWristbandToCallSheet(mode) {
     (syncedCount > 0 ? ` · ${syncedCount} passing play${syncedCount === 1 ? "" : "s"} added to ${getCategoryDisplayName(getCallSheetWristbandAutoCategory())}` : ""));
 }
 
-function applyCallSheetWristbandNumbers() {
-  const wristbandPlays = callSheetSettings.loadedWristbandPlays;
+function applyCallSheetWristbandNumbers({ sheet = callSheet, wristbandPlays = callSheetSettings.loadedWristbandPlays } = {}) {
   let changed = false;
   CALLSHEET_CATEGORIES.forEach((cat) => {
     ["left", "right"].forEach((hash) => {
-      (callSheet[cat.id]?.[hash] || []).forEach((play) => {
+      (sheet[cat.id]?.[hash] || []).forEach((play) => {
         if (!play || play._blank || play._divider) return;
         const number = getWristbandNumberForPlay(play, wristbandPlays);
         if ((play.wristbandNumber ?? null) === number) return;
@@ -779,42 +777,39 @@ function refreshWristbandNumbers({ recordHistory = false } = {}) {
   try { saveCallSheet(); } finally { _csUndoInProgress = false; }
 }
 
-function updateLoadedWristbandDisplay() {
-  const display = document.getElementById("loadedWristbandDisplay");
-  if (!display) return;
-
-  const wristband = typeof getCallSheetLoadedWristbandSummary === "function"
-    ? getCallSheetLoadedWristbandSummary()
-    : {
-        name: String(callSheetSettings.loadedWristbandName || "").trim(),
-        count: Array.isArray(callSheetSettings.loadedWristbandPlays) ? callSheetSettings.loadedWristbandPlays.length : 0,
-        loaded: Boolean(callSheetSettings.loadedWristbandName),
-      };
-  if (wristband.loaded) {
-    display.innerHTML = `<span class="cs-loaded-wb-badge">
-        📋 ${escapeHtml(wristband.name)} (${wristband.count} plays)
-        <button class="cs-loaded-wb-clear" data-action="clearLoadedWristband" aria-label="Clear loaded wristband">×</button>
-      </span>`;
-  } else {
-    display.innerHTML =
-      '<button class="cs-no-wb-loaded" data-action="openLoadWristbandModal">📟 Load wristband</button>';
-  }
-}
-
 function clearLoadedWristband() {
-  const autoCategoryId = String(
-    callSheetSettings.wristbandAutoCategoryId || "",
-  ).trim();
-  callSheetSettings.loadedWristbandName = "";
-  callSheetSettings.loadedWristbandId = "";
-  callSheetSettings.loadedWristbandPlays = [];
-  if (autoCategoryId && callSheet[autoCategoryId]) {
-    _csClearCategoryPlays(autoCategoryId);
+  if (!ensureCallSheetReady() || !getCallSheetLoadedWristbandSummary().linked) return false;
+  if (hasUnsavedCallSheetWrites()) {
+    _csShowRecoveryCaptureStatus("Retry the pending Call Sheet changes before unlinking the Wristband.");
+    return false;
   }
-  saveCallSheetSettings();
-  refreshWristbandNumbers();
-  updateLoadedWristbandDisplay();
-  if (!hasUnsavedCallSheetWrites()) showToast("🗑️ Wristband unloaded");
+
+  const settings = { ...callSheetSettings, loadedWristbandName: "", loadedWristbandId: "", loadedWristbandPlays: [] };
+  const sheet = safeDeepClone(callSheet);
+  const autoCategory = getCallSheetWristbandAutoCategory();
+  if (autoCategory && sheet[autoCategory.id]) _csClearCategoryPlays(autoCategory.id, sheet);
+  applyCallSheetWristbandNumbers({ sheet, wristbandPlays: settings.loadedWristbandPlays });
+  const changes = [[STORAGE_KEYS.CALL_SHEET_SETTINGS, settings], [STORAGE_KEYS.CALL_SHEET, sheet]];
+  try {
+    if (!storageManager.setLocalRecordsTogether(changes)) {
+      showToast("Could not unlink the Wristband. Use Clear loaded wristband to retry.", { type: "error" });
+      return false;
+    }
+  } catch (error) {
+    console.error("Could not complete Call Sheet Wristband unlink:", error);
+    showToast("Could not complete the Wristband unlink. Review the saved Call Sheet before retrying.", { type: "error" });
+    return false;
+  }
+
+  callSheetSettings = settings;
+  callSheet = sheet;
+  saveCallSheetState({ recordHistory: false });
+  if (typeof updateSaveStatus === "function") updateSaveStatus("saved", "callsheet");
+  _csCompleteAuthoredSave();
+  changes.forEach(([key]) => window.queueCloudAutoPush?.(key, "set"));
+  renderCallSheet();
+  showToast("🗑️ Wristband unloaded");
+  return true;
 }
 
 function removeCallSheetPlay(categoryId, hash, index) {

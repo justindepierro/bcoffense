@@ -1387,10 +1387,10 @@ function resetCallSheetHistoryBaseline() {
   historyManager.clear("callsheet");
 }
 
-function saveCallSheetState() {
+function saveCallSheetState({ recordHistory = !_csUndoInProgress } = {}) {
   const currentState = safeDeepClone(callSheet);
   const currentJson = JSON.stringify(currentState);
-  if (_csUndoInProgress) {
+  if (!recordHistory) {
     callSheetHistoryBaseline = currentState;
     callSheetHistoryBaselineJson = currentJson;
     return;
@@ -1410,16 +1410,18 @@ function saveCallSheetState() {
 function saveCallSheet({ localOnly = false } = {}) {
   saveCallSheetState();
   if (!_csWriteWorkingRecord(STORAGE_KEYS.CALL_SHEET, callSheet, { localOnly })) return false;
-  if (!localOnly) {
-    if (!hasUnsavedCallSheetWrites() && !_csHoldDraftRetirement) retireCallSheetRecoveryDraft();
-    if (typeof saveConstraintsSnapshot === "function") saveConstraintsSnapshot();
-    if (typeof completeArtifactSaveLifecycle === "function") completeArtifactSaveLifecycle("callsheet");
-    else if (typeof recordArtifactModified === "function") recordArtifactModified("callsheet");
-  }
+  if (!localOnly) _csCompleteAuthoredSave();
   if (typeof refreshCallSheetGamePlanDrawer === "function") {
     refreshCallSheetGamePlanDrawer();
   }
   return true;
+}
+
+function _csCompleteAuthoredSave() {
+  if (!hasUnsavedCallSheetWrites() && !_csHoldDraftRetirement) retireCallSheetRecoveryDraft();
+  if (typeof saveConstraintsSnapshot === "function") saveConstraintsSnapshot();
+  if (typeof completeArtifactSaveLifecycle === "function") completeArtifactSaveLifecycle("callsheet");
+  else if (typeof recordArtifactModified === "function") recordArtifactModified("callsheet");
 }
 
 function getCallSheetPlayCoverageValues(play) {
@@ -1460,8 +1462,8 @@ function redoCallSheet() {
   }
 }
 
-function _csClearCategoryPlays(categoryId) {
-  callSheet[categoryId] = { ...callSheet[categoryId], left: [], right: [] };
+function _csClearCategoryPlays(categoryId, sheet = callSheet) {
+  sheet[categoryId] = { ...sheet[categoryId], left: [], right: [] };
 }
 
 /**
@@ -2146,7 +2148,8 @@ function getCallSheetLoadedWristbandSummary() {
   const plays = Array.isArray(callSheetSettings?.loadedWristbandPlays)
     ? callSheetSettings.loadedWristbandPlays
     : [];
-  return { name, count: plays.length, loaded: Boolean(name && plays.length) };
+  return { name, count: plays.length, loaded: Boolean(name && plays.length),
+    linked: Boolean(name || callSheetSettings?.loadedWristbandId) };
 }
 
 function updateCSSourceBar() {
@@ -2216,6 +2219,10 @@ function updateCSSourceBar() {
 
   // Wristband state is saved Call Sheet data, never text scraped from the UI.
   const wristband = getCallSheetLoadedWristbandSummary();
+  const wristbandControl = '[data-action="clearLoadedWristband"], [data-action="openLoadWristbandModal"]';
+  const focusedWristbandControl = bar.contains(document.activeElement) && document.activeElement.matches(wristbandControl);
+  const autoCategory = getCallSheetWristbandAutoCategory();
+  const unlinkTitle = autoCategory ? `Unlink Wristband and clear ${getCategoryDisplayName(autoCategory)}` : "Unlink Wristband";
 
   const gpIcon = gpTotal === 0 ? "—" : gpOnCS === gpTotal ? "✅" : "⚠️";
   const scrIcon = scriptTotal === 0 ? "—" : scriptOnCS === scriptTotal ? "✅" : "⚠️";
@@ -2234,11 +2241,12 @@ function updateCSSourceBar() {
     <span class="csb-item csb-source-card" title="Script plays currently on this call sheet">
       <span aria-hidden="true">${scrIcon}</span><span><strong>Practice Script</strong><small>${scriptTotal ? `${scriptOnCS} placed · ${Math.max(0, scriptTotal - scriptOnCS)} ready` : "No active script"}</small></span>
     </span>
-    ${wristband.loaded
-      ? `<span class="csb-item csb-source-card csb-wb" title="Loaded wristband"><span aria-hidden="true">📟</span><span><strong>Wristband</strong><small>${escapeHtml(wristband.name)} · ${wristband.count} play${wristband.count === 1 ? "" : "s"}</small></span></span>`
+    ${wristband.linked
+      ? `<span class="csb-item csb-source-card csb-wb" title="Loaded wristband"><span aria-hidden="true">📟</span><span class="csb-wb-copy"><strong>Wristband</strong><small>${escapeHtml(wristband.name || "Linked card")} · ${wristband.count} play${wristband.count === 1 ? "" : "s"}</small></span><button type="button" class="cs-loaded-wb-clear" data-action="clearLoadedWristband" aria-label="Clear loaded wristband" title="${escapeAttr(unlinkTitle)}">${communicationIcon("x")}</button></span>`
       : '<button class="csb-item csb-wb csb-wb--missing" data-action="openLoadWristbandModal" title="Link numbers or add plays from a saved wristband">📟 Load wristband</button>'}
     <button class="btn btn-xs csb-finalize-btn" data-action="finalizeWeek" title="Validate and save game-day snapshot">🏁 Finalize</button>
   `;
+  if (focusedWristbandControl) focusLayerElement(bar.querySelector(wristbandControl));
 }
 
 // ============ Finalize Week (#171-175) ============

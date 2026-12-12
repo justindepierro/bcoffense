@@ -2171,41 +2171,27 @@ body.shell-phone #callsheet .cs-empty-cat {
   min-height: 28px;
 }
 
-/* Loaded wristband badge */
-.cs-loaded-wb-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  background: var(--color-info);
-  color: var(--color-text-inverse);
-  padding: 4px 8px;
-  border-radius: var(--radius-sm);
-  font-size: var(--font-size-xs);
-}
+/* Linked Wristband control */
 .cs-loaded-wb-clear {
-  background: none;
-  border: none;
-  color: var(--color-text-inverse);
-  cursor: pointer;
-  margin-left: 4px;
-  font-size: var(--font-size-base);
-  line-height: 1;
-  padding: 0 2px;
-}
-
-.cs-no-wb-loaded {
-  appearance: none;
-  border: 1px solid #b45309;
+  display: inline-grid;
+  place-items: center;
+  flex: 0 0 auto;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 1px solid transparent;
   border-radius: var(--radius-sm);
-  background: #fffbeb;
-  color: #78350f;
+  background: transparent;
+  color: inherit;
   cursor: pointer;
-  font-size: var(--font-size-xs);
-  font-weight: 700;
-  padding: 4px 8px;
 }
-.cs-no-wb-loaded:hover,
-.cs-no-wb-loaded:focus-visible { background: #fef3c7; }
+.cs-loaded-wb-clear:is(:hover, :focus-visible) {
+  background: var(--color-bg-input);
+  border-color: var(--color-border);
+}
+@media (pointer: coarse) {
+  .cs-loaded-wb-clear { width: 44px; height: 44px; }
+}
 
 .cs-load-wristband-btn { white-space: nowrap; }
 .cs-source-bar .csb-wb--missing {
@@ -5332,10 +5318,6 @@ body[data-active-tab="callsheet"] .gp-drawer-tab.gp-drawer-toggle-active {
     transform: translateY(-1px);
   }
 
-  .cs-loaded-wb-clear:hover {
-    opacity: 0.7;
-  }
-
   .cs-picker-popup .cs-border-swatch:hover {
     background: var(--color-border-light);
     transform: scale(1.2);
@@ -5509,7 +5491,8 @@ body[data-active-tab="callsheet"] .gp-drawer-tab.gp-drawer-toggle-active {
   color: var(--color-text);
   line-height: 1.1;
 }
-.csb-source-card span:last-child {
+.csb-source-card span:last-child,
+.csb-wb-copy {
   display: grid;
   gap: 1px;
 }

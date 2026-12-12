@@ -108,6 +108,7 @@ Batch 48 closed the control inventory. The worklist in `.gate-artifacts/desktop-
   - [x] Verify My Questions Outbox Retry, Review & send, Edit Cancel, and Discard. Compare exact message bodies, record IDs, delivery receipts, keyboard focus, and account visibility before and after each action.
   - [x] Verify Roster Remove player cancellation, a changed row, refused roster and sub-package writes, and a successful retry. Compare exact roster and depth order after reload.
   - [x] Verify Call Sheet Category options for Rename, Add and Edit Note, Target Save and Clear, Clear Category and Undo, and custom Delete. Check keyboard return, the updated state after a stale confirmation, and the neighboring category after reload.
+  - [x] Verify the Call Sheet Sources Wristband clear button for a regular link, a link with an auto-filled category, and an empty saved card. Compare the saved link, numbers, categories, source card, and keyboard focus through write refusal, retry, and reload.
   - [ ] Map the remaining inventory entries to verified outcomes or explicit gaps.
 - [x] **06. Establish the automated baseline.** Run quick checks, the static UI audit, and focused local desktop browser specs. Record results with the tested commit.
 - [x] **07. Capture visual baselines.** Capture representative tabs, layers, and populated, empty, selected, and error states with deterministic fixtures.
@@ -944,6 +945,12 @@ Use the log for scope, evidence, and confirmed defects. Prioritize data loss, wr
 | Point | Fix and verification |
 | --- | --- |
 | 05, 54–55, 100 | Call Sheet category edits restore keyboard focus to Category options. Target validation appears beside its field and clears on edit. A stale custom Delete shows the updated category for review, and successful deletion moves focus to Call Sheet Actions. Chromium and desktop WebKit verified exact name, note, and target saves, both hashes through Clear and Undo, and the surviving category and its metadata after reload. [Category menu checks](tests/specs/145-desktop-callsheet-category-actions.spec.js#L209) |
+
+### Fifty-sixth fix batch
+
+| Point | Fix and verification |
+| --- | --- |
+| 05, 57, 59, 91, 100 | Call Sheet Sources exposes Clear loaded Wristband on populated and empty links. The unlink and its row changes save together. Chromium and desktop WebKit verified that refusing either the settings or sheet write preserves the link and queues no workspace publish. Retry removes cached numbers A11 and B11 and clears Base Pass only when configured as the auto category. The source Wristband, approved personnel, other calls, notes, and targets survive reload. Focus moves to Load wristband after a successful unlink. [Linked Wristband checks](tests/specs/145-desktop-callsheet-category-actions.spec.js#L334) |
 
 ### Open desktop findings
 

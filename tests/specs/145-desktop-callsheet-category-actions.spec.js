@@ -330,3 +330,138 @@ test("Call Sheet category menu clears and undoes both hashes and guards custom d
   await expect(category(page, neighborCategoryId)).toContainText("Audit Jet");
   expect(await categoryReviewState(page)).toEqual(expected);
 });
+
+for (const autoCategory of [false, true]) {
+  test(`Call Sheet clears the linked Wristband ${autoCategory ? "with an auto category" : "without an auto category"}`, async ({ page }, testInfo) => {
+    await page.evaluate(async (autoCategory) => {
+      const mesh = { id: "unlink-mesh", play: "Unlink Mesh", formation: "Trips", personnel: "11", type: "Pass", preferredHash: "right",
+        personnelVariants: [{ id: "unlink-heavy", personnel: "22", overrides: { formation: "Heavy Bunch" } }] };
+      const counter = { id: "unlink-counter", play: "Unlink Counter", formation: "Ace", personnel: "12", type: "Run" };
+      const separate = { id: "unlink-jet", play: "Independent Jet", formation: "Wing", personnel: "10", type: "Run", cellBold: true };
+      plays = [mesh, counter, separate];
+      await storageManager.setPlaybook(plays, { skipCloudAutoPush: true });
+      invalidatePlaybookRuntimeIndex();
+      storageManager.set(STORAGE_KEYS.SAVED_WRISTBANDS, [{
+        id: "unlink-band", title: "Audit Linked Calls", wristbandType: "classic", wristbandColumns: 2, numberStyle: "letters",
+        cards: [{ name: "Air", data: [mesh] }, { name: "Ground", data: [counter] }],
+        cellStyles: { "0-0": { personnelVariantId: "unlink-heavy" } },
+      }], { skipCloudAutoPush: true });
+      callSheetSettings.wristbandAutoCategoryId = autoCategory ? "base-pass" : "";
+      callSheet["2nd-medium"] = {
+        left: [copyPlayForCallSheet(mesh, { personnelVariantId: "unlink-heavy" }), { _divider: true, label: "Keep divider" }],
+        right: [copyPlayForCallSheet(counter), { _blank: true }],
+      };
+      callSheet["2nd-long"] = { left: [copyPlayForCallSheet(separate, { cellBold: true })], right: [] };
+      callSheet["base-pass"] = { left: [copyPlayForCallSheet({ ...counter, id: "manual-base-pass", play: "Independent Back Call" })], right: [] };
+      csNotes["base-pass"] = "Keep the passing note";
+      csTargets["base-pass"] = 5;
+      _csWriteWorkingRecord(STORAGE_KEYS.CALLSHEET_NOTES, csNotes);
+      _csWriteWorkingRecord(STORAGE_KEYS.CALLSHEET_TARGETS, csTargets);
+      saveCallSheetSettings();
+      saveCallSheet();
+      renderCallSheet();
+    }, autoCategory);
+    const source = page.locator("#csSourceBar");
+    const loader = page.getByRole("dialog", { name: "Load Wristband to Call Sheet" });
+    await source.getByRole("button", { name: /Load wristband/i }).click();
+    await loader.getByRole("combobox", { name: "Saved wristband" }).selectOption({ label: "Audit Linked Calls" });
+    await expect(loader.getByRole("status")).toContainText("2 numbered plays across 2 cards");
+    await loader.getByRole("button", { name: "Link numbers", exact: true }).click();
+    await expect(source).toContainText("Audit Linked Calls · 2 plays");
+    const numbers = category(page, "2nd-medium").locator(".cs-wristband-number");
+    await expect(numbers).toHaveText(["#A11", "#B11"]);
+    await expect(category(page, "2nd-medium")).toContainText("Heavy Bunch Unlink Mesh");
+
+    const read = () => page.evaluate(() => ({
+      settings: storageManager.get(STORAGE_KEYS.CALL_SHEET_SETTINGS),
+      sheet: storageManager.get(STORAGE_KEYS.CALL_SHEET),
+      bands: storageManager.get(STORAGE_KEYS.SAVED_WRISTBANDS),
+      notes: storageManager.get(STORAGE_KEYS.CALLSHEET_NOTES),
+      targets: storageManager.get(STORAGE_KEYS.CALLSHEET_TARGETS),
+    }));
+    const linked = await read();
+    expect(linked.settings.loadedWristbandPlays.map(({ formation, personnel, wristbandNumber }) => [formation, personnel, wristbandNumber]))
+      .toEqual([["Heavy Bunch", "22", "A11"], ["Ace", "12", "B11"]]);
+    if (autoCategory) {
+      expect(linked.sheet["base-pass"].left).toEqual([]);
+      expect(linked.sheet["base-pass"].right.map(({ play, formation, wristbandNumber }) => [play, formation, wristbandNumber]))
+        .toEqual([["Unlink Mesh", "Heavy Bunch", "A11"]]);
+    }
+    const clear = source.getByRole("button", { name: "Clear loaded wristband", exact: true });
+    await expect(clear).toBeVisible();
+    await page.screenshot({ path: testInfo.outputPath("linked-wristband-clear.png"), animations: "disabled", scale: "css" });
+
+    await page.evaluate((autoCategory) => {
+      const set = storageManager.set;
+      const queue = window.queueCloudAutoPush;
+      const writes = [STORAGE_KEYS.CALL_SHEET_SETTINGS, STORAGE_KEYS.CALL_SHEET];
+      const refused = autoCategory ? STORAGE_KEYS.CALL_SHEET : STORAGE_KEYS.CALL_SHEET_SETTINGS;
+      document.documentElement.dataset.unlinkQueued = "[]";
+      window.queueCloudAutoPush = (key, reason) => {
+        if (!writes.includes(key)) return queue(key, reason);
+        const root = document.documentElement;
+        root.dataset.unlinkQueued = JSON.stringify([...JSON.parse(root.dataset.unlinkQueued), key]);
+        return true;
+      };
+      storageManager.set = function (key, value, options) {
+        if (key === refused) {
+          storageManager.set = set;
+          return false;
+        }
+        return set.call(this, key, value, options);
+      };
+    }, autoCategory);
+    const queued = () => page.evaluate(() => JSON.parse(document.documentElement.dataset.unlinkQueued));
+    await clear.press("Enter");
+    await expect(page.locator(".toast.show")).toContainText("Could not unlink the Wristband");
+    await expect(clear).toBeFocused();
+    await expect(numbers).toHaveText(["#A11", "#B11"]);
+    expect(await read()).toEqual(linked);
+    expect(await queued()).toEqual([]);
+    expect(await page.evaluate(() => hasUnsavedCallSheetWrites())).toBe(false);
+
+    await page.keyboard.press("Enter");
+    const load = source.getByRole("button", { name: /Load wristband/i });
+    await expect(load).toBeFocused();
+    await expect(numbers).toHaveCount(0);
+    await expect(page.locator(".toast.show")).toContainText("Wristband unloaded");
+    expect((await queued()).sort()).toEqual(["callSheet", "callSheetSettings"]);
+    const expected = {
+      ...linked,
+      settings: { ...linked.settings, loadedWristbandName: "", loadedWristbandId: "", loadedWristbandPlays: [] },
+      sheet: {
+        ...linked.sheet,
+        "2nd-medium": {
+          left: [{ ...linked.sheet["2nd-medium"].left[0], wristbandNumber: null }, linked.sheet["2nd-medium"].left[1]],
+          right: [{ ...linked.sheet["2nd-medium"].right[0], wristbandNumber: null }, linked.sheet["2nd-medium"].right[1]],
+        },
+        "base-pass": autoCategory ? { left: [], right: [] } : linked.sheet["base-pass"],
+      },
+    };
+    expect(await read()).toEqual(expected);
+    await page.reload();
+    await goToTab(page, "callsheet");
+    await expect(load).toBeVisible();
+    await expect(numbers).toHaveCount(0);
+    await expect(category(page, "2nd-medium")).toContainText("Heavy Bunch Unlink Mesh");
+    await expect(category(page, "2nd-long")).toContainText("Independent Jet");
+    expect(await read()).toEqual(expected);
+  });
+}
+
+test("Call Sheet can clear a linked Wristband with no numbered calls", async ({ page }) => {
+  await page.evaluate(() => storageManager.set(STORAGE_KEYS.SAVED_WRISTBANDS, [{
+    id: "empty-band", title: "Empty Audit Card", wristbandType: "classic", cards: [{ name: "Empty", data: [] }],
+  }], { skipCloudAutoPush: true }));
+  const source = page.locator("#csSourceBar");
+  const load = source.getByRole("button", { name: /Load wristband/i });
+  const loader = page.getByRole("dialog", { name: "Load Wristband to Call Sheet" });
+  await load.click();
+  await loader.getByRole("combobox", { name: "Saved wristband" }).selectOption({ label: "Empty Audit Card" });
+  await loader.getByRole("button", { name: "Link numbers", exact: true }).click();
+  await expect(source).toContainText("Empty Audit Card · 0 plays");
+  await source.getByRole("button", { name: "Clear loaded wristband", exact: true }).press("Enter");
+  await expect(load).toBeFocused();
+  const settings = await page.evaluate(() => storageManager.get(STORAGE_KEYS.CALL_SHEET_SETTINGS));
+  expect(settings).toMatchObject({ loadedWristbandName: "", loadedWristbandId: "", loadedWristbandPlays: [] });
+});

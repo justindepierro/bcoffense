@@ -889,9 +889,6 @@ function renderCallSheet() {
   // Update page toggle buttons
   updatePageToggle();
 
-  // Update loaded wristband display
-  updateLoadedWristbandDisplay();
-
   // Update stats panel if visible
   updateStatsPanel();
 
