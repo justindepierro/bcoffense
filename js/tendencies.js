@@ -892,6 +892,10 @@ function activeFilterCount() {
 function toggleTdFilters() {
   tdShowFilters = !tdShowFilters;
   renderOpponentDetail();
+  const panel = document.getElementById("tdFilterPanel");
+  if (tdShowFilters && panel && getComputedStyle(panel).position !== "fixed") {
+    revealFilterControls(document.getElementById("tdFiltersButton"), panel);
+  }
   const selector = tdShowFilters && document.body.classList.contains("is-phone-screen")
     ? "#tdFilterPanel .td-filter-close"
     : "#tdFiltersButton";

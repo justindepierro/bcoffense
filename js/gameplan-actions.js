@@ -224,6 +224,9 @@ function updateGamePlanFilter(field, valueOrEvent) {
   // Leave enough time for a complete search entry before rebuilding the
   // library. The previous 90ms cycle interrupted normal typing on touch.
   requestRenderGamePlan({ debounceMs: debouncedFields.has(field) ? 220 : 0 });
+  if (!debouncedFields.has(field) && document.getElementById(`gpFilter-${field}`)) {
+    revealGamePlanFilterAfterRender(`gpFilter-${field}`);
+  }
 }
 
 function updateGamePlanMultiFilter(field, valueOrEvent) {
@@ -253,6 +256,7 @@ function toggleGamePlanMultiFilterMenu(field) {
   if (!field) return;
   _gpOpenMultiFilter = _gpOpenMultiFilter === field ? "" : field;
   requestRenderGamePlan();
+  revealGamePlanFilterAfterRender(`gpMultiFilter-${field}`, "#gpLibraryFilters .gp-multi-filter-menu");
 }
 
 function clearGamePlanFilters() {

@@ -4752,3 +4752,58 @@ body.gp-printing .gp-print-detail-val {
     padding-block: 8px;
   }
 }
+
+/* Keep both filters and results usable when the command bar leaves a short
+   library. The rail can scroll as a fallback instead of clipping its rows. */
+@media screen {
+  #gameplan #gpLibraryPane:has(#gpLibraryFilters) {
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    overflow-anchor: none;
+  }
+
+  #gameplan #gpLibraryPane #gpLibraryFilters {
+    min-height: min(155px, 32dvh);
+    overscroll-behavior-y: auto;
+    overflow-anchor: none;
+  }
+
+  #gameplan #gpLibraryPane:has(#gpLibraryFilters) #gpLibraryList {
+    min-height: 92px;
+  }
+
+  #gameplan #gpLibraryFilters .gp-multi-filter-menu {
+    position: static;
+    margin-top: var(--space-xs);
+  }
+
+  body.is-mobile-screen #gameplan #gpLibraryFilters :is(select, .gp-filter-input, .gp-multi-filter-btn, #gpAdvancedFiltersToggle) {
+    min-height: var(--tap-min);
+    height: var(--tap-min);
+  }
+
+  body.shell-tablet.is-landscape-screen #gameplan #gpLibraryPane #gpLibraryFilters {
+    min-height: 204px;
+  }
+
+  /* Keep multiple active filters from wrapping into the board on iPad. */
+  body.shell-tablet.is-landscape-screen #gameplan :is(.gp-chip-bar, .gp-jump-bar) {
+    flex: none;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+  }
+
+  body.shell-tablet.is-landscape-screen #gameplan .gp-chip-bar > * {
+    flex-shrink: 0;
+  }
+
+  body.shell-tablet.is-portrait-screen #gameplan #gpLibraryPane {
+    position: static;
+    max-height: none;
+  }
+
+  body.shell-tablet.is-portrait-screen #gameplan #gpLibraryList {
+    flex: 0 1 auto;
+    max-height: 40dvh;
+  }
+}

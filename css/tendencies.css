@@ -2206,3 +2206,33 @@ body[data-scroll-owner="document"] .td-rapid-nav {
     min-height: 44px;
   }
 }
+
+@media screen {
+  body.shell-phone:has(#tendencies.active #tdFilterPanel) .quick-tools {
+    visibility: hidden;
+  }
+
+  body.shell-phone #tdFilterPanel .td-filter-close {
+    min-width: var(--tap-min);
+    min-height: var(--tap-min);
+  }
+}
+
+/* Keep the search input inside its grid track as the toolbar wraps. */
+@media screen {
+  #tendencies .td-search-box,
+  #tendencies .td-search-input {
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  body.is-mobile-screen #tendencies .td-search-input {
+    width: 100%;
+    min-height: var(--tap-min);
+  }
+
+  body.shell-phone #tendencies .td-search-box,
+  body.shell-tablet.is-portrait-screen #tendencies .td-search-box {
+    grid-column: 1 / -1;
+  }
+}

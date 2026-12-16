@@ -1188,3 +1188,43 @@ function initToolbarResizeObserver() {
   });
   document.querySelectorAll(".toolbar-surface").forEach((el) => ro.observe(el));
 }
+
+// Reveal the start of a disclosure inside its own scrollable ancestors.
+// Never scroll overflow:hidden shell wrappers or move focus off the trigger.
+function revealFilterControls(trigger, content) {
+  if (!trigger || !content || !content.getClientRects().length) return;
+  const page = document.scrollingElement;
+  const gap = 6;
+  // Aim for several rows, but keep the toggle alongside at least the first.
+  let revealHeight = Math.min(content.getBoundingClientRect().height, 220);
+  for (let pane = content.parentElement; pane; pane = pane.parentElement) {
+    const isPage = pane === page;
+    if (isPage && document.body.dataset.scrollOwner !== "document") break;
+    const style = getComputedStyle(pane);
+    const scrollable = isPage || (pane !== document.body && /^(auto|scroll)$/.test(style.overflowY));
+    if (!scrollable || pane.scrollHeight <= pane.clientHeight) {
+      if (style.position === "fixed") break;
+      continue;
+    }
+
+    const area = content.getBoundingClientRect();
+    const button = trigger.getBoundingClientRect();
+    const top = isPage
+      ? Math.max(0, document.querySelector(".tabs")?.getBoundingClientRect().bottom || 0)
+      : pane.getBoundingClientRect().top + pane.clientTop;
+    const bottom = isPage
+      ? document.querySelector(".mobile-primary-nav")?.getBoundingClientRect().top || innerHeight
+      : top + pane.clientHeight;
+    const room = bottom - top - 2 * gap;
+    const offset = area.top - button.top;
+    const keepButton = offset >= 0 && offset + Math.min(revealHeight, 76) <= room;
+    const start = keepButton ? button.top : area.top;
+    const end = Math.min(area.top + revealHeight, start + room);
+    const delta = Math.min(start - top - gap, Math.max(0, end - bottom + gap));
+    if (delta) pane.scrollTop += delta;
+    // Outer panes only need to reveal the part visible in this scroller.
+    // A tall Advanced group must not push the whole board up.
+    if (isPage || style.position === "fixed") break;
+    revealHeight = Math.min(revealHeight, bottom - content.getBoundingClientRect().top - gap);
+  }
+}

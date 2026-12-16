@@ -869,7 +869,20 @@ function openPlayLibrary() {
   const key = getActivePageActionsKey();
   const isMobile = document.body?.classList.contains("is-mobile-screen");
   if (key === "script") {
-    // The script play rail already toggles collapse/expand.
+    // Phone run mode hides the entire library, even if the rail is expanded.
+    if (isMobile && document.body.classList.contains("shell-phone") &&
+        document.body.classList.contains("is-staff-mobile-shell")) {
+      const panel = document.getElementById("script");
+      const hidden = !document.getElementById("scriptPlayRail")?.getClientRects().length;
+      if (hidden) {
+        setMobileScriptEditMode(true, { focusCurrent: false });
+        if (panel.dataset.controlsMode === "field") setScriptControlsMode("basic");
+        if (panel.classList.contains("script-rail-collapsed")) toggleScriptPlayRail();
+        const header = panel.querySelector(".script-sidebar-tabs");
+        revealFilterControls(header, panel.querySelector(".coach-grid-library-find"));
+        return;
+      }
+    }
     if (typeof toggleScriptPlayRail === "function") toggleScriptPlayRail();
   } else if (key === "wristband") {
     if (

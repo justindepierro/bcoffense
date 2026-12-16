@@ -9501,6 +9501,37 @@ body:not(.is-mobile-screen) #script.panel.active .script-container {
   }
 }
 
+@media screen {
+  /* Let the rail scroll through whole groups instead of overlapping the
+     selection bar when a group grows beyond the available tablet height. */
+  body.is-mobile-screen.is-staff-mobile-shell #script #scriptFiltersContainer:not(.collapsed) {
+    flex: none;
+    max-height: none;
+  }
+
+  body.is-mobile-screen.is-staff-mobile-shell #script .script-sidebar-panel {
+    flex: none;
+    overflow-anchor: none;
+  }
+
+  body.is-mobile-screen.is-staff-mobile-shell #script #scriptPlayRail :is(#toggleFiltersBtn, .script-sidebar-collapse, .script-library-pin-toggle) {
+    min-height: var(--tap-min);
+    min-width: var(--tap-min);
+  }
+
+  body.shell-phone.is-staff-mobile-shell #script #scriptPlayRail {
+    width: 100%;
+    max-width: 100%;
+    transform: none;
+    transition: none;
+  }
+
+  body.shell-phone.is-staff-mobile-shell #script.script-rail-collapsed #scriptPlayRail,
+  body.shell-phone.is-staff-mobile-shell #script #scriptRailBackdrop {
+    display: none;
+  }
+}
+
 /* T-009 P1 — Script secondary editor touch targets.
    The coach tablet keeps the worksheet dense, but these controls open a
    separate decision or mutate the active period. Give them independent 44px

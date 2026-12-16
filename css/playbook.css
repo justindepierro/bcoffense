@@ -4548,7 +4548,7 @@ body.shell-tablet #playbook .pb-card-actions {
 }
 
 @media screen {
-  body.shell-phone #pbFilterDrawer select,
+  body.is-mobile-screen #pbFilterDrawer select,
   body.shell-phone #playEditorOverlay .pb-editor-field select,
   body.shell-phone #playEditorOverlay .team-package-slot select {
     height: var(--tap-min);
@@ -9272,5 +9272,15 @@ body.shell-phone:has(#playbook.pb-filter-open) :is(.quick-tools, .mobile-primary
   body.shell-phone.is-mobile-screen .pb-player-filter-footer .btn {
     flex: 1;
     width: auto;
+  }
+}
+
+@media screen {
+  #pbFilterDrawer .pb-filter-drawer-body {
+    overflow-anchor: none;
+  }
+
+  body.is-mobile-screen #pbFilterDrawer #pbMoreToggle {
+    min-height: var(--tap-min);
   }
 }

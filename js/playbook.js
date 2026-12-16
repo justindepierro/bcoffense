@@ -455,7 +455,9 @@ function toggleMoreFilters() {
   const arrow = document.getElementById("pbMoreArrow");
   if (panel) panel.classList.toggle("open", moreFiltersOpen);
   if (arrow) arrow.classList.toggle("open", moreFiltersOpen);
-  document.getElementById("pbMoreToggle")?.setAttribute("aria-expanded", String(moreFiltersOpen));
+  const toggle = document.getElementById("pbMoreToggle");
+  toggle?.setAttribute("aria-expanded", String(moreFiltersOpen));
+  if (moreFiltersOpen) revealFilterControls(toggle, panel);
 }
 
 // ── Populate Filters ──

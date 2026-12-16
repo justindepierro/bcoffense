@@ -461,6 +461,9 @@ function applyScriptFiltersCollapsedState() {
 function toggleFiltersCollapse() {
   filtersCollapsed = !filtersCollapsed;
   applyScriptFiltersCollapsedState();
+  if (!filtersCollapsed) revealFilterControls(
+    document.getElementById("toggleFiltersBtn"), document.getElementById("scriptFiltersContainer"),
+  );
   saveScriptDisplayOptions();
 }
 
@@ -472,6 +475,7 @@ function toggleFilterSection(titleEl) {
   if (section.classList.contains("expanded")) {
     titleEl.textContent = titleEl.textContent.replace("▶", "▼");
     titleEl.setAttribute("aria-expanded", "true");
+    revealFilterControls(titleEl, section.querySelector(".filter-content"));
   } else {
     titleEl.textContent = titleEl.textContent.replace("▼", "▶");
     titleEl.setAttribute("aria-expanded", "false");

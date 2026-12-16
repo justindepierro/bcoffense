@@ -161,7 +161,7 @@ function renderGamePlan() {
   const focusedDisclosureId = active?.closest(".gp-box-more-toggle, .gp-box-title, #gpBoardActions")?.id;
   const focusedHoldingRoute = root.contains(active) && active?.matches('[data-action="autoRouteHoldingBox"]');
   const libraryFocus = _gpCaptureLibraryFocus(active);
-  const libraryScrollports = ["#gpLibraryFilters", "#gpLibraryList"].map((selector) => ({
+  const libraryScrollports = [".gp-board-scroll", "#gpLibraryPane", "#gpLibraryFilters", "#gpLibraryList", ".gp-multi-filter-options"].map((selector) => ({
     selector,
     scrollTop: root.querySelector(selector)?.scrollTop || 0,
   }));
@@ -305,11 +305,6 @@ function renderGamePlan() {
         ${formations.map((f) => `<option value="${escapeHtml(f)}" ${_gpFilters.formation && _gpFilterValueMatches(f, _gpFilters.formation) ? "selected" : ""}>${escapeHtml(f)}</option>`).join("")}
       </select>
       ${_gpRenderMultiFilterDropdown("personnel", "Personnel Groups", personnel)}
-      <button id="gpAdvancedFiltersToggle" type="button" class="btn btn-sm btn-secondary" data-action="toggleGamePlanAdvancedFilters"
-        aria-expanded="${_gpFilters.showAdvanced ? "true" : "false"}"
-        title="Toggle advanced filters">
-        ${communicationIcon("settings")} Advanced${advBadge > 0 ? ` <span class="gp-adv-badge">${advBadge}</span>` : ""}
-      </button>
       <label class="gp-toolbar-toggle">
         <input id="gpHideAssigned" type="checkbox" ${_gpFilters.hideAssigned ? "checked" : ""}
           data-onchange="updateGamePlanFilter" data-arg="hideAssigned" data-pass="event" />
@@ -328,6 +323,11 @@ function renderGamePlan() {
           title="Show only plays marked Good vs. Okie">Okie</button>
       </span>
       <button id="gpResetLibraryFilters" type="button" class="btn btn-sm btn-secondary" data-action="clearGamePlanFilters" title="Reset all filters">Reset</button>
+      <button id="gpAdvancedFiltersToggle" type="button" class="btn btn-sm btn-secondary" data-action="toggleGamePlanAdvancedFilters"
+        aria-expanded="${_gpFilters.showAdvanced ? "true" : "false"}"
+        title="Toggle advanced filters">
+        ${communicationIcon("settings")} Advanced${advBadge > 0 ? ` <span class="gp-adv-badge">${advBadge}</span>` : ""}
+      </button>
     </div>
     ${advancedHtml}
     </div>` : "";
@@ -1167,15 +1167,27 @@ function _gpAdvancedFilterCount() {
   return keys.reduce((total, key) => total + (f[key] ? 1 : 0), 0);
 }
 
+// The board redraw replaces the controls. Resolve them after that frame so
+// new filter chips and a shorter rail cannot hide the control just used.
+function revealGamePlanFilterAfterRender(id, contentSelector = "") {
+  requestAnimationFrame(() => {
+    const control = document.getElementById(id);
+    if (!control || !control.getClientRects().length) return;
+    const content = contentSelector && document.querySelector(contentSelector);
+    revealFilterControls(control, content || control);
+  });
+}
+
 function toggleGamePlanAdvancedFilters() {
   _gpFilters.showAdvanced = !_gpFilters.showAdvanced;
   requestRenderGamePlan();
+  revealGamePlanFilterAfterRender("gpAdvancedFiltersToggle", "#gpLibraryFilters .gp-toolbar-advanced");
 }
 
-// Redesign: toggle the 🔎 Filters drawer (desktop slide-down / mobile sheet).
 function toggleGamePlanFilters() {
   _gpFilters.showFilters = !_gpFilters.showFilters;
   requestRenderGamePlan();
+  revealGamePlanFilterAfterRender("gpLibraryFilterToggle", "#gpLibraryFilters");
 }
 
 // Total active filters (for the Filters button badge). Counts search, play

@@ -6449,3 +6449,65 @@ body[data-active-tab="callsheet"] .gp-drawer-tab.gp-drawer-toggle-active {
     display: none;
   }
 }
+
+/* Native selects shrink to a single line in WebKit when the row wraps. */
+@media screen {
+  body.is-mobile-screen #callSheetPickerOverlay .cs-picker-select {
+    flex: 1 1 116px;
+    min-width: 0;
+    max-width: 100%;
+    height: var(--tap-min);
+  }
+
+  body.is-mobile-screen #callSheetPickerOverlay .cs-picker-search-wrap {
+    flex-basis: 236px;
+    min-width: 0;
+  }
+
+  body.is-mobile-screen #callSheetPickerOverlay .cs-picker-filters .btn {
+    flex: 1 1 108px;
+    min-height: var(--tap-min);
+  }
+}
+
+@media screen and (orientation: landscape) and (max-height: 560px) {
+  body.shell-phone #callSheetPickerOverlay {
+    padding-inline: max(var(--space-xs), env(safe-area-inset-left)) max(var(--space-xs), env(safe-area-inset-right));
+  }
+
+  body.shell-phone #callSheetPickerOverlay .cs-picker-popup {
+    padding: var(--space-sm);
+  }
+
+  body.shell-phone #callSheetPickerOverlay .cs-picker-popup h3 {
+    margin-bottom: var(--space-sm);
+    padding-bottom: var(--space-xs);
+  }
+
+  body.shell-phone #callSheetPickerOverlay .cs-picker-filters {
+    gap: var(--space-xs);
+    margin-bottom: var(--space-xs);
+  }
+
+  body.shell-phone #callSheetPickerOverlay .cs-picker-select {
+    flex-basis: 92px;
+    padding-inline: 2px;
+  }
+
+  body.shell-phone #callSheetPickerOverlay .cs-picker-search-wrap {
+    flex-basis: 192px;
+  }
+
+  body.shell-phone #callSheetPickerOverlay #callSheetPickerTempo {
+    flex-basis: 106px;
+  }
+
+  body.shell-phone #callSheetPickerOverlay #callSheetPickerSort {
+    flex-basis: 124px;
+  }
+
+  body.shell-phone #callSheetPickerOverlay .cs-picker-filters .btn {
+    flex-basis: 82px;
+    padding-inline: var(--space-xs);
+  }
+}

@@ -4726,3 +4726,24 @@ body.shell-phone #wristband .wb-phone-editor-row .cell-write-in {
     height: 28px;
   }
 }
+
+/* Bound expanded groups on fixed-height library rails. Leave space for
+   results even when both Personnel and Tempo are expanded. */
+@media screen {
+  body:not(.is-mobile-screen) #wristband #wbLibraryPane #wbFiltersContainer:not(.collapsed),
+  body.shell-tablet.is-landscape-screen #wristband #wbLibraryPane #wbFiltersContainer:not(.collapsed) {
+    max-height: clamp(112px, 100% - 300px, 34dvh);
+    overflow-y: auto;
+    overflow-anchor: none;
+    grid-auto-rows: max-content;
+  }
+
+  #wristband #wbLibraryPane:has(#wbFiltersContainer:not(.collapsed)) {
+    overflow-y: auto;
+    overflow-anchor: none;
+  }
+
+  #wristband #wbLibraryPane:has(#wbFiltersContainer:not(.collapsed)) #wbAvailablePlays {
+    min-height: 88px;
+  }
+}

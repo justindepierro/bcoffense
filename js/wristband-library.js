@@ -491,6 +491,7 @@ function toggleWbFiltersCollapse() {
     label.textContent = "Hide Filters";
     btn.setAttribute("aria-expanded", "true");
     btn.title = "Hide play filters";
+    revealFilterControls(btn, container);
   }
 }
 
