@@ -152,6 +152,8 @@ function _gpRestoreLibraryFocus(root, focus) {
   }
 }
 
+let _gpRenderedLibraryCriteria = "";
+
 function renderGamePlan() {
   const root = document.getElementById("gameplan");
   if (!root) return;
@@ -161,6 +163,12 @@ function renderGamePlan() {
   const focusedDisclosureId = active?.closest(".gp-box-more-toggle, .gp-box-title, #gpBoardActions")?.id;
   const focusedHoldingRoute = root.contains(active) && active?.matches('[data-action="autoRouteHoldingBox"]');
   const libraryFocus = _gpCaptureLibraryFocus(active);
+  // A selection or drawer redraw should keep the same place. A new set
+  // of play criteria starts at the first result without moving the board.
+  const criteria = JSON.stringify([
+    ...GP_PLAY_FILTER_KEYS.map((key) => _gpFilters[key]),
+    _gpFilters.hideAssigned, _gpFilters.spotlight,
+  ]);
   const libraryScrollports = [".gp-board-scroll", "#gpLibraryPane", "#gpLibraryFilters", "#gpLibraryList", ".gp-multi-filter-options"].map((selector) => ({
     selector,
     scrollTop: root.querySelector(selector)?.scrollTop || 0,
@@ -434,8 +442,10 @@ function renderGamePlan() {
   _gpAttachTrashZoneHandlers();
   libraryScrollports.forEach(({ selector, scrollTop }) => {
     const scrollport = root.querySelector(selector);
+    if (selector === "#gpLibraryList" && criteria !== _gpRenderedLibraryCriteria) return;
     if (scrollport) scrollport.scrollTop = scrollTop;
   });
+  _gpRenderedLibraryCriteria = criteria;
   _gpRestoreLibraryFocus(root, libraryFocus);
   // Background media checks can redraw the board after an action returns focus.
   if (focusedDisclosureId) {

@@ -567,6 +567,17 @@ document.addEventListener("click", (e) => {
   }
 
   switch (action) {
+    case "availPagePrev":
+    case "availPageNext":
+      if (action === "availPagePrev") availPagePrev();
+      else availPageNext();
+      // Keyboard activation keeps the pager focused for repeated paging.
+      if (e.detail > 0) {
+        scrollElementWithinPanel(document.querySelector("#availablePlays .script-library-row"), {
+          block: "start", behavior: "auto",
+        });
+      }
+      return;
     case "openCommandPalette": {
       openCommandPalette("", _getActionFocusTrigger(el));
       return;

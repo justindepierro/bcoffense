@@ -7558,6 +7558,11 @@ body[data-active-tab="script"] .script-display-fab {
   border-left: 3px solid var(--color-border-med);
 }
 
+/* Touch layouts enlarge Add beyond the desktop control column. */
+body.is-mobile-screen #script .script-library-row {
+  grid-template-columns: max-content minmax(0, 1fr);
+}
+
 #script .play-item .play-item-controls {
   gap: 5px;
 }

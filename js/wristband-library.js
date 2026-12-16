@@ -39,10 +39,9 @@ let wristbandPlayFilterTimer = null;
 
 function scheduleWristbandPlayFilter() {
   clearTimeout(wristbandPlayFilterTimer);
-  resetWristbandLibraryLimit();
   wristbandPlayFilterTimer = setTimeout(() => {
     wristbandPlayFilterTimer = null;
-    renderWristbandPlays();
+    filterWristbandPlays();
   }, 120);
 }
 
@@ -157,6 +156,8 @@ function findWristbandPlayFilterMatch(play, filterState, opts = {}) {
 function filterWristbandPlays() {
   resetWristbandLibraryLimit();
   renderWristbandPlays();
+  const results = document.getElementById("wbAvailablePlays");
+  if (results) results.scrollTop = 0;
 }
 
 function clearWbSearch() {
@@ -192,13 +193,12 @@ function getWristbandFillCandidates(candidates) {
 function setWbLibraryQuickFilter(filterName) {
   const allowed = new Set(["all", "pinned", "recent", "not-on-card"]);
   wbLibraryQuickFilter = allowed.has(filterName) ? filterName : "all";
-  resetWristbandLibraryLimit();
   document.querySelectorAll("[data-wb-library-filter]").forEach((button) => {
     const active = button.dataset.wbLibraryFilter === wbLibraryQuickFilter;
     button.classList.toggle("active", active);
     button.setAttribute("aria-pressed", active ? "true" : "false");
   });
-  renderWristbandPlays();
+  filterWristbandPlays();
 }
 
 function loadMoreWristbandPlays() {
@@ -510,7 +510,6 @@ function clearAllWbFilters() {
   const searchBox = document.getElementById("wbSearchPlay");
   if (searchBox) searchBox.value = "";
   setWbLibraryQuickFilter("all");
-  filterWristbandPlays();
   updateWbActiveFilterCount();
 }
 
