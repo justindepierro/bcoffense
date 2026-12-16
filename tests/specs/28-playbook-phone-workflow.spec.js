@@ -123,7 +123,9 @@ test("phone staff can search, filter, and edit without obscured controls", async
   await expectTouchSize(editor.locator(".pb-editor-nav"), 2);
   await expectTouchSize(editor.locator(".pb-personnel-variant-choice"));
   await expectTouchSize(editor.locator(".pb-editor-field select, .team-package-slot select"), 5);
-  await expectTouchSize(editor.locator(".pb-editor-actions button:visible"), 6);
+  const actions = editor.locator(".pb-editor-actions button:visible");
+  await expect(actions).toHaveText(["Save", "Cancel", "Opposite", "Same-As", "Delete Play"], { useInnerText: true });
+  await expectTouchSize(actions, 5);
   if (testInfo.project.name === "phone-narrow") {
     expect((await editor.locator(".pb-editor-body").boundingBox()).height).toBeGreaterThanOrEqual(210);
   }

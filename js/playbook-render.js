@@ -1235,7 +1235,11 @@ if (typeof window !== "undefined") {
 }
 
 function _playbookDocKeydown(e) {
-  if (currentActiveTab !== "playbook" || e.defaultPrevented || hasBlockingAppLayer()) return;
+  if (currentActiveTab !== "playbook" || e.defaultPrevented) return;
+  // Allow help over the filter sheet without dispatching table shortcuts
+  // through other dialogs or swallowing text entry.
+  const blocked = hasBlockingAppLayer();
+  if (blocked && (e.key !== "?" || getActiveLayerState()?.id !== "pb-filter-drawer")) return;
   const activeEl = document.activeElement;
   const inInput =
     activeEl.tagName === "INPUT" || activeEl.tagName === "TEXTAREA" || activeEl.isContentEditable;
@@ -1243,7 +1247,9 @@ function _playbookDocKeydown(e) {
   if (e.key === "?" && !e.ctrlKey && !e.metaKey && !inInput) {
     e.preventDefault();
     showKeyboardShortcuts();
+    return;
   }
+  if (blocked) return;
 
   if (e.key === "/" && !e.ctrlKey && !e.metaKey && !inInput) {
     e.preventDefault();

@@ -30,8 +30,11 @@ test.describe("Viewport and responsive layout (#205 #206 #223 #253)", () => {
   });
 
   test("#205 Four viewport corner elements are accessible", async ({ page }) => {
-    const vw = await page.evaluate(() => window.innerWidth);
-    const vh = await page.evaluate(() => window.innerHeight);
+    // WebKit can reserve a scrollbar gutter outside the visual viewport.
+    const [vw, vh] = await page.evaluate(() => [
+      Math.floor(window.visualViewport?.width ?? window.innerWidth),
+      Math.floor(window.visualViewport?.height ?? window.innerHeight),
+    ]);
 
     // Define corner coordinates
     const corners = [

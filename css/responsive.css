@@ -2048,3 +2048,87 @@ body.shell-tablet .player-notify-btn {
   content: " ▼";
   font-size: 0.75em;
 }
+
+/* Keep board shortcuts in document flow so they never take taps meant for
+   the sheet, board or library underneath. Other tabs retain their own tray. */
+.workspace-tool-row {
+  display: contents;
+}
+@media screen {
+  /* Split View already has a dedicated Script action slot and no Tools
+     launcher. Keep its first period controls in the initial viewport. */
+  body.is-mobile-screen:not([data-auth-role="player"]):is(.shell-phone, .shell-tablet.is-portrait-screen, [data-layout-profile="tablet-compact"]):is(
+    [data-active-tab="callsheet"], [data-active-tab="gameplan"],
+    [data-active-tab="script"]:not([data-layout-profile="tablet-compact"]), [data-active-tab="wristband"]
+  ) .workspace-tool-row {
+    display: flex;
+    flex: none;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 8px;
+    padding: 6px max(12px, env(safe-area-inset-right)) 6px max(12px, env(safe-area-inset-left));
+    background: var(--color-surface);
+    border-bottom: 1px solid var(--color-border-light);
+    #gpDrawerToggleBtn {
+      margin-right: auto;
+      writing-mode: horizontal-tb;
+      width: auto;
+      min-height: 44px;
+      padding: 6px 10px;
+      transform: none;
+      opacity: 1;
+      color: var(--color-text);
+      box-shadow: none;
+    }
+    #pageFabCluster, #quickTools, #gpDrawerToggleBtn {
+      position: relative;
+      inset: auto;
+      z-index: auto;
+    }
+    .page-fab {
+      min-height: 44px;
+      padding: 8px 12px;
+      box-shadow: none;
+    }
+    #quickToolsFab {
+      opacity: 1;
+      box-shadow: none;
+    }
+    @media (min-width: 700px) {
+      #quickTools, #quickToolsMenu {
+        width: 200px;
+      }
+      #quickToolsFab {
+        width: 100%;
+        justify-content: center;
+      }
+      .quick-tools-actions {
+        width: 100%;
+      }
+    }
+    #quickTools.open {
+      z-index: var(--z-fab);
+    }
+    #quickToolsMenu {
+      bottom: auto;
+      top: calc(100% + 6px);
+      transform-origin: top right;
+      max-height: min(50dvh, 280px);
+      overflow-y: auto;
+    }
+  }
+  /* The estimated height of an offscreen bucket can move the next
+     bucket between pointerdown and pointerup as WebKit reveals it. */
+  body.shell-phone #gameplan .gp-box {
+    content-visibility: visible;
+  }
+  body.is-mobile-screen :is(.cs-source-bar .csb-wb--missing, #gameplan .gp-box-title),
+  body.shell-tablet.is-staff-mobile-shell #callsheet .cs-col-footer > :is(.callsheet-dropzone, .cs-add-blank-btn, .cs-add-divider-btn) {
+    min-height: 44px;
+  }
+  body.is-mobile-screen :is(#installation .install-item-move-btn, #wristband .wb-pin-btn) {
+    flex: 0 0 44px;
+    min-width: 44px;
+    min-height: 44px;
+  }
+}

@@ -2118,6 +2118,7 @@ async function _discModerationAction(postId, action, reason, extras = {}) {
 // ── Reaction update helper ────────────────────────────────────────────────────
 
 function startEditPost(postId, el) {
+  el?.closest("details")?.removeAttribute("open");
   if (_discEditState) _discCancelEdit();
 
   const scopeRoot = _discResolveScope(el);

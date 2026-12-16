@@ -1339,8 +1339,16 @@ body.is-phone-screen[data-auth-role="player"] .player-home-card::before {
     border-radius: var(--radius-lg);
   }
 
+  body.is-phone-screen[data-auth-role="player"] .player-home-hero__copy {
+    gap: 4px;
+  }
+
+  body.is-phone-screen[data-auth-role="player"] .player-home-day-task {
+    padding-block: 4px;
+  }
+
   body.is-phone-screen[data-auth-role="player"] .player-home-hero {
-    gap: 8px;
+    gap: 6px;
   }
 
   body.is-phone-screen[data-auth-role="player"] .player-home-hero h2 {

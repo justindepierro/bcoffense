@@ -69,7 +69,14 @@ async function refreshQuizAssignments(options = {}) {
         if (typeof renderPlayerDashboardHome === "function") renderPlayerDashboardHome();
         renderPlayerQuizHomeworkCenter();
       }
-      if (_isQuizAssignmentStaffClient() && document.getElementById("coachQuizSetupPage")?.offsetParent != null && typeof renderCoachQuizSetupPage === "function") renderCoachQuizSetupPage();
+      // Only Homework consumes this response. Rebuilding Settings here
+      // would discard a coach's in-progress edits and keyboard focus.
+      if (_isQuizAssignmentStaffClient() &&
+          typeof _coachQuizActiveTab === "function" && _coachQuizActiveTab() === "homework" &&
+          document.getElementById("coachQuizSetupPage")?.offsetParent != null &&
+          typeof renderCoachQuizSetupPage === "function") {
+        renderCoachQuizSetupPage();
+      }
       renderManagedQuizHomework();
       if (state.draft && document.getElementById("quizAssignmentOverlay")?.classList.contains("hidden") === false) _renderQuizAssignmentModal();
     });

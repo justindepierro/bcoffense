@@ -192,3 +192,38 @@ test.describe("Call Sheet iPad portrait control geometry", () => {
     await assertNoHorizontalOverflow(page);
   });
 });
+
+test("board tools leave Call Sheet and Game Plan controls tappable", async ({ page }, testInfo) => {
+  test.skip(!["iphone", "webkit-iphone", "phone-narrow", "ipad-portrait"].includes(testInfo.project.name));
+  await login(page, { role: "coach", username: "coach" });
+  await dismissFirstUse(page);
+  const sizes = testInfo.project.name === "ipad-portrait"
+    ? [[810, 1080]]
+    : [[320, 568], [568, 320]];
+  for (const [width, height] of sizes) {
+    await page.setViewportSize({ width, height });
+    for (const tab of ["callsheet", "gameplan", "script", "wristband"]) {
+      await goToTab(page, tab);
+      await page.evaluate(() => window.scrollTo(0, 0));
+      const row = page.locator(".workspace-tool-row");
+      await expect(row).toBeVisible();
+      const targets = row.locator("button:visible").filter({ hasNot: page.locator(".quick-tool-label") });
+      await expect(row.locator("#pageActionsFab")).toBeVisible();
+      await expect.poll(() => targets.evaluateAll((buttons) => buttons.every((button) => {
+        const r = button.getBoundingClientRect();
+        return r.width >= 44 && r.height >= 44 && button.contains(
+          document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2),
+        );
+      }))).toBe(true);
+      await assertNoHorizontalOverflow(page);
+      if (tab === "callsheet") {
+        await row.locator("#gpDrawerToggleBtn").click();
+        await expect(page.locator("#gpDrawer")).toHaveAttribute("aria-hidden", "false");
+        await page.keyboard.press("Escape");
+        await expect(page.locator("#gpDrawer")).toHaveAttribute("aria-hidden", "true");
+        await page.locator('[data-action="autoPopulateCallSheet"]').click({ trial: true });
+        await page.locator(".csb-finalize-btn").click({ trial: true });
+      }
+    }
+  }
+});

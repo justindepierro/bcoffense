@@ -1601,18 +1601,6 @@ function _quizResolveChoiceLabel(item, question, choices) {
   return match?.label || _quizCleanText(_quizChoiceLabelBase(item, question));
 }
 
-function _quizTypeQuestionClue(play) {
-  return _quizCleanText([
-    play?.personnel,
-    play?.formation,
-    play?.formTag1,
-    play?.formTag2,
-    play?.shift,
-    play?.motion,
-    play?.tempo,
-  ].filter(Boolean).join(" "));
-}
-
 function _quizMeaningfulTokens(value = "") {
   return _quizCleanText(value)
     .toLowerCase()
@@ -1662,6 +1650,13 @@ function _quizHasMultipleValidAnswers(question, item) {
     const targetRule = _quizCleanText(positionKey ? item?.play?.[positionKey] : "").toLowerCase();
     if (!targetRule) return false;
     return source.some((candidate) => _quizCleanText(candidate?.play?.[positionKey] || "").toLowerCase() === targetRule);
+  }
+  if (question?.type === "call") {
+    // Compare only the clues players can see, not hidden play metadata.
+    const clue = _quizQuestionClueText(question, item).toLowerCase();
+    return !clue || source.some((candidate) =>
+      _quizQuestionClueText(question, candidate).toLowerCase() === clue &&
+      _quizPlainCall(candidate.play) !== _quizPlainCall(item.play));
   }
   if (question?.type === "formation_to_play") {
     const targetFormation = _quizFormationLabel(item?.play).toLowerCase();
@@ -2383,7 +2378,7 @@ function _buildQuizQuestion(item) {
     type: "play_type",
     prompt: "What type of play is this?",
     detailLabel: "Look",
-    detailValue: _quizTypeQuestionClue(item.play),
+    detailValue: _quizPlainCall(item.play),
     rule: positionRule,
     position,
   } : null;

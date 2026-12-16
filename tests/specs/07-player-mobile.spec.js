@@ -1066,6 +1066,7 @@ test.describe("Player mobile experience", () => {
     await expect(quiz.getByText("What type of play is this?")).toBeVisible();
     await expect(quiz.locator(".sq-game-pill").filter({ hasText: "Play Type" })).toBeVisible();
     await expect(quiz.locator(".script-quiz-choice")).toHaveCount(3);
+    await expect(quiz.locator(".sq-scenario-block--quiz-detail")).toContainText("Buck Sweep");
     await quiz.getByRole("button", { name: /^Run$/i }).click();
     await expect(quiz.locator("#scriptQuizAnswer")).toContainText("Correct");
     await expect.poll(() => page.evaluate(() => {
@@ -1583,6 +1584,7 @@ test.describe("Player mobile experience", () => {
 
     await login(page, { role: "player", username: "player" });
     await dismissFirstUse(page);
+    await page.evaluate(() => window.loadQuizSuite());
     await seedPlayerPractice(page);
 
     await page.evaluate(() => {
@@ -2307,6 +2309,7 @@ test.describe("Player mobile experience", () => {
       await sentPost.locator("summary.disc-more-btn").click();
       await sentPost.locator('[data-action="startEditPost"]').click();
       await expect(sentPost.locator(".disc-edit-textarea")).toHaveValue(text);
+      await expect(sentPost.locator(".disc-more-menu")).toBeHidden();
       await sentPost.getByRole("button", { name: "Cancel", exact: true }).click();
       await expect(senderRow).toHaveCount(0);
       await panel.getByRole("button", { name: "Earlier messages", exact: true }).click();
@@ -2894,6 +2897,7 @@ test.describe("Player mobile experience", () => {
     const device = testInfo.project.name;
     await login(page, { role: "player", username: "player" });
     await dismissFirstUse(page);
+    await page.evaluate(() => window.loadQuizSuite());
     await page.evaluate(() => {
       const now = new Date();
       const dateKey = _quizDateKey(now);
@@ -3030,7 +3034,14 @@ test.describe("Player mobile experience", () => {
     const setup = page.locator("#coachQuizSetupPage");
     await setup.getByRole("tab", { name: /^Settings$/ }).click();
     await expect(setup).toContainText("Quiz settings");
-    await setup.locator("#coachQuizWeeklyGoal").fill("1200");
+    const weeklyGoal = setup.locator("#coachQuizWeeklyGoal");
+    await weeklyGoal.fill("1200");
+    await page.evaluate(async () => {
+      await refreshQuizAssignments({ quiet: true });
+      await _preloadQuizSuite();
+    });
+    await expect(weeklyGoal).toBeFocused();
+    await expect(weeklyGoal).toHaveValue("1200");
     await setup.locator("#coachQuizBaseCorrectPoints").fill("12");
     await setup.locator("#coachQuizScriptWeight").fill("2");
     await setup.locator("#coachQuizGameplanWeight").fill("1.5");
@@ -3291,6 +3302,7 @@ test.describe("Player mobile experience", () => {
   test("shows coach quiz leaderboard week and season review", async ({ page }) => {
     await login(page, { role: "admin", username: "admin" });
     await dismissFirstUse(page);
+    await page.evaluate(() => window.loadQuizSuite());
     await mockStaffLeaderboardAwards(page);
     await page.evaluate(() => {
       const now = new Date();
@@ -3307,6 +3319,7 @@ test.describe("Player mobile experience", () => {
         { id: "roster-ty", name: "Ty", number: "3", position: "Z", positionGroup: "skill", accountUsername: "dup1" },
         { id: "roster-taj", name: "Taj", number: "4", position: "Y", positionGroup: "skill", accountUsername: "dup1" },
       ]);
+      _teamInvalidateReadCache(STORAGE_KEYS.TEAM_ROSTER);
       storageManager.set(STORAGE_KEYS.PLAYER_HELMET_STICKER_TYPES, [{
         key: "film-junkie",
         label: "Film Junkie",

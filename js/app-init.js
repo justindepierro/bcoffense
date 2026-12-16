@@ -224,6 +224,9 @@ async function _preloadQuizSuite() {
       }
     } else if (
       document.getElementById("quiz")?.classList.contains("active") &&
+      // A coach may already be editing the page opened by the deferred
+      // tab handler. Preloading must never replace that live form.
+      !document.getElementById("coachQuizSetupPage")?.childElementCount &&
       typeof renderQuizPage === "function"
     ) {
       renderQuizPage();

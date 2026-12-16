@@ -72,6 +72,8 @@ async function assertNativeSummaryToggle(page, detailsSelector, label) {
   await expect(details, `${label} details is rendered`).toBeVisible();
   await expect(summary, `${label} summary is rendered`).toBeVisible();
 
+  // A board refresh can detach the first visible summary during hydration.
+  await summary.click({ trial: true });
   const before = await summary.evaluate((element) => {
     const rect = element.getBoundingClientRect();
     return {
