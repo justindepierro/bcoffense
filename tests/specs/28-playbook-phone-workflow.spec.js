@@ -479,3 +479,67 @@ test("phone analytics reports keep their close controls reachable", async ({ pag
     await expect(page.locator("body")).not.toHaveClass(/app-layer-locked/);
   }
 });
+
+const landscapePhones = [[568, 320], [667, 375], [844, 390], [932, 430]];
+
+async function expectReadableActions(actions) {
+  await expectTouchSize(actions);
+  expect(await actions.evaluateAll((buttons) => buttons.every((button) => {
+    const box = button.getBoundingClientRect();
+    return box.left >= 0 && box.right <= innerWidth && button.scrollWidth <= button.clientWidth + 1;
+  }))).toBe(true);
+}
+
+test("phone staff keep play cards and usable editor fields after rotation", async ({ page }, testInfo) => {
+  test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1" || !["iphone", "webkit-iphone", "phone-narrow"].includes(testInfo.project.name));
+  await login(page, { role: "admin", username: "admin" });
+  await dismissFirstUse(page);
+  await goToTab(page, "playbook");
+  const editor = page.locator("#playEditorOverlay");
+  const first = page.locator("#pbCards .pb-card").first();
+  for (const [width, height] of landscapePhones) {
+    await page.setViewportSize({ width, height });
+    await expect(first).toBeVisible();
+    await expect(page.locator("#playbookTable")).toBeHidden();
+    await expectReadableActions(first.locator(".pb-card-actions button"));
+    await page.locator("#pbFilterToggleBtn").tap();
+    await expect(page.locator("#quickTools")).toBeHidden();
+    await expectTouchSize(page.locator("#pbFilterDrawer select"), 4);
+    await page.locator(".pb-filter-drawer-close").tap();
+    await first.locator(".pb-card-action--edit").tap();
+    await expect(editor).toBeVisible();
+    await expect.poll(async () => (await editor.locator("#playEditorBody").boundingBox())?.height).toBeGreaterThan(140);
+    await expect.poll(async () => (await editor.locator("#playEditorNext").boundingBox())?.width).toBeGreaterThanOrEqual(TAP_MIN);
+    await expectTouchSize(editor.locator(".pb-editor-nav"), 2);
+    await expectTouchSize(editor.locator("#pe-type"));
+    await expectReadableActions(editor.locator(".pb-editor-actions button:visible"));
+    await editor.locator("#playEditorNext").tap();
+    await expect(editor.locator("#playEditorPos")).toHaveText("2 / 3");
+    await editor.locator("#pe-play").tap();
+    await expect(editor.locator("#pe-play")).toBeFocused();
+    await editor.getByRole("button", { name: "Cancel" }).tap();
+    await expect(editor).toBeHidden();
+    await assertNoHorizontalOverflow(page);
+  }
+});
+
+test("phone player study actions and filters fit narrow and landscape screens", async ({ page }, testInfo) => {
+  test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1" || !["iphone", "webkit-iphone", "phone-narrow"].includes(testInfo.project.name));
+  await login(page, { role: "player", username: "player" });
+  await dismissFirstUse(page);
+  await goToTab(page, "playbook");
+  for (const [width, height] of [[320, 568], ...landscapePhones]) {
+    await page.setViewportSize({ width, height });
+    await expectReadableActions(page.locator("#pbCards .pb-card").first().locator(".pb-card-actions button"));
+    await expectTouchSize(page.locator("#playerPlaybookSummary button:visible"), 3);
+    await expect(page.locator(".pb-card-media__state.sr-only").first()).toHaveCSS("position", "absolute");
+    await page.locator("#pbFilterToggleBtn").tap();
+    const sheet = page.getByRole("dialog", { name: "Filter plays" });
+    await expect(sheet).toBeVisible();
+    await expectTouchSize(sheet.locator(".pb-player-filter-option"), 3);
+    await expect.poll(async () => (await sheet.locator(".pb-player-filter-body").boundingBox())?.height).toBeGreaterThan(120);
+    await expectReadableActions(sheet.locator(".pb-player-filter-footer button"));
+    await sheet.getByRole("button", { name: "Close filters" }).tap();
+    await expect(sheet).toBeHidden();
+  }
+});

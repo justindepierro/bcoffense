@@ -3654,7 +3654,7 @@ body.shell-tablet .pb-drawer-close {
   font-weight: 750;
 }
 
-.pb-card-media__state {
+.pb-card-media__state:not(.sr-only) {
   position: relative;
   z-index: 1;
   display: inline-flex;
@@ -4547,25 +4547,27 @@ body.shell-tablet #playbook .pb-card-actions {
   }
 }
 
-@media (max-width: 560px) {
-  body.is-phone-screen #pbFilterDrawer select,
-  body.is-phone-screen #playEditorOverlay .pb-editor-field select,
-  body.is-phone-screen #playEditorOverlay .team-package-slot select {
+@media screen {
+  body.shell-phone #pbFilterDrawer select,
+  body.shell-phone #playEditorOverlay .pb-editor-field select,
+  body.shell-phone #playEditorOverlay .team-package-slot select {
     height: var(--tap-min);
     min-height: var(--tap-min);
   }
 
-  body.is-phone-screen #playEditorOverlay .pb-editor-nav {
+  body.shell-phone #playEditorOverlay .pb-editor-nav {
     width: var(--tap-min);
     min-width: var(--tap-min);
     height: var(--tap-min);
   }
 
-  body.is-phone-screen #playEditorOverlay .pb-personnel-variant-choice,
-  body.is-phone-screen #playEditorOverlay .pb-resp-toggle {
+  body.shell-phone #playEditorOverlay .pb-personnel-variant-choice,
+  body.shell-phone #playEditorOverlay .pb-resp-toggle {
     min-height: var(--tap-min);
   }
+}
 
+@media (max-width: 560px) {
   body.is-phone-screen #playEditorOverlay .pb-editor-actions > [data-action="savePlayEditor"],
   body.is-phone-screen #playEditorOverlay .pb-editor-actions > [data-action="deletePlayFromEditor"] {
     grid-column: auto;
@@ -8738,11 +8740,11 @@ body.shell-tablet.is-mobile-screen.is-player-mobile-shell[data-auth-role="player
   display: none !important;
 }
 
-@media (max-width: 560px) {
-  body.shell-phone:has(#playbook.pb-filter-open) :is(.quick-tools, .mobile-primary-nav) {
-    visibility: hidden;
-  }
+body.shell-phone:has(#playbook.pb-filter-open) :is(.quick-tools, .mobile-primary-nav) {
+  visibility: hidden;
+}
 
+@media (max-width: 560px) {
   body.is-phone-screen :is(#pbPrintPanel, #pbCollectionsPanel) .pb-drawer-close,
   body.is-phone-screen #playbookSanitizeOverlay .pb-sanitize-close-btn {
     flex: 0 0 var(--tap-min);
@@ -9185,4 +9187,90 @@ body.shell-tablet.is-mobile-screen.is-player-mobile-shell[data-auth-role="player
   gap: var(--space-sm);
   padding-block: var(--space-sm);
   overflow-wrap: anywhere;
+}
+
+/* Keep the form scrollable on short phones without moving actions offscreen. */
+@media screen and (orientation: landscape) {
+  body.shell-phone.is-mobile-screen #playEditorOverlay .pb-editor-header {
+    padding: var(--space-xs) var(--space-sm);
+  }
+
+  body.shell-phone.is-mobile-screen #playEditorOverlay .pb-editor-header-center {
+    display: flex;
+    align-items: center;
+    gap: var(--space-sm);
+    padding-inline: var(--space-sm);
+  }
+
+  body.shell-phone.is-mobile-screen #playEditorOverlay .pb-editor-call-preview {
+    flex: 1;
+    min-width: 0;
+    margin: 0;
+  }
+
+  body.shell-phone.is-mobile-screen #playEditorOverlay .pb-editor-actions {
+    display: flex;
+    flex-wrap: wrap;
+    padding: var(--space-sm);
+  }
+
+  body.shell-phone.is-mobile-screen #playEditorOverlay .pb-editor-actions > .btn {
+    flex: 1 0 auto;
+    width: auto;
+    min-width: 0;
+    min-height: var(--tap-min);
+    margin: 0;
+    padding-inline: var(--space-xs);
+    font-size: var(--font-size-sm);
+  }
+
+  body.shell-phone.is-mobile-screen #playEditorOverlay .pb-editor-action-prefix {
+    display: none;
+  }
+}
+
+@media screen and (orientation: landscape) and (max-width: 700px) {
+  body.shell-phone.is-mobile-screen #playEditorOverlay .pb-editor-actions .communication-icon {
+    display: none;
+  }
+}
+
+@media screen {
+  body.shell-phone.is-mobile-screen #playerPlaybookSummary :is(.pb-player-summary__actions .btn, .pb-player-summary__filter-pill),
+  body.shell-phone.is-mobile-screen #playerPlaybookFilterOverlay .pb-player-filter-option {
+    min-width: var(--tap-min);
+    min-height: var(--tap-min);
+  }
+
+  body.shell-phone.is-mobile-screen #playbook .pb-card-actions:not(.pb-card-actions--staff) {
+    grid-template-columns: repeat(auto-fit, minmax(104px, 1fr));
+  }
+}
+
+/* Preserve the phone card view through rotation. The wide table puts the
+   play name and edit button beyond the right edge on short screens. */
+@media screen and (orientation: landscape) {
+  body.shell-phone.is-mobile-screen #playbook #playbookContainer table,
+  body.shell-phone.is-mobile-screen #playbook .column-toggle {
+    display: none;
+  }
+
+  body.shell-phone.is-mobile-screen #playbook .pb-cards {
+    display: flex;
+  }
+
+  body.shell-phone.is-mobile-screen #playbook .pb-card-actions--staff {
+    grid-template-columns: repeat(auto-fit, minmax(112px, 1fr));
+    margin-right: calc(2 * var(--tap-min) + var(--space-sm));
+  }
+
+  body.shell-phone.is-mobile-screen .pb-player-filter-footer {
+    flex-direction: row;
+    padding-block: var(--space-sm) max(var(--space-sm), env(safe-area-inset-bottom));
+  }
+
+  body.shell-phone.is-mobile-screen .pb-player-filter-footer .btn {
+    flex: 1;
+    width: auto;
+  }
 }
