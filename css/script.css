@@ -8703,6 +8703,19 @@ body:not(.is-mobile-screen) #script.panel.active .script-container {
   min-height: 0;
 }
 
+/* In shallow desktop windows the timeline and controls can consume the
+   entire practice pane. Let them scroll away with the rows. */
+@media screen and (max-height: 680px) {
+  body:not(.is-mobile-screen):not([data-auth-role="player"]) #script.panel.active .script-list {
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+  body:not(.is-mobile-screen):not([data-auth-role="player"]) #script.panel.active .script-container {
+    flex: none !important;
+    overflow: visible;
+  }
+}
+
 .script-tools-backdrop {
   position: fixed;
   inset: 0;

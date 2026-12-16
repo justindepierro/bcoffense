@@ -737,6 +737,30 @@ function addLongPress(element, callback, duration) {
 const _contextMenuDismissGuards = new WeakMap();
 const _contextMenuCleanup = new WeakMap();
 
+// A context menu may still be open after rotation or a keyboard resize.
+// Refit the live menu only, without moving focus or scrolling the workspace.
+function fitContextMenu(menu) {
+  const viewport = window.visualViewport;
+  const left = viewport?.offsetLeft || 0;
+  const top = viewport?.offsetTop || 0;
+  const width = viewport?.width || window.innerWidth;
+  const height = viewport?.height || window.innerHeight;
+  menu.style.setProperty("--menu-visible-height", Math.max(0, height - 16) + "px");
+  menu.style.setProperty("--menu-visible-width", Math.max(0, width - 16) + "px");
+  const rect = menu.getBoundingClientRect();
+  const x = Math.max(left + 8, Math.min(rect.left, left + width - rect.width - 8));
+  const y = Math.max(top + 8, Math.min(rect.top, top + height - rect.height - 8));
+  menu.style.left = x + "px";
+  menu.style.top = y + "px";
+}
+
+function refitOpenContextMenus() {
+  document.querySelectorAll("body > .cs-context-menu").forEach(fitContextMenu);
+}
+
+window.addEventListener("resize", refitOpenContextMenus);
+window.visualViewport?.addEventListener("resize", refitOpenContextMenus);
+
 function showContextMenu(event, menu, selector = ".cs-context-menu", options = {}) {
   event.preventDefault();
   const previous = document.querySelector(selector);
@@ -758,13 +782,7 @@ function showContextMenu(event, menu, selector = ".cs-context-menu", options = {
 
   const reveal = () => {
     if (!menu.isConnected) return;
-    const rect = menu.getBoundingClientRect();
-    if (rect.right > window.innerWidth) {
-      menu.style.left = `${window.innerWidth - rect.width - 8}px`;
-    }
-    if (rect.bottom > window.innerHeight) {
-      menu.style.top = `${window.innerHeight - rect.height - 8}px`;
-    }
+    fitContextMenu(menu);
     menu.style.visibility = "visible";
     if (options.initialFocus) focusInitialLayerTarget(menu, options.initialFocus);
   };
@@ -1191,12 +1209,12 @@ function initToolbarResizeObserver() {
 
 // Reveal the start of a disclosure inside its own scrollable ancestors.
 // Never scroll overflow:hidden shell wrappers or move focus off the trigger.
-function revealFilterControls(trigger, content) {
+function revealFilterControls(trigger, content, maxRevealHeight = 220) {
   if (!trigger || !content || !content.getClientRects().length) return;
   const page = document.scrollingElement;
   const gap = 6;
   // Aim for several rows, but keep the toggle alongside at least the first.
-  let revealHeight = Math.min(content.getBoundingClientRect().height, 220);
+  let revealHeight = Math.min(content.getBoundingClientRect().height, maxRevealHeight);
   for (let pane = content.parentElement; pane; pane = pane.parentElement) {
     const isPage = pane === page;
     if (isPage && document.body.dataset.scrollOwner !== "document") break;

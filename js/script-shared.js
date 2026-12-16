@@ -307,21 +307,54 @@ function initScriptToolsDrawerSections() {
   });
 }
 
-// Period commands are rendered with every Script refresh, so bind one
-// delegated listener to their stable container. It keeps the worksheet calm:
-// opening Lineup closes Organize & share (and the same is true across periods)
-// instead of leaving overlapping popovers behind after a coach changes focus.
+// Script rows are rebuilt on edits, so keep disclosure handling on the list.
 function initScriptPeriodActionMenus() {
   const playsEl = document.getElementById("scriptPlays");
   if (!playsEl || playsEl.dataset.periodActionMenusReady === "true") return;
   playsEl.dataset.periodActionMenusReady = "true";
+  const selector = ".period-actions-menu[open], .period-header-more[open]";
+  function revealCommands(menu) {
+    if (!menu?.open || !menu.closest(".panel.active")) return;
+    revealFilterControls(
+      menu.querySelector("summary"),
+      menu.querySelector(".period-actions-menu-panel, .period-header-more-panel"),
+      Infinity,
+    );
+  }
+  function activeMenu() {
+    const menu = playsEl.querySelector(selector);
+    if (!menu || !playsEl.closest(".panel.active") || getActiveLayerState()) return null;
+    if (document.activeElement !== document.body && !menu.contains(document.activeElement)) return null;
+    return menu;
+  }
+
   playsEl.addEventListener("toggle", (event) => {
     const menu = event.target;
-    if (!(menu instanceof HTMLDetailsElement) || !menu.matches(".period-actions-menu[open]")) return;
-    playsEl.querySelectorAll(".period-actions-menu[open]").forEach((other) => {
+    if (!(menu instanceof HTMLDetailsElement) || !menu.matches(selector)) return;
+    playsEl.querySelectorAll(selector).forEach((other) => {
       if (other !== menu) other.open = false;
     });
+    revealCommands(menu);
   }, true);
+  // Width changes rewrap the command grid. Ignore keyboard and URL bar
+  // height changes so typing elsewhere never pulls an old period into view.
+  let previousWidth = window.innerWidth;
+  window.addEventListener("resize", () => {
+    if (window.innerWidth === previousWidth) return;
+    previousWidth = window.innerWidth;
+    const menu = activeMenu();
+    if (menu) requestAnimationFrame(() => revealCommands(menu));
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape" || event.defaultPrevented) return;
+    const menu = activeMenu();
+    if (!menu || document.querySelector(".cs-context-menu")) return;
+    event.preventDefault();
+    menu.open = false;
+    const summary = menu.querySelector("summary");
+    focusLayerElement(summary);
+    scrollElementWithinPanel(summary, { behavior: "auto" });
+  });
 }
 
 document.addEventListener("DOMContentLoaded", () => {

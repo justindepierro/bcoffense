@@ -8116,19 +8116,10 @@ body.shell-tablet.is-staff-mobile-shell.is-landscape-screen
   border-top: 1px solid var(--color-border-light);
 }
 
-#script .period-actions-menu {
-  position: relative;
-}
-
-/* Native period menus must be allowed to escape the otherwise clipped period
-   card. The card uses containment for row-render performance; dropping it
-   only while a menu is open keeps that performance without hiding the menu. */
-#script .period-header-wrapper:has(.period-actions-menu[open]) {
-  position: relative;
-  z-index: calc(var(--z-popover) - 1);
-  overflow: visible;
-  contain: layout style;
-  content-visibility: visible;
+/* Expand in the scrolling practice so actions never hang outside the rail. */
+#script .period-actions-menu[open] {
+  flex: 1 1 100%;
+  min-width: 0;
 }
 
 #script .period-actions-menu > summary {
@@ -8188,40 +8179,27 @@ body.shell-tablet.is-staff-mobile-shell.is-landscape-screen
   font-weight: 700;
 }
 
-#script .period-personnel-menu .period-actions-menu-panel {
-  grid-template-columns: minmax(188px, max-content);
-}
-
 #script .period-actions-menu:not([open]) .period-actions-menu-panel {
   display: none;
 }
 
 #script .period-actions-menu-panel {
-  position: absolute;
-  top: calc(100% + 4px);
-  left: 0;
-  z-index: var(--z-popover);
   display: grid;
-  grid-template-columns: repeat(2, minmax(124px, max-content));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 105px), 1fr));
   gap: 4px;
-  min-width: 260px;
+  margin-top: 4px;
   padding: 6px;
   border: 1px solid var(--color-border-med);
-  border-radius: 1px;
   background: var(--color-surface);
-  box-shadow: var(--shadow-md);
-}
-
-#script .period-tools-menu .period-actions-menu-panel {
-  min-width: 300px;
 }
 
 #script .period-actions-menu-panel .pat-btn {
   justify-content: flex-start;
+  min-width: 0;
   min-height: 28px;
   padding: 4px 7px;
   border-radius: 1px;
-  white-space: nowrap;
+  white-space: normal;
 }
 
 #script .script-library-pin-toggle {
@@ -8785,13 +8763,51 @@ body.shell-tablet.is-staff-mobile-shell.is-landscape-screen
   }
 }
 
-@media (max-width: 640px) {
-  #script .period-actions-menu-panel {
-    right: 0;
-    left: auto;
-    grid-template-columns: 1fr;
-    min-width: min(240px, calc(100vw - 32px));
-  }
+body.is-phone-screen.is-staff-mobile-shell #script .script-column-headers {
+  display: none;
+}
+
+body.is-mobile-screen #script :is(.period-actions-menu > summary, .period-actions-menu-panel .pat-btn, .period-header-more > summary) {
+  min-height: var(--tap-min);
+}
+
+body.is-phone-screen.mobile-script-editing #script .period-header .ph-label-input {
+  flex: 1 1 200px;
+  min-width: min(100%, 200px);
+  max-width: 100%;
+}
+
+body.is-phone-screen.mobile-script-editing #script .period-header .ph-meta-span {
+  flex: 1 1 140px;
+  white-space: normal;
+}
+
+body.is-mobile-screen #script .period-header :is(.ph-collapse-btn, .ph-color-palette-btn, .ph-btn, .period-header-more-panel .remove) {
+  min-width: var(--tap-min);
+  min-height: var(--tap-min);
+}
+
+body.is-mobile-screen #script .period-header-more[open] .period-header-more-panel {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 4px;
+}
+
+body.is-mobile-screen #script .period-header-more > summary {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  cursor: pointer;
+}
+
+body.is-mobile-screen #script .period-header-more > summary::after {
+  content: "▾";
+}
+
+body.is-mobile-screen #script .period-header-more[open] > summary::after {
+  transform: rotate(180deg);
 }
 
 /* Player scripts do not render the coach library rail. The desktop workspace
