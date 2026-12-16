@@ -552,6 +552,38 @@ input.gp-library-search:focus-visible { outline: 2px solid var(--color-primary);
   cursor: grabbing;
 }
 
+.gp-library-select-target {
+  display: contents;
+}
+
+/* Search, filters and bulk actions can exceed the short landscape viewport.
+   Cap only the scrollable results so the first play stays reachable. */
+@media screen {
+  body.shell-phone .gp-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  body.shell-phone .gp-library {
+    position: static;
+    max-height: none;
+  }
+
+  body.shell-phone .gp-library-list {
+    flex: 0 1 auto;
+    max-height: clamp(156px, 40dvh, 320px);
+  }
+
+  /* Extend the checkbox hit area without taking over the draggable row. */
+  body.shell-phone .gp-library-select-target {
+    display: grid;
+    place-items: center;
+    flex: 0 0 44px;
+    min-height: 44px;
+    margin: 0;
+    cursor: pointer;
+  }
+}
+
 .gp-play-row-checkbox {
   flex-shrink: 0;
 }

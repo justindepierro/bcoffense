@@ -504,8 +504,10 @@ function _gpRenderLibraryRow(play, assignedSigs, renderCtx) {
   return `
     <div class="gp-play-row app-library-row ${checked ? "is-selected" : ""} ${assigned ? "is-assigned" : ""}"
          draggable="true" data-sig="${escapeHtml(sig)}">
-      <input type="checkbox" class="gp-play-row-checkbox" aria-label="Select ${escapeAttr(selectionLabel)}" ${checked ? "checked" : ""}
-        data-action="toggleGamePlanLibrarySelect" data-arg="${escapeHtml(sig)}" />
+      <label class="gp-library-select-target">
+        <input type="checkbox" class="gp-play-row-checkbox" aria-label="Select ${escapeAttr(selectionLabel)}" ${checked ? "checked" : ""}
+          data-action="toggleGamePlanLibrarySelect" data-arg="${escapeHtml(sig)}" />
+      </label>
       <div class="gp-play-row-body">
         <div class="gp-play-row-call">${callHtml}${_gpMatchupBadges(play)}</div>
         ${meta ? `<div class="gp-play-row-meta">${escapeHtml(meta)}</div>` : ""}

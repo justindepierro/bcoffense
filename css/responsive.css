@@ -464,7 +464,8 @@ body[data-auth-role="player"] .player-study-state strong {
    Intentionally does NOT require body.is-mobile-screen so it applies purely
    from the media query before the JS class is set. Player portal is excluded
    via :not(.player-portal) — it uses its own fixed bottom nav. */
-@media (max-width: 820px) {
+@media (max-width: 820px),
+  (pointer: coarse) and (orientation: landscape) and (max-height: 560px) {
   body:not(.player-portal) .tabs {
     gap: 0;
     padding: 0 4px;
@@ -2095,7 +2096,7 @@ body.shell-tablet .player-notify-btn {
       box-shadow: none;
     }
     @media (min-width: 700px) {
-      #quickTools, #quickToolsMenu {
+      #quickTools {
         width: 200px;
       }
       #quickToolsFab {
@@ -2110,6 +2111,7 @@ body.shell-tablet .player-notify-btn {
       z-index: var(--z-fab);
     }
     #quickToolsMenu {
+      width: min(200px, 100vw - 24px);
       bottom: auto;
       top: calc(100% + 6px);
       transform-origin: top right;
@@ -2130,5 +2132,29 @@ body.shell-tablet .player-notify-btn {
     flex: 0 0 44px;
     min-width: 44px;
     min-height: 44px;
+  }
+}
+
+/* Landscape phones use the top tabs. Keep the floating tray clear of them
+   even when Back to Top appears. Board tools open below their inline row. */
+@media screen and (min-width: 561px) and (orientation: landscape) {
+  body.shell-phone .quick-tools {
+    bottom: max(12px, env(safe-area-inset-bottom));
+    right: max(12px, env(safe-area-inset-right));
+  }
+
+  body.shell-phone .workspace-tool-row #quickTools #quickToolsMenu {
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0, 1fr);
+    gap: 6px;
+    width: min(480px, 100vw - 32px - env(safe-area-inset-left) - env(safe-area-inset-right));
+  }
+
+  body.shell-phone #quickToolsMenu .quick-tool-btn {
+    width: 100%;
+    min-width: 0;
+    padding-inline: 10px;
+    justify-content: center;
+    gap: 6px;
   }
 }

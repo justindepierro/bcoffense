@@ -8093,6 +8093,13 @@ body.is-mobile-screen #script .stat-health-btn {
   padding-block: 8px;
 }
 
+@media screen {
+  body.shell-phone #script .script-section-head #statHealthBtn {
+    min-height: 44px;
+    min-width: 44px;
+  }
+}
+
 #script .script-stats-bar .ratio {
   justify-content: stretch;
 }

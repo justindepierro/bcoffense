@@ -96,7 +96,10 @@
 }
 
 :is(#identity, .identity-printing) .id-card-chevron {
-  display: inline-block;
+  display: inline-grid;
+  place-items: center;
+  flex: 0 0 1.25em;
+  height: 1.25em;
   color: var(--color-accent);
   transition: transform var(--transition-fast);
 }

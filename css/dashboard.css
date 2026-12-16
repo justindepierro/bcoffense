@@ -4561,3 +4561,11 @@ body.is-mobile-screen[data-auth-role="player"] #dashboard .player-sticky-bar {
     margin-left: 0;
   }
 }
+
+@media screen {
+  body.shell-phone #dashboard .dash-select {
+    /* WebKit's native picker can ignore min-height. */
+    height: 44px;
+    min-width: 0;
+  }
+}

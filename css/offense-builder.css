@@ -951,3 +951,11 @@ button.ob-constraint-chip:focus-visible,
     overflow-y: visible;
   }
 }
+
+@media screen {
+  body.shell-phone #offensebuilder .ob-toggle-label,
+  body.shell-phone #offensebuilder :is(.ob-star, .ob-star-clear) {
+    min-height: 44px;
+    min-width: 44px;
+  }
+}
