@@ -566,8 +566,8 @@ body.app-ready:not(.is-mobile-screen)
 }
 
 .wb-settings-modal-close {
-  width: 36px;
-  height: 36px;
+  width: var(--tap-min);
+  height: var(--tap-min);
   flex: 0 0 auto;
   border: 1px solid var(--color-border-light);
   border-radius: var(--radius-sm);
@@ -587,9 +587,22 @@ body.app-ready:not(.is-mobile-screen)
   overscroll-behavior: contain;
 }
 
+@media (pointer: coarse) {
+  #wbSettingsModal .wb-column-color-input {
+    width: var(--tap-min);
+    height: var(--tap-min);
+  }
+
+  #wbSettingsModal select {
+    height: var(--tap-min);
+  }
+}
+
 .wb-settings-modal-body .tool-menu,
 .wb-settings-modal-body .wb-appearance-popover {
   position: static;
+  max-height: none;
+  overflow: visible;
   display: grid;
   width: 100%;
   min-width: 0;
@@ -1185,8 +1198,12 @@ body.app-ready:not(.is-mobile-screen)
   background: var(--color-success-light);
 }
 
-.wb-logo-card-modal {
+#wbLogoCardOverlay .wb-logo-card-modal {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  max-height: 100%;
+  overflow: hidden;
   gap: var(--space-md);
   width: min(960px, calc(100vw - 32px));
   max-width: min(960px, calc(100vw - 32px));
@@ -1199,13 +1216,41 @@ body.app-ready:not(.is-mobile-screen)
 
 .wb-logo-card-layout {
   display: grid;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
   grid-template-columns: minmax(280px, 0.85fr) minmax(420px, 1.15fr);
   gap: var(--space-lg);
   align-items: start;
 }
 
+@media (max-width: 640px), (max-height: 480px) {
+  #wbLogoCardOverlay .wb-logo-card-modal {
+    padding: 10px;
+    gap: 8px;
+  }
+
+  #wbLogoCardOverlay :is(.modal-header-row, .modal-action-row) {
+    margin: 0;
+    padding-block: 0;
+  }
+
+  #wbLogoCardOverlay .modal-action-row {
+    display: grid;
+    grid-template-columns: 0.8fr 1fr 1fr;
+    gap: 4px;
+  }
+
+  #wbLogoCardOverlay .btn {
+    min-width: 0;
+    padding-inline: 4px;
+    white-space: normal;
+  }
+}
+
 .wb-logo-card-controls {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-sm);
 }
 
@@ -1254,12 +1299,14 @@ body.app-ready:not(.is-mobile-screen)
 
 .wb-logo-card-preview-panel {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-sm);
   justify-items: center;
 }
 
 .wb-logo-card-preview {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   place-items: center;
   width: 100%;
   min-height: 300px;
@@ -3717,7 +3764,7 @@ body[data-print-mode="playerCards"] > *:not(.player-card-print) {
   }
 
   .wb-logo-card-layout {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .wb-logo-card-preview {

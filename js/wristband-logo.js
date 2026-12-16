@@ -187,7 +187,7 @@ function openWbLogoCardModal({ returnFocus } = {}) {
   if (overlay) {
     openLayer(overlay, {
       exclusive: false,
-      scrollElement: overlay.querySelector(".modal-content"),
+      scrollElement: overlay.querySelector(".wb-logo-card-layout"),
       initialFocus: overlay.querySelector('[data-target="wbLogoCardFileInput"]'),
       returnFocus: returnFocus || document.querySelector('#pcModeBar [data-action="openWbLogoCardModal"]'),
       onEscape: closeWbLogoCardModal,

@@ -7716,7 +7716,7 @@ body.shell-tablet.is-staff-mobile-shell.is-landscape-screen
       .script-toolbar,
       .script-timeline,
       .period-actions-toolbar,
-      .script-tools-drawer,
+      .script-tools-drawer:not(.open),
       .script-rail-backdrop,
       .script-select-tools,
       .script-call-edits,

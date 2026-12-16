@@ -7283,6 +7283,18 @@ body.shell-tablet #playbook .pb-card-actions {
   flex-direction: column;
   gap: var(--space-sm);
 }
+@media (pointer: coarse) {
+  #playbookCatCleanupOverlay #catCleanupSelect {
+    height: var(--tap-min);
+  }
+
+  #playbookCatCleanupOverlay :is(.cat-cleanup-search-clear, .cat-cleanup-scope label, .cat-cleanup-pill, .cat-cleanup-chip),
+  #pbCollectionsPanel .pb-drawer-close {
+    min-height: var(--tap-min);
+    min-width: var(--tap-min);
+  }
+}
+
 .cat-cleanup-row1,
 .cat-cleanup-row2 {
   display: flex;
@@ -7454,12 +7466,14 @@ body.shell-tablet #playbook .pb-card-actions {
   display: flex;
   gap: 6px;
 }
+/* Let the dialog body scroll from the category selector to the last play. */
+.cat-cleanup-body > * {
+  flex-shrink: 0;
+}
+
 .cat-cleanup-list {
   border: 1px solid var(--color-border-light);
   border-radius: var(--radius-sm);
-  max-height: calc(var(--app-vh, 1vh) * 56);
-  overflow: auto;
-  overscroll-behavior: contain;
   background: var(--color-bg-body);
 }
 

@@ -1748,10 +1748,6 @@ body.shell-tablet .player-notify-btn {
   .cs-layout-list {
     min-height: 180px;
   }
-  .cs-layout-board-head,
-  .cs-layout-board {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
   .cs-settings-section-head {
     flex-direction: column;
   }
@@ -1964,9 +1960,6 @@ body.shell-tablet .player-notify-btn {
   .cs-layout-card-meta {
     padding-left: 6px;
     padding-right: 6px;
-  }
-  .cs-layout-card-actions-row {
-    grid-template-columns: 1fr 36px 36px;
   }
   .cs-template-section-head,
   .cs-template-save-row,

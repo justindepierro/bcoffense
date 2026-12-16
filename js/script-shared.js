@@ -524,14 +524,17 @@ function highlightPlaysNotOnWristband() {
   showToast(`⚠️ ${notOnWristbandCount} play(s) are NOT on the wristband`);
 }
 
+let scriptToolbarStatusTimer = null;
+
 function setScriptToolbarStatus(message, tone = "info", duration = 2000) {
+  clearTimeout(scriptToolbarStatusTimer);
   const statusEl = document.getElementById("scriptSortStatus");
   if (!statusEl) return;
 
   statusEl.textContent = message;
   statusEl.className = `script-sort-status is-${tone}`;
   if (duration > 0) {
-    setTimeout(() => {
+    scriptToolbarStatusTimer = setTimeout(() => {
       statusEl.textContent = "";
       statusEl.className = "script-sort-status";
     }, duration);

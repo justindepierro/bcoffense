@@ -2897,12 +2897,34 @@ body[data-auth-role="player"]
   font-size: var(--font-size-sm);
 }
 
-.script-period-manager-modal {
+#scriptPeriodManagerModal .script-period-manager-modal {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr);
+  max-height: 100%;
+  overflow: hidden;
   width: min(680px, calc(100vw - (var(--space-md) * 2)));
+}
+
+@media (max-height: 480px), (max-width: 480px) {
+  #scriptPeriodManagerModal .script-period-manager-modal {
+    padding: 10px;
+  }
+
+  #scriptPeriodManagerModal .modal-header-row {
+    margin-bottom: 6px;
+    padding-bottom: 4px;
+  }
+
+  #scriptPeriodManagerModal .modal-action-row {
+    margin-top: 6px;
+  }
 }
 
 .script-period-manager-list {
   display: grid;
+  grid-auto-rows: max-content;
+  min-height: 0;
   gap: var(--space-xs);
   max-height: min(54vh, 460px);
   overflow-y: auto;
@@ -6766,7 +6788,7 @@ body.shell-tablet.is-mobile-screen:not([data-auth-role="player"])
   position: fixed;
   inset: 0;
   background: transparent;
-  z-index: var(--z-fab);
+  z-index: var(--z-overlay);
   display: flex;
   align-items: flex-end;
   justify-content: flex-end;
@@ -6796,6 +6818,36 @@ body.shell-tablet.is-mobile-screen:not([data-auth-role="player"])
   animation: helpSlideUp 0.25s ease;
   border: 1px solid var(--color-border-light);
 }
+@media (max-height: 480px) {
+  #scriptDisplayOverlay {
+    padding: max(8px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right))
+      max(8px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
+  }
+
+  #scriptDisplayOverlay .script-display-panel {
+    max-height: 100%;
+  }
+}
+
+@media (pointer: coarse) {
+  #scriptDisplayOverlay select,
+  #scriptToolsDrawer #scriptWristbandSelect,
+  .script-packet-print-modal select {
+    height: var(--tap-min);
+  }
+
+  #script #scriptToolsDrawer .script-action-cluster .btn,
+  #script #scriptToolsDrawer .integration-header,
+  body > .script-workspace-tools-menu button,
+  #script #scriptToolsDrawer :is(.script-tools-drawer-close, .more-tools-btn, summary) {
+    min-height: var(--tap-min);
+  }
+
+  #scriptToolsDrawer .script-tools-drawer-close {
+    min-width: var(--tap-min);
+  }
+}
+
 .script-display-panel-header {
   display: flex;
   justify-content: space-between;
@@ -8741,13 +8793,62 @@ body:not(.is-mobile-screen) #script.panel.active .script-container {
   cursor: pointer;
 }
 
+@media (max-height: 480px), (max-width: 480px) {
+  #script .script-tools-drawer {
+    width: calc(100% - 24px);
+    max-height: calc(var(--app-layer-usable-height, var(--app-vh, 1vh) * 100) - 24px);
+  }
+
+  #script .script-tools-drawer-header {
+    padding: 8px 12px;
+  }
+
+  #script .script-tools-drawer-kicker {
+    display: none;
+  }
+}
+
 .script-tools-drawer-body {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   align-content: start;
   gap: 12px;
   min-height: 0;
-  overflow-y: auto;
+  /* Reserve the scrollbar before WebKit sizes the action grid. */
+  overflow-y: scroll;
   padding: 12px;
+}
+
+#scriptToolsDrawer .integration-content.collapsed {
+  display: none;
+}
+
+#scriptToolsDrawer .integration-header {
+  display: flex;
+  width: 100%;
+  padding: 6px;
+  font: inherit;
+  color: inherit;
+  background: var(--color-bg-light);
+  border: 1px solid var(--color-border-light);
+  border-radius: var(--radius-sm);
+  align-items: center;
+  justify-content: space-between;
+  cursor: pointer;
+}
+
+#scriptToolsDrawer .wristband-actions-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-xs);
+  margin-top: var(--space-xs);
+}
+
+#scriptToolsDrawer .wristband-actions-row .btn,
+#scriptToolsDrawer #scriptWristbandSelect {
+  max-width: 100%;
+  min-width: 0;
+  white-space: normal;
 }
 
 #script .script-tools-drawer .script-actions {
@@ -8755,7 +8856,7 @@ body:not(.is-mobile-screen) #script.panel.active .script-container {
   bottom: auto;
   z-index: auto;
   display: grid;
-  grid-template-columns: 1fr;
+  grid-template-columns: minmax(0, 1fr);
   gap: 10px;
   margin: 0;
   padding: 0;
@@ -8878,6 +8979,8 @@ body:not(.is-mobile-screen) #script.panel.active .script-container {
   width: 100%;
 }
 
+/* The menu is moved to body while open, above the blocking drawer. */
+body > .more-tools-menu.script-workspace-tools-menu,
 .script-workspace-tools-menu,
 #script .script-tools-drawer .more-tools-menu {
   min-width: min(220px, 100%);

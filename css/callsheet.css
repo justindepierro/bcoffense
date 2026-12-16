@@ -1797,10 +1797,52 @@ body.shell-phone #callsheet .cs-empty-cat {
 }
 
 .cs-layout-modal-copy {
-  margin: 6px 0 0;
+  margin: 0 0 var(--space-sm);
   color: var(--color-text-light);
   font-size: var(--font-size-sm);
   line-height: 1.4;
+}
+
+#csLayoutOverlay .cs-sort-close {
+  flex: 0 0 var(--tap-min);
+  min-height: var(--tap-min);
+}
+
+@media (max-height: 480px), (max-width: 480px) {
+  #csLayoutOverlay .cs-layout-modal {
+    padding: 10px;
+    max-height: 100%;
+  }
+
+  #csLayoutOverlay .cs-layout-modal-header {
+    padding-bottom: 4px;
+    align-items: center;
+  }
+
+  #csLayoutOverlay .cs-layout-actions {
+    padding-top: 6px;
+  }
+}
+
+@media (pointer: coarse) {
+  #csLayoutOverlay select,
+  #csDisplayPanel select,
+  #loadWristbandSelect {
+    height: var(--tap-min);
+  }
+
+  #csLayoutOverlay .cs-layout-card-place,
+  #csLayoutOverlay .cs-layout-place-btn,
+  #csLayoutOverlay .cs-layout-nudge-btn,
+  #csDisplayPanel :is(.cs-display-panel-close, .cs-preset-save-btn, .cs-option-tile),
+  #callSheetPickerOverlay .picker-play {
+    min-height: var(--tap-min);
+    min-width: var(--tap-min);
+  }
+
+  #csDisplayPanel .cs-display-panel-header {
+    padding-block: 4px;
+  }
 }
 
 .cs-layout-modal-body {
@@ -1846,14 +1888,7 @@ body.shell-phone #callsheet .cs-empty-cat {
   display: block;
 }
 
-.cs-layout-board-head {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 8px;
-  margin-bottom: 6px;
-}
-
-.cs-layout-board-head span {
+.cs-layout-column-label {
   padding: 4px 6px;
   border-radius: var(--radius-sm);
   background: var(--color-bg-input);
@@ -1875,6 +1910,8 @@ body.shell-phone #callsheet .cs-empty-cat {
 
 .cs-layout-board-column {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  container-type: inline-size;
   gap: 8px;
   align-content: start;
 }
@@ -1942,6 +1979,7 @@ body.shell-phone #callsheet .cs-empty-cat {
 
 .cs-layout-card-name {
   min-width: 0;
+  overflow-wrap: anywhere;
   font-size: var(--font-size-xs);
   font-weight: 600;
   line-height: 1.3;
@@ -1958,6 +1996,42 @@ body.shell-phone #callsheet .cs-empty-cat {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto auto;
   gap: 6px;
+}
+
+@container (max-width: 190px) {
+  .cs-layout-card-actions-row {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .cs-layout-pick-btn {
+    grid-column: 1 / -1;
+  }
+
+  .cs-layout-card-meta .btn {
+    white-space: normal;
+    padding-inline: 3px;
+  }
+}
+
+@media screen and (max-width: 640px) {
+  #csLayoutOverlay .cs-layout-board,
+  #csLayoutOverlay .cs-layout-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .cs-layout-card-meta {
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: end;
+  }
+
+  .cs-layout-card-actions-row,
+  .cs-layout-card-place {
+    grid-column: 1 / -1;
+  }
+
+  .cs-layout-page-btn {
+    padding-inline: 6px;
+  }
 }
 
 .cs-layout-card-place {

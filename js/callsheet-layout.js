@@ -102,16 +102,12 @@ function renderCallSheetLayoutPanel(page) {
   }
 
   return `
-    <div class="cs-layout-board-head">
-      <span>Col 1</span>
-      <span>Col 2</span>
-      <span>Col 3</span>
-    </div>
     <div class="cs-layout-board" data-drop="csLayoutPage" data-page="${page}">
       ${columns
       .map(
-        (column) => `
+        (column, index) => `
             <div class="cs-layout-board-column">
+              <div class="cs-layout-column-label">Column ${index + 1}</div>
               ${column
             .map((cat) => {
               const otherPage = page === "front" ? "back" : "front";
@@ -223,11 +219,11 @@ function openCallSheetLayoutModal() {
         <div class="modal-header cs-layout-modal-header">
           <div>
             <h3 id="csLayoutTitle">🗂️ Reorder Call Sheet</h3>
-            <p class="cs-layout-modal-copy">Use Pick Up + Place Here as the primary layout tool, or drag by the handle if you prefer. You can also nudge categories up or down and move them between front and back.</p>
           </div>
           <button class="cs-sort-close" data-action="closeCallSheetLayoutModal" aria-label="Close call sheet layout modal">&times;</button>
         </div>
         <div class="modal-body cs-layout-modal-body">
+          <p class="cs-layout-modal-copy">Choose Pick Up, then Place Here, or drag a category by its handle. Use the arrows to move it one spot.</p>
           <div class="cs-layout-grid">
             <section class="cs-layout-panel" data-drop="csLayoutPage" data-page="front">
               <div class="cs-layout-panel-head">

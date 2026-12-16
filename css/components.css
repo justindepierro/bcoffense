@@ -3329,6 +3329,65 @@ input.smart-input-sm[type="number"] {
   border-top: 1px solid var(--color-border-light);
 }
 
+@media (pointer: coarse) {
+  #smartScriptModal select,
+  #printStudioOverlay select {
+    height: var(--tap-min);
+  }
+
+  #printStudioOverlay .print-studio-close {
+    min-width: var(--tap-min);
+    min-height: var(--tap-min);
+  }
+}
+
+@media (max-height: 480px), (max-width: 480px) {
+  #smartScriptModal .smart-script-modal {
+    padding: 10px;
+    width: 100%;
+    max-height: 100%;
+  }
+
+  #smartScriptModal .smart-script-subtitle {
+    margin-bottom: 6px;
+  }
+
+  #smartScriptModal .smart-script-actions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 4px;
+    margin-top: 6px;
+    padding-top: 6px;
+  }
+
+  #smartScriptModal .smart-script-actions .btn {
+    padding: 4px;
+    white-space: normal;
+  }
+
+  #smartScriptModal .smart-script-preview {
+    margin-top: 6px;
+    overscroll-behavior: contain;
+  }
+}
+
+@media (max-height: 480px) and (min-width: 481px) {
+  #smartScriptModal .smart-script-actions {
+    grid-template-columns: 1fr 1fr 1.7fr 0.8fr;
+  }
+
+  #smartScriptModal .smart-script-rules,
+  #smartScriptModal .smart-script-preview {
+    flex: 1 1 0;
+    min-height: 0;
+    max-height: none;
+  }
+
+  #smartScriptModal .smart-script-modal {
+    height: 100%;
+  }
+}
+
 .btn-smart-script {
   background: var(--color-accent) !important;
   color: var(--color-dark) !important;
