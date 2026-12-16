@@ -1374,7 +1374,7 @@ async function openScriptTemplatesMenu() {
       value: String(template.id),
       label: _scriptTemplateLabel(template),
     })),
-    { title: "📁 Script Templates", icon: "📁" },
+    { title: "Script Templates", icon: "📁" },
   );
   if (!choice) return;
 

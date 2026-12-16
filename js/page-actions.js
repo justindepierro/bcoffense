@@ -439,6 +439,7 @@ function renderPageActionsRoot(config) {
 
   // Direct innerHTML: content contains <button> which sanitizeHTML would strip.
   // All interpolated labels are escaped above.
+  bodyEl.scrollTop = 0;
   bodyEl.innerHTML = `${html}</div>`;
 }
 
@@ -495,6 +496,8 @@ function _paGamePlanSnapshotMeta(snapshot) {
 function openGamePlanPlanCenter() {
   const titleEl = document.getElementById("pageActionsTitle");
   if (titleEl) titleEl.textContent = "Game Plans";
+  const bodyEl = document.getElementById("pageActionsBody");
+  if (bodyEl) bodyEl.scrollTop = 0;
   _paRenderGamePlanPlanCenter();
   focusLayerElement(document.querySelector("#pageActionsBody .page-actions-back"));
 }
@@ -688,6 +691,7 @@ function openScriptLoadView() {
 
   html += "</div>";
 
+  bodyEl.scrollTop = 0;
   bodyEl.innerHTML = html;
   focusLayerElement(bodyEl.querySelector(".page-actions-back"));
 }

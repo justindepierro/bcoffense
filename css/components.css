@@ -1858,6 +1858,22 @@ body.is-short-screen .auth-login-overlay--mobile .auth-login-player-shortcut,
   max-height: 320px;
   overflow-y: auto;
 }
+#savedScriptsArchiveOverlay .custom-modal-body .custom-modal-list {
+  max-height: none;
+  overflow: visible;
+}
+
+@media (max-height: 600px) {
+  .custom-modal:has(> .custom-modal-list) > :is(.custom-modal-header, .custom-modal-body, .custom-modal-actions) {
+    padding-block: 5px;
+  }
+
+  .custom-modal:has(> .custom-modal-list) > .custom-modal-body {
+    flex-shrink: 0;
+    max-height: 24vh;
+  }
+}
+
 .custom-modal-list-item {
   display: flex;
   align-items: center;
@@ -1900,6 +1916,7 @@ body.is-short-screen .auth-login-overlay--mobile .auth-login-player-shortcut,
   flex-shrink: 0;
 }
 .custom-modal-list-text {
+  overflow-wrap: anywhere;
   display: flex;
   flex-direction: column;
   min-width: 0;
@@ -2003,6 +2020,30 @@ body.is-short-screen .auth-login-overlay--mobile .auth-login-player-shortcut,
   gap: 6px;
   flex-shrink: 0;
 }
+@media (max-width: 440px) {
+  #savedScriptsArchiveOverlay .custom-modal-list {
+    padding-inline: 0;
+  }
+
+  #savedScriptsArchiveOverlay .custom-modal-list-item {
+    flex-direction: column;
+    align-items: stretch;
+    gap: var(--space-sm);
+  }
+
+  .custom-modal-list-item[data-index]:has(.custom-modal-list-side) {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: start;
+    row-gap: 6px;
+  }
+
+  .custom-modal-list-item[data-index] .custom-modal-list-side {
+    grid-column: 2;
+    align-items: flex-start;
+  }
+}
+
 .custom-modal-list-badge {
   display: inline-flex;
   align-items: center;
@@ -4641,13 +4682,18 @@ kbd {
 }
 .gp-plan-center-item-copy {
   min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
 }
 .gp-plan-center-item-title strong {
   min-width: 0;
-  overflow: hidden;
   font-size: var(--font-size-sm);
-  text-overflow: ellipsis;
-  white-space: nowrap;
+}
+@media (pointer: coarse), (max-width: 768px) {
+  #pageActionsSheet :is(.page-actions-close, .page-actions-back, .gp-plan-center-primary .btn, .gp-plan-center-item-actions .btn) {
+    min-width: var(--tap-min);
+    min-height: var(--tap-min);
+  }
 }
 .gp-plan-center-item-actions {
   flex: 0 0 auto;

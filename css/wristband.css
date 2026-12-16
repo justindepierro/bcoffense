@@ -654,11 +654,29 @@ body.app-ready:not(.is-mobile-screen)
   font-weight: 700;
 }
 
-.wb-saved-manager {
+#wbSavedManagerOverlay .wb-saved-manager {
   display: grid;
-  gap: var(--space-md);
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto auto minmax(0, 1fr);
+  overflow: hidden;
+  max-width: 760px;
+  padding: var(--space-md);
+  gap: var(--space-sm);
   width: min(760px, calc(100vw - 32px));
-  max-height: min(760px, calc((var(--app-vh, 1vh) * 100) - 32px));
+  max-height: min(760px, 100%);
+}
+
+.wb-saved-manager .modal-header-row {
+  margin: 0;
+}
+
+#wbSavedManagerOverlay :is(input, select, button) {
+  min-height: var(--tap-min);
+  min-width: var(--tap-min);
+}
+
+#wbSavedManagerSort {
+  height: var(--tap-min);
 }
 
 .wb-saved-manager h3 {
@@ -672,14 +690,53 @@ body.app-ready:not(.is-mobile-screen)
 }
 
 .wb-saved-manager-list {
+  min-height: 0;
+  grid-auto-rows: max-content;
   display: grid;
   gap: var(--space-sm);
-  overflow: auto;
+  /* Reserve scrollbar space before WebKit sizes the cards. */
+  overflow-y: scroll;
   overscroll-behavior: contain;
 }
 
 .wb-saved-manager .saved-script-card {
   margin: 0;
+  gap: var(--space-sm);
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 640px) {
+  .wb-saved-manager .saved-script-card {
+    flex-direction: column;
+    align-items: stretch;
+    padding: 8px;
+  }
+
+  .wb-saved-manager .saved-card-actions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr)) repeat(3, var(--tap-min));
+    gap: 4px;
+  }
+
+  .wb-saved-manager .saved-card-actions button {
+    padding-inline: 2px;
+  }
+}
+
+@media (max-height: 480px), (max-width: 360px) {
+  #wbSavedManagerOverlay .wb-saved-manager {
+    padding: 8px;
+  }
+}
+
+@media (max-height: 480px) {
+  .wb-saved-manager .wb-section-kicker {
+    display: none;
+  }
+
+  .wb-saved-manager .wb-saved-manager-tools {
+    grid-template-columns: minmax(0, 1fr) 176px;
+  }
 }
 
 .wb-saved-active {

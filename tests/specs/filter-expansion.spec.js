@@ -43,6 +43,16 @@ test("Game Plan Advanced reveals fields and preserves the library while refining
 });
 
 test("Playbook More reveals the first field without moving the shell", async ({ page }) => {
+  await checkPlaybookMore(page);
+});
+
+test("Playbook More keeps its toggle on short landscape phones", async ({ page }, info) => {
+  test.skip(info.project.name !== "webkit-iphone", "Small landscape WebKit drawer");
+  await page.setViewportSize({ width: 568, height: 320 });
+  await checkPlaybookMore(page);
+});
+
+async function checkPlaybookMore(page) {
   await goToTab(page, "playbook");
   await page.locator("#pbFilterToggleBtn").click();
   const more = page.locator("#pbMoreToggle");
@@ -52,7 +62,7 @@ test("Playbook More reveals the first field without moving the shell", async ({ 
   await more.click();
   await expectReachable(more);
   expect(await page.locator("#mainApp").evaluate((el) => el.scrollTop)).toBe(0);
-});
+}
 
 test("Script and Wristband filter sections keep controls and results reachable", async ({ page }) => {
   for (const tab of ["script", "wristband"]) {

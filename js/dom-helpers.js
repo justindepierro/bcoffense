@@ -1217,7 +1217,11 @@ function revealFilterControls(trigger, content) {
       : top + pane.clientHeight;
     const room = bottom - top - 2 * gap;
     const offset = area.top - button.top;
-    const keepButton = offset >= 0 && offset + Math.min(revealHeight, 76) <= room;
+    // In a short drawer the toggle and first row may fit even when the
+    // default allowance for a labelled field would push the toggle out.
+    const field = content.querySelector(":scope > select")?.getBoundingClientRect();
+    const firstRow = field?.height ? field.bottom - area.top : 76;
+    const keepButton = offset >= 0 && offset + Math.min(revealHeight, firstRow) <= room;
     const start = keepButton ? button.top : area.top;
     const end = Math.min(area.top + revealHeight, start + room);
     const delta = Math.min(start - top - gap, Math.max(0, end - bottom + gap));

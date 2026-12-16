@@ -809,7 +809,7 @@ async function openWristbandTemplatesMenu({ returnFocus } = {}) {
         badge: template.includePlays ? "Plays" : "Structure",
       };
     }),
-    { title: "📁 Wristband Templates", icon: "📁", returnFocus },
+    { title: "Wristband Templates", icon: "📁", returnFocus },
   );
   if (!choice) return;
 
@@ -982,6 +982,7 @@ function renderSavedWristbandManager() {
   if (!container) return;
   const focused = container.contains(document.activeElement) ? document.activeElement : null;
 
+  if (!focused) container.scrollTop = 0;
   const search = (
     document.getElementById("wbSavedManagerSearch")?.value || ""
   ).trim().toLowerCase();

@@ -276,7 +276,7 @@ async function openInstallationTemplatesMenu() {
         badge: "Install",
       };
     }),
-    { title: "📦 Installation Templates", icon: "📦" },
+    { title: "Installation Templates", icon: "📦" },
   );
   if (!choice) return;
 
