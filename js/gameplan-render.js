@@ -143,6 +143,7 @@ function _gpRestoreLibraryFocus(root, focus) {
   if (!focus) return;
   const target = root.querySelector(focus.selector);
   if (!target || target.disabled) {
+    if (focus.selector === "#gpPhoneAssign" && focusLayerElement(root.querySelector("#gpBulkSheetTrigger"))) return;
     root.querySelector("#gpLibrarySearch")?.focus({ preventScroll: true });
     return;
   }
@@ -201,15 +202,17 @@ function renderGamePlan() {
   const renderCtx = _gpCreateRenderContext();
   const totalAssigned = assignedSigs.size;
 
+  const canPickOpponent = !opponent && typeof canAccessTab === "function" && canAccessTab("dashboard");
   const headerHtml = `
-    <div class="gp-cmd-bar page-header-surface app-command-toolbar coach-grid-command-strip">
+    <div class="gp-cmd-bar page-header-surface app-command-toolbar coach-grid-command-strip${totalAssigned ? "" : " gp-cmd-empty"}">
       <div class="gp-cmd-main page-header-row">
         <div class="gp-cmd-identity toolbar-status">
           <span class="gp-cmd-kicker">Current board</span>
           <strong class="gp-cmd-title">${escapeHtml(board.sheetTitle || "Game Plan")}</strong>
           ${opponent
       ? `<span class="gp-header-opponent">vs ${escapeHtml(opponent)}</span>`
-      : `<span class="gp-header-empty">No opponent — set one in Dashboard</span>`}
+      : `<span class="gp-header-empty">No opponent — set one in Dashboard</span>
+            ${canPickOpponent ? '<button type="button" class="btn btn-sm btn-secondary gp-phone-opponent" data-action="focusDashOpponentSelect">Pick opponent</button>' : ""}`}
           ${weekLabel ? `<span class="gp-header-week">${escapeHtml(weekLabel)}</span>` : ""}
           <span class="gp-cmd-count">${totalAssigned} unique ${totalAssigned === 1 ? "play" : "plays"} · ${allBoxes.length} ${allBoxes.length === 1 ? "box" : "boxes"}</span>
           ${_gpRenderHealthGauge(board, draftedPlays)}
@@ -236,116 +239,14 @@ function renderGamePlan() {
       </div>
     </div>`;
 
-  // Build filter dropdown options from playbook
-  const types = [...new Set(_gpUniqueFilterValues("type").map(_gpCanonicalFilterType))].sort();
-  const formations = _gpUniqueFilterValues("formation");
-  const personnel = [...new Set(plays.flatMap((play) => (
-    typeof _gpPersonnelChoicesForPlay === "function"
-      ? _gpPersonnelChoicesForPlay(play)
-      : [play?.personnel]
-  )).filter(Boolean))].sort((left, right) => left.localeCompare(right, undefined, { numeric: true }));
-  const advBadge = _gpAdvancedFilterCount();
-  const advancedHtml = _gpFilters.showAdvanced ? `
-    <div class="gp-toolbar-advanced">
-      ${_gpRenderAdvancedGroup("Situation", [
-    _gpRenderAdvancedSelect("basePlay", "Base Play", { title: "Base play family" }),
-    _gpRenderAdvancedSelect("tempo", "Tempo"),
-    _gpRenderAdvancedSelect("preferredDown", "Down", { values: ["1", "2", "3", "4"] }),
-    _gpRenderAdvancedSelect("preferredDistance", "Distance", { values: ["Short", "Medium", "Long"] }),
-    _gpRenderAdvancedSelect("preferredSituation", "Situation"),
-    _gpRenderAdvancedSelect("preferredFieldPosition", "Field Pos", { title: "Field position" }),
-    _gpRenderAdvancedSelect("preferredHash", "Hash", { values: ["Left", "Middle", "Right"], title: "Preferred hash" }),
-  ])}
-      ${_gpRenderAdvancedGroup("Formation & Call", [
-    _gpRenderAdvancedSelect("formTag1", "Form Tag 1"),
-    _gpRenderAdvancedSelect("formTag2", "Form Tag 2"),
-    _gpRenderAdvancedSelect("under", "Under"),
-    _gpRenderAdvancedSelect("back", "Back"),
-    _gpRenderAdvancedSelect("shift", "Shift"),
-    _gpRenderAdvancedSelect("motion", "Motion"),
-    _gpRenderAdvancedSelect("protection", "Protection"),
-    _gpRenderAdvancedSelect("lineCall", "Line Call"),
-  ])}
-      ${_gpRenderAdvancedGroup("Tags & Players", [
-    _gpRenderAdvancedText("playName", "Play name contains", "Filter by text in the play name only"),
-    _gpRenderAdvancedSelect("playTag1", "Play Tag 1"),
-    _gpRenderAdvancedSelect("playTag2", "Play Tag 2"),
-    _gpRenderAdvancedSelect("oneWord", "One Word"),
-    _gpRenderAdvancedSelect("keyPlayer", "Key Pos", {
-      sourceFields: ["keyPlayer1", "keyPlayer2", "keyPlayer3"],
-      title: "Key player position",
-    }),
-    _gpRenderAdvancedSelect("keyPlayerName", "Key Player", {
-      sourceFields: ["keyPlayerName1", "keyPlayerName2", "keyPlayerName3"],
-      title: "Key player name",
-    }),
-    _gpRenderAdvancedSelect("constraint", "Constraint", {
-      sourceFields: ["constraint1", "constraint2", "constraint3"],
-      title: "Constraint or complement",
-    }),
-    _gpRenderAdvancedSelect("hitChart", "Hit Chart", {
-      sourceFields: ["hitChart1", "hitChart2", "hitChart3"],
-      title: "Hit chart target",
-    }),
-  ])}
-      ${_gpRenderAdvancedGroup("Defense & Notes", [
-    _gpRenderAdvancedSelect("practiceFront", "Front"),
-    _gpRenderAdvancedSelect("practiceDefense", "Defense"),
-    _gpRenderAdvancedSelect("practiceCoverage", "Coverage"),
-    _gpRenderAdvancedSelect("practiceBlitz", "Blitz"),
-    _gpRenderAdvancedSelect("practiceStunt", "Stunt"),
-    _gpRenderAdvancedSelect("opponent", "Opponent"),
-    _gpRenderAdvancedText("deadVs", "Dead vs contains", "Filter by text in Dead Vs"),
-    _gpRenderAdvancedText("notes", "Notes contain", "Filter by text in notes"),
-  ])}
-      ${_gpRenderAdvancedGroup("Output", [
-    _gpRenderAdvancedToggle("onlyOpponentTagged", opponent ? `Only tagged for ${escapeHtml(opponent)}` : "Only opponent-tagged", "Only show plays tagged for the current opponent"),
-    _gpRenderAdvancedToggle("filterBoxes", "Filter bucket plays", "Apply active filters to plays already drafted in buckets"),
-  ])}
-    </div>` : "";
-
-  const toolbarHtml = _gpFilters.showFilters ? `
-    <div id="gpLibraryFilters" class="gp-filters-drawer" role="region" aria-label="Play filters">
-    <div class="gp-toolbar toolbar-surface toolbar-surface--compact app-command-toolbar coach-grid-command-strip">
-      ${_gpRenderMultiFilterDropdown("type", "Play Types", types)}
-      <select id="gpFilterFormation" aria-label="Formation" data-onchange="updateGamePlanFilter" data-arg="formation" data-pass="value">
-        <option value="">All Formations</option>
-        ${formations.map((f) => `<option value="${escapeHtml(f)}" ${_gpFilters.formation && _gpFilterValueMatches(f, _gpFilters.formation) ? "selected" : ""}>${escapeHtml(f)}</option>`).join("")}
-      </select>
-      ${_gpRenderMultiFilterDropdown("personnel", "Personnel Groups", personnel)}
-      <label class="gp-toolbar-toggle">
-        <input id="gpHideAssigned" type="checkbox" ${_gpFilters.hideAssigned ? "checked" : ""}
-          data-onchange="updateGamePlanFilter" data-arg="hideAssigned" data-pass="event" />
-        Hide already drafted
-      </label>
-      <span class="gp-toolbar-spacer"></span>
-      <span class="gp-matchup-chip-row">
-        <button id="gpMatchupMan" type="button" class="gp-matchup-chip ${_gpFilters.goodVsMan ? "is-on" : ""}" aria-pressed="${_gpFilters.goodVsMan}"
-          data-action="toggleGamePlanMatchupFilter" data-arg="goodVsMan"
-          title="Show only plays marked Good vs. Man">Man</button>
-        <button id="gpMatchupBear" type="button" class="gp-matchup-chip ${_gpFilters.goodVsBear ? "is-on" : ""}" aria-pressed="${_gpFilters.goodVsBear}"
-          data-action="toggleGamePlanMatchupFilter" data-arg="goodVsBear"
-          title="Show only plays marked Good vs. Bear">Bear</button>
-        <button id="gpMatchupOkie" type="button" class="gp-matchup-chip ${_gpFilters.goodVsOkie ? "is-on" : ""}" aria-pressed="${_gpFilters.goodVsOkie}"
-          data-action="toggleGamePlanMatchupFilter" data-arg="goodVsOkie"
-          title="Show only plays marked Good vs. Okie">Okie</button>
-      </span>
-      <button id="gpResetLibraryFilters" type="button" class="btn btn-sm btn-secondary" data-action="clearGamePlanFilters" title="Reset all filters">Reset</button>
-      <button id="gpAdvancedFiltersToggle" type="button" class="btn btn-sm btn-secondary" data-action="toggleGamePlanAdvancedFilters"
-        aria-expanded="${_gpFilters.showAdvanced ? "true" : "false"}"
-        title="Toggle advanced filters">
-        ${communicationIcon("settings")} Advanced${advBadge > 0 ? ` <span class="gp-adv-badge">${advBadge}</span>` : ""}
-      </button>
-    </div>
-    ${advancedHtml}
-    </div>` : "";
-
+  const toolbarHtml = _gpRenderLibraryFilters(opponent);
   const filtered = _gpFilteredLibrary(board);
   const libraryHtml = `
     <aside class="gp-library app-library-pane" id="gpLibraryPane" role="region"
       aria-label="Game Plan play library" aria-hidden="${libraryCollapsed ? "true" : "false"}">
       <div class="gp-library-header">
-        <span>Library</span>
+        ${_gpSelected.size ? `<button type="button" class="btn btn-primary btn-sm gp-phone-assign" id="gpPhoneAssign" data-action="assignSelectedToGamePlanBox">Add (${_gpSelected.size})…</button>` : ""}
+        <span class="gp-library-title">Library</span>
         <span class="gp-library-count">${filtered.length} of ${plays.length}${_gpSelected.size > 0 ? ` • ${_gpSelected.size} selected` : ""}</span>
         <button type="button" class="btn btn-sm btn-secondary gp-bulk-trigger" id="gpBulkSheetTrigger"
           data-action="openGamePlanBulkSheet" title="Bulk selection actions" aria-haspopup="dialog"
@@ -469,6 +370,113 @@ function renderGamePlan() {
   if (typeof loadGamePlanDiscussionCounts === "function") {
     setTimeout(loadGamePlanDiscussionCounts, 150);
   }
+}
+
+function _gpRenderLibraryFilters(opponent) {
+  // Closed filters still affect matches, but need no dropdown options.
+  if (!_gpFilters.showFilters) return "";
+  const types = [...new Set(_gpUniqueFilterValues("type").map(_gpCanonicalFilterType))].sort();
+  const formations = _gpUniqueFilterValues("formation");
+  const personnel = [...new Set(plays.flatMap((play) => (
+    typeof _gpPersonnelChoicesForPlay === "function"
+      ? _gpPersonnelChoicesForPlay(play)
+      : [play?.personnel]
+  )).filter(Boolean))].sort((left, right) => left.localeCompare(right, undefined, { numeric: true }));
+  const advBadge = _gpAdvancedFilterCount();
+  const advancedHtml = _gpFilters.showAdvanced ? `
+    <div class="gp-toolbar-advanced">
+      ${_gpRenderAdvancedGroup("Situation", [
+    _gpRenderAdvancedSelect("basePlay", "Base Play", { title: "Base play family" }),
+    _gpRenderAdvancedSelect("tempo", "Tempo"),
+    _gpRenderAdvancedSelect("preferredDown", "Down", { values: ["1", "2", "3", "4"] }),
+    _gpRenderAdvancedSelect("preferredDistance", "Distance", { values: ["Short", "Medium", "Long"] }),
+    _gpRenderAdvancedSelect("preferredSituation", "Situation"),
+    _gpRenderAdvancedSelect("preferredFieldPosition", "Field Pos", { title: "Field position" }),
+    _gpRenderAdvancedSelect("preferredHash", "Hash", { values: ["Left", "Middle", "Right"], title: "Preferred hash" }),
+  ])}
+      ${_gpRenderAdvancedGroup("Formation & Call", [
+    _gpRenderAdvancedSelect("formTag1", "Form Tag 1"),
+    _gpRenderAdvancedSelect("formTag2", "Form Tag 2"),
+    _gpRenderAdvancedSelect("under", "Under"),
+    _gpRenderAdvancedSelect("back", "Back"),
+    _gpRenderAdvancedSelect("shift", "Shift"),
+    _gpRenderAdvancedSelect("motion", "Motion"),
+    _gpRenderAdvancedSelect("protection", "Protection"),
+    _gpRenderAdvancedSelect("lineCall", "Line Call"),
+  ])}
+      ${_gpRenderAdvancedGroup("Tags & Players", [
+    _gpRenderAdvancedText("playName", "Play name contains", "Filter by text in the play name only"),
+    _gpRenderAdvancedSelect("playTag1", "Play Tag 1"),
+    _gpRenderAdvancedSelect("playTag2", "Play Tag 2"),
+    _gpRenderAdvancedSelect("oneWord", "One Word"),
+    _gpRenderAdvancedSelect("keyPlayer", "Key Pos", {
+      sourceFields: ["keyPlayer1", "keyPlayer2", "keyPlayer3"],
+      title: "Key player position",
+    }),
+    _gpRenderAdvancedSelect("keyPlayerName", "Key Player", {
+      sourceFields: ["keyPlayerName1", "keyPlayerName2", "keyPlayerName3"],
+      title: "Key player name",
+    }),
+    _gpRenderAdvancedSelect("constraint", "Constraint", {
+      sourceFields: ["constraint1", "constraint2", "constraint3"],
+      title: "Constraint or complement",
+    }),
+    _gpRenderAdvancedSelect("hitChart", "Hit Chart", {
+      sourceFields: ["hitChart1", "hitChart2", "hitChart3"],
+      title: "Hit chart target",
+    }),
+  ])}
+      ${_gpRenderAdvancedGroup("Defense & Notes", [
+    _gpRenderAdvancedSelect("practiceFront", "Front"),
+    _gpRenderAdvancedSelect("practiceDefense", "Defense"),
+    _gpRenderAdvancedSelect("practiceCoverage", "Coverage"),
+    _gpRenderAdvancedSelect("practiceBlitz", "Blitz"),
+    _gpRenderAdvancedSelect("practiceStunt", "Stunt"),
+    _gpRenderAdvancedSelect("opponent", "Opponent"),
+    _gpRenderAdvancedText("deadVs", "Dead vs contains", "Filter by text in Dead Vs"),
+    _gpRenderAdvancedText("notes", "Notes contain", "Filter by text in notes"),
+  ])}
+      ${_gpRenderAdvancedGroup("Output", [
+    _gpRenderAdvancedToggle("onlyOpponentTagged", opponent ? `Only tagged for ${escapeHtml(opponent)}` : "Only opponent-tagged", "Only show plays tagged for the current opponent"),
+    _gpRenderAdvancedToggle("filterBoxes", "Filter bucket plays", "Apply active filters to plays already drafted in buckets"),
+  ])}
+    </div>` : "";
+
+  return `
+    <div id="gpLibraryFilters" class="gp-filters-drawer" role="region" aria-label="Play filters">
+    <div class="gp-toolbar toolbar-surface toolbar-surface--compact app-command-toolbar coach-grid-command-strip">
+      ${_gpRenderMultiFilterDropdown("type", "Play Types", types)}
+      <select id="gpFilterFormation" aria-label="Formation" data-onchange="updateGamePlanFilter" data-arg="formation" data-pass="value">
+        <option value="">All Formations</option>
+        ${formations.map((f) => `<option value="${escapeHtml(f)}" ${_gpFilters.formation && _gpFilterValueMatches(f, _gpFilters.formation) ? "selected" : ""}>${escapeHtml(f)}</option>`).join("")}
+      </select>
+      ${_gpRenderMultiFilterDropdown("personnel", "Personnel Groups", personnel)}
+      <label class="gp-toolbar-toggle">
+        <input id="gpHideAssigned" type="checkbox" ${_gpFilters.hideAssigned ? "checked" : ""}
+          data-onchange="updateGamePlanFilter" data-arg="hideAssigned" data-pass="event" />
+        Hide already drafted
+      </label>
+      <span class="gp-toolbar-spacer"></span>
+      <span class="gp-matchup-chip-row">
+        <button id="gpMatchupMan" type="button" class="gp-matchup-chip ${_gpFilters.goodVsMan ? "is-on" : ""}" aria-pressed="${_gpFilters.goodVsMan}"
+          data-action="toggleGamePlanMatchupFilter" data-arg="goodVsMan"
+          title="Show only plays marked Good vs. Man">Man</button>
+        <button id="gpMatchupBear" type="button" class="gp-matchup-chip ${_gpFilters.goodVsBear ? "is-on" : ""}" aria-pressed="${_gpFilters.goodVsBear}"
+          data-action="toggleGamePlanMatchupFilter" data-arg="goodVsBear"
+          title="Show only plays marked Good vs. Bear">Bear</button>
+        <button id="gpMatchupOkie" type="button" class="gp-matchup-chip ${_gpFilters.goodVsOkie ? "is-on" : ""}" aria-pressed="${_gpFilters.goodVsOkie}"
+          data-action="toggleGamePlanMatchupFilter" data-arg="goodVsOkie"
+          title="Show only plays marked Good vs. Okie">Okie</button>
+      </span>
+      <button id="gpResetLibraryFilters" type="button" class="btn btn-sm btn-secondary" data-action="clearGamePlanFilters" title="Reset all filters">Reset</button>
+      <button id="gpAdvancedFiltersToggle" type="button" class="btn btn-sm btn-secondary" data-action="toggleGamePlanAdvancedFilters"
+        aria-expanded="${_gpFilters.showAdvanced ? "true" : "false"}"
+        title="Toggle advanced filters">
+        ${communicationIcon("settings")} Advanced${advBadge > 0 ? ` <span class="gp-adv-badge">${advBadge}</span>` : ""}
+      </button>
+    </div>
+    ${advancedHtml}
+    </div>`;
 }
 
 function _gpCreateRenderContext() {
@@ -1720,19 +1728,22 @@ function _gpRenderJumpPills(allBoxes, board) {
         <span class="gp-jump-pill-count">${list.length}${target > 0 ? `/${target}` : ""}</span>
       </button>`;
   }).join("");
-  return `<div class="gp-jump-bar" id="gpJumpBar">${pills}</div>`;
+  return `<div class="gp-jump-bar" id="gpJumpBar">
+    <button type="button" class="gp-phone-library btn btn-sm btn-secondary" data-action="openPlayLibrary"
+      aria-label="Go to play library">${communicationIcon("search")}</button>${pills}</div>`;
 }
 
 function jumpToGamePlanBox(boxId) {
   if (!boxId) return;
   const el = document.querySelector(`.gp-box[data-box-id="${CSS.escape(boxId)}"]`);
   if (!el) return;
-  // Scroll within .gp-board-scroll only — NOT scrollIntoView, which also
-  // programmatically scrolls #mainApp (overflow:hidden allows JS scrollTop
-  // changes) and hides the tab bar.
+  // Wide layouts scroll the board independently. Phones scroll the page.
   const scrollArea = document.querySelector(".gp-board-scroll");
   const doScroll = (target) => {
-    if (scrollArea) {
+    if (document.body.classList.contains("shell-phone") && scrollArea?.scrollHeight <= scrollArea?.clientHeight) {
+      target.querySelector(".gp-box-title")?.focus({ preventScroll: true });
+      target.scrollIntoView({ block: "start" });
+    } else if (scrollArea) {
       const areaRect = scrollArea.getBoundingClientRect();
       const elRect = target.getBoundingClientRect();
       const targetTop = scrollArea.scrollTop + (elRect.top - areaRect.top) - 12;

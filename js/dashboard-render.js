@@ -2323,6 +2323,8 @@ function renderCoachDailyHome(gameWeek, opponent, archive) {
   if (home.hidden) return;
   const prep = home.querySelector("#coachDailyPrep");
   const publishing = home.querySelector("#coachDailyPublishing");
+  const practiceTile = home.querySelector("#coachDailyPractice");
+  practiceTile.hidden = managed || Boolean(archive) || !canAccessTab("script");
   prep.hidden = managed;
   if (managed) {
     publishing.hidden = true;
@@ -2335,6 +2337,7 @@ function renderCoachDailyHome(gameWeek, opponent, archive) {
   const prepButton = home.querySelector("#coachDailyPrepButton");
   const canOpenPlan = opponentName && (typeof canAccessTab !== "function" || canAccessTab("gameplan"));
   prepButton.hidden = Boolean(archive && !canOpenPlan);
+  prep.classList.toggle("is-awaiting-opponent", !archive && !opponentName);
   prepButton.dataset.action = canOpenPlan ? (archive ? "continueToModule" : "showTab") : "focusDashOpponentSelect";
   if (canOpenPlan) prepButton.dataset.arg = "gameplan";
   else delete prepButton.dataset.arg;
@@ -2468,6 +2471,14 @@ function renderDashboard() {
       const activeScriptName =
         document.getElementById("scriptName")?.value?.trim() ||
         "Practice Script";
+
+      const practiceTile = document.getElementById("coachDailyPractice");
+      if (practiceTile && !practiceTile.hidden) {
+        document.getElementById("coachDailyPracticeName").textContent = activeScriptName;
+        const calls = scriptCount ? _dashPlural(scriptCount, "call") : "No calls yet";
+        document.getElementById("coachDailyPracticeCount").textContent = calls;
+        document.getElementById("coachDailyCurrentPractice").textContent = `${activeScriptName} · ${calls}`;
+      }
 
       cardsEl.innerHTML = `
       <div class="dash-card dash-card-playbook">

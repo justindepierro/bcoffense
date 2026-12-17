@@ -4569,3 +4569,60 @@ body.is-mobile-screen[data-auth-role="player"] #dashboard .player-sticky-bar {
     min-width: 0;
   }
 }
+
+#dashWeekActionsToggle,
+#coachDailyCurrentPractice,
+#coachDailyPractice {
+  display: none;
+}
+
+@media screen and (max-width: 600px) {
+  body.shell-phone.is-staff-mobile-shell #dashboard {
+    #coachDailyPrep.is-awaiting-opponent :is(h3, .btn),
+    #dashActiveOpponentBadge,
+    #dashWeekActions.collapsed,
+    .dash-command-actions [data-action="focusDashOpponentSelect"],
+    .mobile-coach-notes-card__reminder[data-action="focusDashOpponentSelect"] {
+      display: none;
+    }
+    #coachDailyPrep.is-awaiting-opponent {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+    }
+    #coachDailyPractice:not([hidden]):has(+ #coachDailyPublishing[hidden]),
+    #coachDailyPublishing:not([hidden]) {
+      display: grid;
+      order: -1;
+    }
+    #coachDailyCurrentPractice {
+      display: block;
+    }
+    #coachDailyPublishing .btn {
+      grid-row: 1 / 5;
+    }
+    #dashCoachInboxMount.has-pending {
+      order: -2;
+    }
+    .dash-opponent-bar {
+      grid-template-columns: minmax(0, 1fr);
+      padding: var(--space-md);
+    }
+    .dash-opponent-select-group {
+      grid-template-columns: minmax(0, 1fr);
+      gap: var(--space-sm);
+    }
+    .dash-select, .dash-week-input {
+      width: 100%;
+      max-width: none;
+      min-width: 0;
+      height: 44px;
+    }
+    #dashWeekActionsToggle {
+      display: inline-flex;
+      grid-column: 1 / -1;
+      min-height: 44px;
+      justify-content: center;
+    }
+  }
+}

@@ -4807,3 +4807,49 @@ body.gp-printing .gp-print-detail-val {
     max-height: 40dvh;
   }
 }
+
+.gp-phone-opponent,
+.gp-phone-library,
+.gp-phone-assign {
+  display: none;
+}
+
+@media screen and (orientation: portrait) {
+  body.shell-phone.is-staff-mobile-shell #gameplan {
+    .gp-phone-opponent, .gp-phone-library, .gp-phone-assign {
+      display: inline-flex;
+      min-height: 44px;
+      min-width: 44px;
+      justify-content: center;
+      align-items: center;
+    }
+    .gp-header-empty:has(+ .gp-phone-opponent),
+    .gp-phone-assign + .gp-library-title,
+    .gp-cmd-empty :is(.gp-cmd-count, .gp-cmd-kicker, .gp-health-svg, .gp-health-score) {
+      display: none;
+    }
+    .gp-cmd-empty .gp-cmd-identity {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      align-items: center;
+      gap: var(--space-xs);
+    }
+    .gp-cmd-empty .gp-cmd-title {
+      grid-column: 1 / -1;
+    }
+    .gp-cmd-empty .gp-cmd-identity > :is(.gp-phone-opponent, .gp-header-opponent, .gp-health) {
+      grid-column: auto;
+      min-height: 44px;
+      justify-content: center;
+      overflow-wrap: anywhere;
+    }
+    .gp-phone-library {
+      position: sticky;
+      left: 0;
+      z-index: 1;
+      background: var(--color-surface);
+    }
+    .gp-box, #gpLibraryPane {
+      scroll-margin-top: calc(64px + var(--safe-area-top, 0px));
+    }
+  }
+}

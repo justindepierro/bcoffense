@@ -733,8 +733,14 @@ function _sigRenderCoverageReport(summariesByComponent) {
       </button>`)
     .join("");
 
+  // Preserve the report when a missing-signal shortcut redraws the workspace.
+  const expanded = document.getElementById("signalCoverageToggle")?.getAttribute("aria-expanded") === "true";
   return `
-    <section class="signals-coverage" aria-label="Signal coverage report">
+    <button type="button" id="signalCoverageToggle" class="btn btn-secondary btn-sm"
+      data-action="toggleCollapsiblePanel" aria-controls="signalCoverageReport" aria-expanded="${expanded}">
+      Coverage report · ${pct}% <span class="toggle-icon" aria-hidden="true">${expanded ? "▼" : "▶"}</span>
+    </button>
+    <section id="signalCoverageReport" class="signals-coverage${expanded ? "" : " collapsed"}" aria-label="Signal coverage report">
       <div class="signals-coverage-head">
         <div>
           <p class="signals-eyebrow">Coverage Report</p>
@@ -1385,6 +1391,11 @@ function openSignalUploadModal(arg, trigger) {
       </header>
       <div class="signals-upload-modal__body">
         <p class="signals-upload-modal__status">${escapeHtml(status)}</p>
+        <input id="signalRecordClipFile" type="file" accept="video/*" capture="environment" class="hidden"
+          data-onchange="uploadSelectedSignalClip" data-pass="event" />
+        <button type="button" class="btn btn-secondary signals-record-clip" data-action="triggerClick" data-target="signalRecordClipFile">
+          Record Clip
+        </button>
         <input id="signalUploadClipFile" type="file" accept="video/mp4,video/quicktime,video/*" class="hidden"
           data-onchange="uploadSelectedSignalClip" data-pass="event" />
         <button type="button" class="btn btn-primary signals-upload-modal__upload" data-action="triggerClick" data-target="signalUploadClipFile">
@@ -1416,7 +1427,9 @@ function openSignalComponentDetails(arg) {
   closeSignalUploadModal({ returnFocus: false });
   _sigSelected = { componentType: summary.componentType, compareKey: summary.compareKey };
   renderSignals();
-  focusLayerElement(document.querySelector("#signalsApp .signals-detail-head h2"));
+  const title = document.querySelector("#signalsApp .signals-detail-head h2");
+  focusLayerElement(title);
+  if (document.body.classList.contains("shell-phone")) title?.scrollIntoView({ block: "center" });
 }
 
 async function watchSignalUploadModalClip(arg) {

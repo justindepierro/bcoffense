@@ -905,6 +905,18 @@ function openPlayLibrary() {
       _paToggleLibraryPane("wristband", "wb-library-collapsed");
     }
   } else if (key === "gameplan") {
+    if (document.body.classList.contains("shell-phone") &&
+        document.body.classList.contains("is-portrait-screen")) {
+      const panel = document.getElementById("gameplan");
+      const pane = document.getElementById("gpLibraryPane");
+      if (!pane) return;
+      panel.classList.remove("gp-library-collapsed");
+      pane.setAttribute("aria-hidden", "false");
+      pane.tabIndex = -1;
+      pane.focus({ preventScroll: true });
+      pane.scrollIntoView({ block: "start" });
+      return;
+    }
     _paToggleLibraryPane("gameplan", "gp-library-collapsed");
   } else if (typeof showToast === "function") {
     showToast("No play library on this page.");

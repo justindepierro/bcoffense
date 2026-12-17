@@ -169,6 +169,7 @@ function _qUpdateDashboardCard(summary) {
   }
   if (!summary) return;
   const count = summary.needsResponse ?? summary.needsReview ?? summary.open ?? 0;
+  cards.classList.toggle("has-pending", count > 0);
   card.querySelector("#dashQuestionsValue").textContent = count
     ? `${count} ${count === 1 ? "item needs" : "items need"} attention` : "Caught up";
   card.querySelector("p").textContent = "Questions and comments to review";
@@ -931,5 +932,8 @@ window.addEventListener("bc-auth-context-changed", () => {
   document.getElementById("qInboxList")?.replaceChildren();
   document.getElementById("dashQuestionsCard")?.remove();
   const inboxMount = document.getElementById("dashCoachInboxMount");
-  if (inboxMount) inboxMount.hidden = true;
+  if (inboxMount) {
+    inboxMount.classList.remove("has-pending");
+    inboxMount.hidden = true;
+  }
 });

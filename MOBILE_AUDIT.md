@@ -32,9 +32,9 @@ Use these IDs in changes and verification notes. Check a box when the behavior p
 
 ### 4. Coach tools
 
-- [ ] PH-13 Home should have one opponent picker. Move archive and duplicate into week actions and prioritize pending work and current practice.
-- [ ] PH-14 Shorten the empty Game Plan summary, link opponent selection and keep search, category navigation and assignment within reach.
-- [ ] PH-15 Put signal selection and recording before the collapsible report. Move keyboard help and paused optimization off the main phone screen.
+- [x] PH-13 Home should have one opponent picker. Move archive and duplicate into week actions and prioritize pending work and current practice.
+- [x] PH-14 Shorten the empty Game Plan summary, link opponent selection and keep search, category navigation and assignment within reach.
+- [x] PH-15 Put signal selection and recording before the collapsible report. Move keyboard help and paused optimization off the main phone screen.
 - [ ] PH-16 Use touch guidance for Wristband, clarify the selected cell, simplify format selection and consolidate duplicate library controls.
 
 ### 5. Player clarity
@@ -50,6 +50,12 @@ Use these IDs in changes and verification notes. Check a box when the behavior p
 - [ ] PH-22 Check repeated tab visits and offscreen diagram loading. Avoid redundant work while keeping edits, role changes, media permissions and offline copies current.
 
 ### Verification log
+
+- PH-13 through PH-15 • SW v2197 • Coach Home puts pending inbox items and the current practice first on narrow phones. The opponent selector stays in the week panel. Week actions expands to show duplicate, archive and archive history. Publishing coaches retain practice status and the shortcut. Archive views omit the live practice.
+- On portrait phones, Game Plan links to the Home picker, shows a play above navigation at 360 × 640, and offers Add for checked calls. Category jumps now scroll the page when the board has no internal scroll range. The pinned search shortcut goes back to the same filtered library. Closed filters skip building dropdown options.
+- Signals starts with the report collapsed. Coaches can choose a component and record or upload using the same review flow. The phone tests verified the camera input, invalid file rejection, review of a synthetic 1.5-second clip, cancellation and focus return. Actual camera capture and browser camera preferences require device verification.
+- Local checks passed 51 narrow Chromium and WebKit phone cases. The three skipped bulk-action runs were covered on the designated iPhone profile (all three passed). Ten desktop cases passed, including advanced filters, stale board protection, week actions and clip review. All ten changed scripts and styles loaded offline and the session endpoint stayed network-only.
+- Local 360 × 640 Chromium, 300 plays and 48 practice calls, two runs per version. Median tab switch plus layout times for v2196 and v2197 were 10.9–11.3 ms and 10.5 ms for Home, 62.9–64.4 ms and 60.8–62.6 ms for Game Plan, and 33.1–34.1 ms and 30.8–31.8 ms for Signals. Treat small differences as noise. Game Plan still merits the larger PH-21 benchmark.
 
 - PH-10 to PH-12 • SW v2196 • Practice Actions has a native backdrop button after WebKit missed taps outside the sheet. Tested in-app Back, Close, backdrop, nested Print and Filters, trigger focus and page-two scroll restoration. Browser history is unchanged.
 - Enter dismisses search on phones and keeps the query. Escape clears a populated play search first. Covered Playbook, Practice, Wristband, Game Plan, the Call Sheet picker and its Game Plan drawer. The picker and drawer no longer request the keyboard on phone entry. Checked selection with search focused, plus simulated keyboard space in the editor. Physical keyboards and system gestures still need device verification.

@@ -54,7 +54,12 @@ function focusMobileCoachNotes() {
 function focusDashOpponentSelect() {
   if (typeof showTab === "function") showTab("dashboard");
   requestAnimationFrame(() => {
-    document.getElementById("dashOpponentSelect")?.focus();
+    const select = document.getElementById("dashOpponentSelect");
+    const target = select?.disabled
+      ? document.querySelector('#dashCommandCenter [data-action="showCurrentGameWeekWork"]')
+      : select;
+    target?.focus();
+    if (document.body.classList.contains("shell-phone")) target?.scrollIntoView({ block: "center" });
   });
 }
 

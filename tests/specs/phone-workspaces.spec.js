@@ -306,3 +306,119 @@ for (const [tab, id] of [["script", "scriptSearchPlay"], ["wristband", "wbSearch
     await expect(input).toBeVisible();
   });
 }
+
+test("Home prioritizes pending questions and the current practice, with week changes tucked away", async ({ page }) => {
+  await goToTab(page, "script");
+  await page.evaluate(async () => {
+    await addToScript(0, 0);
+    document.getElementById("scriptName").value = "Monday <install>";
+  });
+  await goToTab(page, "dashboard");
+  const practice = page.locator("#coachDailyPractice");
+  await expect(practice).toContainText("Monday <install>");
+  await expect(practice).toContainText("1 call");
+  await page.evaluate(() => _qUpdateDashboardCard({ needsResponse: 2 }));
+  const inbox = page.locator("#dashQuestionsCard");
+  await expect(inbox).toContainText("2 items need attention");
+  expect((await inbox.boundingBox()).y).toBeLessThan((await practice.boundingBox()).y);
+  await aboveNavigation(page, page.locator("#dashOpponentSelect"));
+  await expect(page.locator("#coachDailyPrepButton")).toBeHidden();
+  const toggle = page.locator("#dashWeekActionsToggle");
+  const actions = page.locator("#dashWeekActions");
+  await expect(actions).toBeHidden();
+  await toggle.tap();
+  await expect(toggle).toHaveAttribute("aria-expanded", "true");
+  for (const name of ["Duplicate Week", "Archive Week", "Archives"]) {
+    await actions.getByRole("button", { name, exact: true }).tap({ trial: true });
+  }
+  await toggle.tap();
+  await expect(actions).toBeHidden();
+  await practice.getByRole("button").tap();
+  await expect(page.locator("#script")).toHaveClass(/active/);
+  await expect(page.locator("#statPlays")).toHaveText("1");
+});
+
+test("Game Plan links to the Home picker and returns to the selected opponent", async ({ page }) => {
+  await page.evaluate(() => storageManager.set(STORAGE_KEYS.DEFENSIVE_TENDENCIES, [
+    { id: "phone-west", name: "West", plays: [] },
+  ]));
+  await goToTab(page, "gameplan");
+  await page.locator(".gp-phone-opponent").tap();
+  const select = page.locator("#dashOpponentSelect");
+  await expect(select).toBeFocused();
+  await aboveNavigation(page, select);
+  await select.selectOption("0");
+  const prep = page.locator("#coachDailyPrepButton");
+  await expect(prep).toHaveText(/Open game plan/);
+  await prep.tap();
+  await expect(page.locator(".gp-header-opponent")).toHaveText("vs West");
+  await expect(page.locator(".gp-phone-opponent")).toBeHidden();
+});
+
+test("Game Plan assigns a checked play, jumps to its category and returns to the filtered library", async ({ page }) => {
+  await goToTab(page, "gameplan");
+  const search = page.locator("#gpLibrarySearch");
+  const row = page.locator("#gpLibraryList .gp-play-row").first();
+  await aboveNavigation(page, search);
+  await aboveNavigation(page, row);
+  await search.fill("Buck");
+  await search.press("Enter");
+  await expect(page.locator("#gpLibraryList .gp-play-row")).toHaveCount(1);
+  await row.locator(".gp-library-select-target").tap();
+  const assign = page.locator("#gpPhoneAssign");
+  await expect(assign).toContainText("(1)");
+  await assign.tap();
+  const picker = page.getByRole("dialog", { name: "Add to Box" });
+  await picker.getByRole("button", { name: "Run", exact: true }).tap();
+  const run = page.locator('#gpBoxes > [data-box-id="Run"]');
+  await expect(run.locator(".gp-box-play")).toHaveCount(1);
+  await page.locator('#gpJumpBar [data-arg="Run"]').tap();
+  await aboveNavigation(page, run.locator(".gp-box-title"));
+  await expect(run.locator(".gp-box-title")).toBeFocused();
+  const library = page.locator(".gp-phone-library");
+  await expect(library).toBeInViewport();
+  await library.tap();
+  await aboveNavigation(page, search);
+  await expect(search).toHaveValue("Buck");
+  await expect(row.locator("input")).not.toBeChecked();
+  await assertNoHorizontalOverflow(page);
+});
+
+test("Signals exposes recording and upload without expanding the coverage report", async ({ page }) => {
+  await goToTab(page, "signals");
+  const report = page.locator("#signalCoverageReport");
+  const toggle = page.locator("#signalCoverageToggle");
+  const chip = page.locator('.signals-chip[data-arg^="formation|"]').first();
+  await expect(report).toBeHidden();
+  await expect(page.locator("#sigRecompressBtn")).toBeHidden();
+  await expect(page.locator(".signals-shortcuts-disclosure")).toBeHidden();
+  await aboveNavigation(page, chip);
+  await chip.tap();
+  const modal = page.locator("#signalUploadModalOverlay");
+  const record = modal.getByRole("button", { name: "Record Clip" });
+  await expect(record).toBeInViewport();
+  await expect(modal.getByRole("button", { name: "Upload Clip" })).toBeInViewport();
+  const chooser = page.waitForEvent("filechooser");
+  await record.tap();
+  const file = await chooser;
+  expect(await file.element().getAttribute("capture")).toBe("environment");
+  await file.setFiles({ name: "invalid.txt", mimeType: "text/plain", buffer: Buffer.from("invalid") });
+  await expect(page.locator(".toast")).toContainText("Choose a video file");
+  await page.locator(".toast-dismiss").tap();
+  await page.locator("#signalRecordClipFile").setInputFiles(require("node:path").resolve(__dirname, "../fixtures/ui-qa-signal.mp4"));
+  const review = page.locator("#signalUploadReviewModalOverlay");
+  await expect(review).toContainText("1.5s selected");
+  await review.getByRole("button", { name: "Choose Different" }).tap();
+  await expect(record).toBeFocused();
+  await modal.getByRole("button", { name: "Close signal upload" }).tap();
+  await expect(chip).toBeFocused();
+  await toggle.tap();
+  const missing = report.locator(".signals-coverage-missing").first();
+  await missing.tap();
+  await page.keyboard.press("Escape");
+  await expect(missing).toBeFocused();
+  await expect(toggle).toHaveAttribute("aria-expanded", "true");
+  await toggle.tap();
+  await expect(report).toBeHidden();
+  await assertNoHorizontalOverflow(page);
+});

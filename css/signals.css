@@ -1728,3 +1728,40 @@ body.shell-tablet.is-mobile-screen.is-player-mobile-shell[data-auth-role="player
     min-height: 44px;
   }
 }
+
+#signalCoverageToggle,
+.signals-record-clip {
+  display: none;
+}
+
+@media screen {
+  body.shell-phone.is-staff-mobile-shell {
+    #signalsApp .signals-shell {
+      padding: var(--space-sm);
+      gap: var(--space-sm);
+    }
+    #signalsApp .signals-header {
+      padding: var(--space-sm);
+      gap: var(--space-sm);
+    }
+    #signalsApp .signals-title-row h1 {
+      font-size: var(--font-size-lg);
+      margin: 0;
+    }
+    #signalsApp .signals-header :is(.signals-eyebrow, .signals-shortcuts-disclosure, .signals-coverage-shortcuts),
+    #sigRecompressBtn,
+    #signalCoverageReport.collapsed {
+      display: none;
+    }
+    #signalCoverageToggle,
+    .signals-record-clip {
+      display: inline-flex;
+      min-height: 44px;
+      justify-content: center;
+    }
+    #signalsApp :is(.signals-chip, .signals-coverage-missing) {
+      min-height: 44px;
+      min-width: 44px;
+    }
+  }
+}
