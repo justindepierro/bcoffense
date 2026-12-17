@@ -134,7 +134,7 @@ const HYDRATION_TABS = [
     assert: async (page) => {
       await expect(page.locator("#script.panel.active")).toContainText("Hydration Practice");
       await expect(page.locator("#savedScriptsList")).toContainText("Hydration Practice");
-      await expect(page.locator("#scriptPlays")).toContainText("Add plays from the left panel");
+      await expect(page.locator("#scriptPlays")).toContainText("Add plays from the library to start this period.");
       await expect(page.locator("#scriptPlays")).not.toContainText("Legacy Hydration Draft");
     },
   },
