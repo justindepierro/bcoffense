@@ -503,7 +503,7 @@ function renderPlaybook() {
           : "";
         return `
           <div class="pb-card${wbClass}${gpClass}${hiddenClass}"${playTypeAttr} data-action="selectPlaybookRow" data-idx="${idx}" data-arg="${idx}"
-               tabindex="0" role="button"
+               tabindex="0" role="button" aria-pressed="false"
                aria-label="${escapeHtml(play.formation)} ${escapeHtml(play.play)}">
             <${titleTag}${titleAttrs} class="pb-card-play${isStudyPortal ? " pb-card-play--study" : ""}${cardTitleClass}">${personnelEmoji ? `<span class="pb-card-personnel" aria-hidden="true">${personnelEmoji}</span> ` : ""}${cardTitleCall || `${highlight(play.formation)} ${highlight(play.protection || "")} ${highlight(play.play)}`}</${titleTag}>
             ${playerCardMedia}
@@ -585,6 +585,7 @@ function renderPlaybook() {
         rows[localSel].classList.add("selected");
         if (cardsEl && cardsEl.children[localSel]) {
           cardsEl.children[localSel].classList.add("selected");
+          cardsEl.children[localSel].setAttribute("aria-pressed", "true");
         }
       }
     }

@@ -4436,7 +4436,17 @@ kbd {
 .page-actions-overlay[hidden] {
   display: none;
 }
+/* Give WebKit a native touch target outside the panel. */
+.page-actions-backdrop {
+  position: absolute;
+  inset: 0;
+  background: transparent;
+  border: 0;
+  padding: 0;
+}
 .page-actions-panel {
+  position: relative;
+  z-index: 1;
   width: 100%;
   max-width: 420px;
   max-height: calc((var(--app-vh, 1vh) * 100) - clamp(32px, 8vh, 64px));

@@ -737,7 +737,7 @@ document.addEventListener("click", (e) => {
       );
       return;
     case "openCallSheetPlayPicker":
-      openCallSheetPlayPicker(el.dataset.cat, el.dataset.hash);
+      openCallSheetPlayPicker(el.dataset.cat, el.dataset.hash, el);
       return;
     case "openCategoryMenu":
       openCategoryMenu(e, el.dataset.arg);
@@ -1136,21 +1136,21 @@ document.addEventListener("DOMContentLoaded", () => {
     });
   }
 
-  ["searchPlay", "wbSearchPlay"].forEach((id) => {
-    const input = document.getElementById(id);
-    if (!input) return;
-    input.addEventListener("keydown", (e) => {
-      if (id === "searchPlay" && e.key === "Enter" && !e.isComposing &&
-          document.body.classList.contains("shell-phone")) {
-        e.preventDefault();
-        input.blur();
-      }
-      if (e.key === "Escape" && input.value) {
-        e.preventDefault();
-        input.value = "";
-        input.dispatchEvent(new Event("input", { bubbles: true }));
-      }
-    });
+  // The Game Plan library replaces its search field when the board redraws.
+  document.body.addEventListener("keydown", (e) => {
+    if (e.isComposing || (e.key !== "Escape" && e.key !== "Enter")) return;
+    const input = e.target;
+    if (!input.matches("input[data-play-search]")) return;
+    if (e.key === "Enter" && document.body.classList.contains("shell-phone")) {
+      e.preventDefault();
+      input.blur();
+    }
+    if (e.key === "Escape" && input.value) {
+      e.preventDefault();
+      e.stopPropagation();
+      input.value = "";
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    }
   });
 });
 

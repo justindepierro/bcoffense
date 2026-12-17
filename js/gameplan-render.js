@@ -356,7 +356,7 @@ function renderGamePlan() {
       </div>
       <div class="gp-library-refine">
         <label class="sr-only" for="gpLibrarySearch">Search Game Plan library</label>
-        <input type="search" id="gpLibrarySearch" class="gp-library-search" placeholder="Search library…"
+        <input type="search" id="gpLibrarySearch" data-play-search enterkeyhint="search" class="gp-library-search" placeholder="Search library…"
           value="${escapeHtml(_gpFilters.search || "")}" data-oninput="updateGamePlanFilter" data-arg="search" data-pass="value" />
         <button id="gpLibraryFilterToggle" type="button" class="btn btn-sm gp-library-filters${_gpFilters.showFilters ? " is-active" : ""}" data-action="toggleGamePlanFilters"
           title="Filter this library by type, formation, personnel, and more" aria-controls="gpLibraryFilters" aria-expanded="${_gpFilters.showFilters ? "true" : "false"}">${communicationIcon("filter")} Filter${_gpActiveFilterCount() > 0 ? ` (${_gpActiveFilterCount()})` : ""}</button>

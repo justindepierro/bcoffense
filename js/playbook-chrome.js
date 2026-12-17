@@ -143,6 +143,7 @@ function _syncPbFilterDrawerLayer(drawer, isOpen, options = {}) {
     openLayer(drawer, {
       id: layerId,
       exclusive: options.exclusive,
+      returnFocus: document.getElementById("pbFilterToggleBtn"),
       scrollElement: drawer.querySelector(".pb-filter-drawer-body"),
       blocking: true,
       safeArea: false,

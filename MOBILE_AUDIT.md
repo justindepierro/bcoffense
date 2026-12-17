@@ -26,9 +26,9 @@ Use these IDs in changes and verification notes. Check a box when the behavior p
 
 ### 3. Consistent phone interactions
 
-- [ ] PH-10 Check Back, Close, backdrop, focus return and scroll restoration in nested sheets.
-- [ ] PH-11 Standardize search clearing and keyboard dismissal after selection. Verify the keyboard never hides the next action.
-- [ ] PH-12 Label duplicate or ambiguous shortcuts, make selection clear beyond color, explain unavailable actions and keep notifications clear of navigation.
+- [x] PH-10 Check Back, Close, backdrop, focus return and scroll restoration in nested sheets.
+- [x] PH-11 Standardize search clearing and keyboard dismissal after selection. Verify the keyboard never hides the next action.
+- [x] PH-12 Label duplicate or ambiguous shortcuts, make selection clear beyond color, explain unavailable actions and keep notifications clear of navigation.
 
 ### 4. Coach tools
 
@@ -50,6 +50,11 @@ Use these IDs in changes and verification notes. Check a box when the behavior p
 - [ ] PH-22 Check repeated tab visits and offscreen diagram loading. Avoid redundant work while keeping edits, role changes, media permissions and offline copies current.
 
 ### Verification log
+
+- PH-10 to PH-12 • SW v2196 • Practice Actions has a native backdrop button after WebKit missed taps outside the sheet. Tested in-app Back, Close, backdrop, nested Print and Filters, trigger focus and page-two scroll restoration. Browser history is unchanged.
+- Enter dismisses search on phones and keeps the query. Escape clears a populated play search first. Covered Playbook, Practice, Wristband, Game Plan, the Call Sheet picker and its Game Plan drawer. The picker and drawer no longer request the keyboard on phone entry. Checked selection with search focused, plus simulated keyboard space in the editor. Physical keyboards and system gestures still need device verification.
+- The workspace row labels Tools. Selected play cards show a check and expose pressed state. Practice prompts coaches to select plays before adding a selection. Long warnings scroll above navigation with 44 px controls. The local phone suite passed 51 cases with one browser-specific skip. All 11 changed styles and scripts loaded offline and the session endpoint stayed network-only.
+- Two local 360 × 640 Chromium runs per version with 300 plays and 48 script calls measured median tab switch and layout time. Playbook went from 9.4–10.4 ms to 9.2–9.4 ms, Practice from 12.2–12.4 ms to 11.9–12.1 ms and Call Sheet from 10.1–10.5 ms to 9.3–9.8 ms. No idle lock updates in the 1.2 second samples. These small differences are within typical run variation.
 
 - PH-07 and PH-09 • SW v2195 • Staff portrait phones keep the situation picker or Playbook controls at the top while scrolling. Tapping the call title presents it. Tapping the card body still selects it. Changed filters and new queries return to page one. Closing unchanged filters or the presenter preserves position.
 - The 360 × 640 phone tests cover edits on both sheet pages, 30 situations per Index Card side, a second card, 140 plays, a page-two presentation and changes to a search and formation filter. The focused Chromium and WebKit run passed 37 tests with one Chromium-only case skipped in WebKit. All nine changed scripts and styles loaded offline. The session endpoint remained network-only.

@@ -36,7 +36,9 @@ function updateAvailableActionsUI(filteredCount, pageEntries) {
   }
 
   if (addSelectedBtn) {
-    addSelectedBtn.textContent = `✓ Add Selected (${selectedCount})`;
+    addSelectedBtn.textContent = !selectedCount && document.body.classList.contains("shell-phone")
+      ? "Select plays first"
+      : `✓ Add Selected (${selectedCount})`;
     addSelectedBtn.title =
       selectedCount > 0
         ? `Add ${selectedCount} selected play${selectedCount === 1 ? "" : "s"} to script`

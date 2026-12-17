@@ -69,13 +69,16 @@ function selectPlaybookRow(index) {
   index = parseInt(index, 10);
   if (!Number.isInteger(index)) return;
   const tbody = document.querySelector("#playbookTable tbody");
-  const cards = document.querySelectorAll("#pbCards .pb-card");
+  const cards = document.querySelectorAll("#pbCards .pb-card.selected");
   if (!tbody) return;
 
   tbody.querySelectorAll("tr.selected").forEach((row) => {
     row.classList.remove("selected");
   });
-  cards.forEach((card) => card.classList.remove("selected"));
+  cards.forEach((card) => {
+    card.classList.remove("selected");
+    card.setAttribute("aria-pressed", "false");
+  });
 
   const row = tbody.querySelector(`tr[data-idx="${index}"]`);
   if (row) {
@@ -85,6 +88,7 @@ function selectPlaybookRow(index) {
   const card = document.querySelector(`#pbCards .pb-card[data-idx="${index}"]`);
   if (card) {
     card.classList.add("selected");
+    card.setAttribute("aria-pressed", "true");
   }
 
   selectedRowIndex = index;

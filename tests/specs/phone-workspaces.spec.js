@@ -182,6 +182,7 @@ test("staff can search deep in the list, present by name and resume page two", a
   await card.evaluate(el => el.scrollIntoView({ block: "center" }));
   await card.locator(".pb-card-pills").tap();
   await expect(card).toHaveClass(/selected/);
+  await expect(card).toHaveAttribute("aria-pressed", "true");
   const title = card.locator(".pb-card-play");
   const y = await page.evaluate(() => window.scrollY);
   await title.tap();
@@ -202,7 +203,13 @@ test("staff can search deep in the list, present by name and resume page two", a
     await expect(close).toBeVisible();
   };
   await tapFilters();
+  const print = page.locator("#pbPrintOptionsTrigger");
+  await print.tap();
+  await expect(page.locator("#pbPrintPanel")).toHaveClass(/open/);
+  await page.keyboard.press("Escape");
+  await expect(print).toBeFocused();
   await close.tap();
+  await expect(filters).toBeFocused();
   await expect(page.locator("#playCount")).toHaveText("51–100 of 120 plays");
   await expect.poll(async () => Math.abs(await page.evaluate(() => window.scrollY) - y)).toBeLessThan(3);
   await tapFilters();
@@ -216,3 +223,86 @@ test("staff can search deep in the list, present by name and resume page two", a
   await expect(cards.first()).toBeInViewport();
   await assertNoHorizontalOverflow(page);
 });
+
+test("Practice Actions restores focus on Back, Close and backdrop", async ({ page }) => {
+  await goToTab(page, "script");
+  const actions = page.locator("#pageActionsFab");
+  const load = page.locator('#pageActionsBody [data-arg="verb:0"]');
+  await expect(page.locator("#quickToolsFab .quick-tools-fab-label")).toBeVisible();
+  await actions.tap();
+  await load.tap();
+  const back = page.locator(".page-actions-back");
+  await expect(back).toBeFocused();
+  await back.tap();
+  await expect(load).toBeFocused();
+  await page.locator(".page-actions-close").tap();
+  await expect(actions).toBeFocused();
+  await actions.tap();
+  await expect(page.locator("#pageActionsSheet")).toHaveClass(/visible/);
+  await expect(page.locator("#pageActionsSheet")).toHaveCSS("opacity", "1");
+  await page.locator("#pageActionsSheet").tap({ position: { x: 150, y: 160 } });
+  await expect(actions).toBeFocused();
+  await expect(page.locator("#pageActionsSheet")).toBeHidden();
+});
+
+test("Call Sheet search clears before Escape closes and Enter keeps the match", async ({ page }) => {
+  await goToTab(page, "callsheet");
+  const add = page.locator('.cs-mobile-situation-card [data-action="openCallSheetPlayPicker"]').first();
+  await add.tap();
+  const input = page.locator("#callSheetPlaySearch");
+  await expect(input).toBeVisible();
+  await expect(input).not.toBeFocused();
+  await input.fill("Buck");
+  await input.press("Escape");
+  await expect(input).toHaveValue("");
+  await expect(input).toBeFocused();
+  await input.press("Escape");
+  await expect(input).toBeHidden();
+  await expect(add).toBeFocused();
+  await add.tap();
+  await input.fill("Buck");
+  await input.press("Enter");
+  await expect(input).not.toBeFocused();
+  await expect(input).toHaveValue("Buck");
+  const row = page.locator('#callSheetPickerOverlay [data-action="csPickerAddPlay"]');
+  await expect(row).toHaveCount(1);
+  await input.focus();
+  await row.tap();
+  await expect(input).not.toBeFocused();
+  await expect(page.locator(".cs-mobile-situation-card").first()).toContainText("Buck Sweep");
+});
+
+test("phone notifications clear navigation and preserve reachable warning controls", async ({ page }) => {
+  await goToTab(page, "script");
+  await page.setViewportSize({ width: 320, height: 568 });
+  await assertNoHorizontalOverflow(page);
+  await page.evaluate(() => {
+    showToast("Warning ".repeat(100), { persistent: true, type: "warning", actionLabel: "Review", action: () => {} });
+  });
+  await aboveNavigation(page, page.locator(".toast"));
+  const dismiss = page.locator(".toast-dismiss");
+  expect((await dismiss.boundingBox()).width).toBeGreaterThanOrEqual(44);
+  await page.locator(".toast .btn").tap({ trial: true });
+  await dismiss.tap();
+  await expect(page.locator(".toast")).toHaveCount(0);
+});
+
+for (const [tab, id] of [["script", "scriptSearchPlay"], ["wristband", "wbSearchPlay"], ["gameplan", "gpLibrarySearch"], ["callsheet", "gpDrawerSearch"]]) {
+  test(tab + " library keeps queries on Enter and clears on Escape", async ({ page }) => {
+    await goToTab(page, tab);
+    const input = page.locator("#" + id);
+    if (tab === "callsheet") await page.locator("#gpDrawerToggleBtn").tap();
+    else if (!await input.isVisible() || await input.evaluate(el => !!el.closest("[inert]"))) {
+      await page.locator('#pageLibraryFab:visible, [data-wb-mobile-view="library"]:visible').first().tap();
+    }
+    await expect(input).toBeVisible();
+    if (tab === "script") await expect(page.locator("#addSelectedBtn")).toHaveText("Select plays first");
+    await input.fill("Buck");
+    await input.press("Enter");
+    await expect(input).not.toBeFocused();
+    await expect(input).toHaveValue("Buck");
+    await input.press("Escape");
+    await expect(input).toHaveValue("");
+    await expect(input).toBeVisible();
+  });
+}

@@ -2106,6 +2106,20 @@ body.shell-tablet .player-notify-btn {
       opacity: 1;
       box-shadow: none;
     }
+    @media (max-width: 560px) {
+      #quickToolsFab {
+        width: auto;
+        border-radius: var(--radius-pill);
+        padding-inline: 8px;
+      }
+      #quickToolsFab > [aria-hidden] {
+        display: none;
+      }
+      .quick-tools-fab-label {
+        display: inline;
+        font-size: var(--font-size-sm);
+      }
+    }
     @media (min-width: 700px) {
       #quickTools {
         width: 200px;
@@ -2189,5 +2203,34 @@ body.shell-tablet .player-notify-btn {
       background: var(--color-surface);
       padding-top: var(--safe-area-top, 0px);
     }
+  }
+}
+
+@media (max-width: 560px) {
+  body.shell-phone.is-mobile-screen:not([data-auth-role="player"]) .toast {
+    bottom: calc(max(var(--coach-dock-height, 0px), var(--phone-primary-nav-height)) + var(--safe-area-bottom) + 14px);
+  }
+  body.shell-phone.is-mobile-screen .toast {
+    width: max-content;
+    max-height: 45dvh;
+    overflow-y: auto;
+    overflow-wrap: anywhere;
+    overscroll-behavior: contain;
+    transform: translateX(-50%);
+    transition-property: opacity;
+  }
+  body.shell-phone .toast button {
+    min-width: 44px;
+    min-height: 44px;
+  }
+  body.shell-phone .toast-persistent {
+    padding-right: 48px;
+  }
+  body.shell-phone .toast-dismiss {
+    top: 0;
+    right: 0;
+  }
+  body.shell-phone .pb-card.selected .pb-card-play::before {
+    content: "✓ ";
   }
 }

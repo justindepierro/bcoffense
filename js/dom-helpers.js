@@ -534,7 +534,10 @@ function updateLayerEscapeHandler(state, onEscape, options = {}) {
   state.onEscape = typeof onEscape === "function" ? onEscape : null;
   if (state.onEscape) {
     state.escapeHandler = (event) => {
-      if (event.key !== "Escape" || getActiveLayerState() !== state) return;
+      if (event.key !== "Escape" || event.isComposing || getActiveLayerState() !== state) return;
+      // The first Escape clears a populated play search inside this layer.
+      if (event.target?.hasAttribute?.("data-play-search") && event.target.value &&
+          state.element.contains(event.target)) return;
       event.preventDefault();
       // A topmost blocking dialog owns Escape completely. Letting this event
       // continue to page-level shortcuts after return focus runs can close an

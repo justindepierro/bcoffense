@@ -462,7 +462,12 @@ function openGameplanDrawer() {
     drawer.removeAttribute("inert");
     drawer.setAttribute("aria-hidden", "false");
     if (typeof openLayer === "function") {
-      openLayer(drawer, { id: "gp-drawer", exclusive: false });
+      openLayer(drawer, {
+        id: "gp-drawer",
+        exclusive: false,
+        returnFocus: document.getElementById("gpDrawerToggleBtn"),
+        onEscape: () => closeGameplanDrawer(),
+      });
     }
   }
   document.body.classList.add("gp-drawer-body-open");
@@ -472,6 +477,7 @@ function openGameplanDrawer() {
     btn.setAttribute("aria-expanded", "true");
   }
   _gpDrawerRender();
+  if (document.body.classList.contains("shell-phone")) return;
   // Focus search for fast typing
   setTimeout(() => {
     if (!_gpDrawerState.open) return;
@@ -625,7 +631,7 @@ document.addEventListener("DOMContentLoaded", () => {
   }
   // Esc closes drawer
   document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape" && _gpDrawerState.open) {
+    if (typeof openLayer !== "function" && !e.isComposing && e.key === "Escape" && _gpDrawerState.open) {
       closeGameplanDrawer();
     }
   });

@@ -76,7 +76,7 @@ function setCallSheetOverlayVisibility(overlayId, isOpen) {
   return overlay;
 }
 
-function openCallSheetPlayPicker(categoryId, hash) {
+function openCallSheetPlayPicker(categoryId, hash, trigger) {
   editingCategory = categoryId;
   editingHash = hash;
   _csPickerSelectionInFlight = false;
@@ -111,6 +111,7 @@ function openCallSheetPlayPicker(categoryId, hash) {
   if (typeof openLayer === "function") {
     openLayer(overlay, {
       id: "callSheetPickerOverlay",
+      returnFocus: trigger,
       scrollElement: overlay.querySelector(".cell-popup") || overlay,
       blocking: true,
       onEscape: () => closeCallSheetPicker(),
@@ -118,7 +119,11 @@ function openCallSheetPlayPicker(categoryId, hash) {
   } else if (typeof trapFocus === "function") {
     trapFocus(overlay);
   }
-  setTimeout(() => document.getElementById("callSheetPlaySearch")?.focus(), 0);
+  if (!document.body.classList.contains("shell-phone")) {
+    setTimeout(() => {
+      if (!overlay.inert) document.getElementById("callSheetPlaySearch")?.focus();
+    }, 0);
+  }
 }
 
 function getCallSheetPickerSource() {
@@ -207,7 +212,7 @@ function clearCsPickerSearch() {
   const input = document.getElementById("callSheetPlaySearch");
   if (input) {
     input.value = "";
-    input.focus();
+    if (!document.body.classList.contains("shell-phone")) input.focus();
   }
   const button = document.getElementById("clearCsPickerSearch");
   if (button) button.classList.add("hidden");
