@@ -9424,6 +9424,21 @@ body > .more-tools-menu.script-workspace-tools-menu,
   }
 }
 
+.script-library-start {
+  display: none;
+}
+
+body.shell-phone.is-staff-mobile-shell #script:not([data-controls-mode="field"]) .script-library-start {
+  display: inline-flex;
+  min-height: 44px;
+}
+
+/* Keep period time and the health action available before the first play. */
+body.shell-phone.is-staff-mobile-shell #script .script-list:has(.script-library-start)
+  .script-stats-bar .stat-item:not(.stat-health-btn):not(:has(#statTime)) {
+  display: none;
+}
+
 @media (max-width: 520px) {
   #script .script-stats-bar {
     grid-template-columns: repeat(2, minmax(0, 1fr));

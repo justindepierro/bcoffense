@@ -5,6 +5,59 @@ This checklist converts the mobile audit into work items we can execute and veri
 For current priority and implementation order, use `CONSOLIDATED_ROADMAP.md`.
 This file is the detailed mobile verification matrix and historical evidence log.
 
+## Phone improvements for December 2026
+
+Use these IDs in changes and verification notes. Check a box when the behavior passes locally. Record release status separately through the verified deployment commit. Start with measured regressions. Keep existing desktop and tablet workflows, permissions, saved data and offline access intact.
+
+### 1. Idle performance and coach lock
+
+- [x] PH-01 Stop replacing the lock SVG on each render. Verify zero icon mutations over six repeated updates.
+- [x] PH-02 Limit unlock cleanup to controls marked by coach lock. Test late controls, tab changes and controls already disabled before locking.
+- [ ] PH-03 Profile locked mode with a populated script. Limit scans to changed controls only if newly added edits and modal actions remain protected.
+
+### 2. Get the first task on screen
+
+- [x] PH-04 Empty Practice should show time, health when available and a working Open Library action without zero-count clutter.
+- [ ] PH-05 Compact populated Practice stats. Keep the current and next calls visible in Field mode and distinguish Actions from the lightning shortcut.
+- [ ] PH-06 Call Sheet should show a category at 360 × 640. Group setup, templates and sources while preserving Front, Back, Personnel, undo and Finalize access.
+- [ ] PH-07 Jump to a category and return to the same place after editing. Verify both sheet sides and index cards.
+- [ ] PH-08 Fit two complete short play cards at 360 × 640. Keep one results count and full-width action rows with 44 px touch targets. Test long calls.
+- [ ] PH-09 Keep search and filters accessible. Test opening a play by name and returning to the same query, page and scroll position without interfering with selection.
+
+### 3. Consistent phone interactions
+
+- [ ] PH-10 Check Back, Close, backdrop, focus return and scroll restoration in nested sheets.
+- [ ] PH-11 Standardize search clearing and keyboard dismissal after selection. Verify the keyboard never hides the next action.
+- [ ] PH-12 Label duplicate or ambiguous shortcuts, make selection clear beyond color, explain unavailable actions and keep notifications clear of navigation.
+
+### 4. Coach tools
+
+- [ ] PH-13 Home should have one opponent picker. Move archive and duplicate into week actions and prioritize pending work and current practice.
+- [ ] PH-14 Shorten the empty Game Plan summary, link opponent selection and keep search, category navigation and assignment within reach.
+- [ ] PH-15 Put signal selection and recording before the collapsible report. Move keyboard help and paused optimization off the main phone screen.
+- [ ] PH-16 Use touch guidance for Wristband, clarify the selected cell, simplify format selection and consolidate duplicate library controls.
+
+### 5. Player clarity
+
+- [ ] PH-17 Hide presentation and filters for an unpublished playbook. Keep Clear Filters for zero matches. Rename Present Showing to View Plays where accurate.
+- [ ] PH-18 Prioritize today's assignments. Distinguish loading, failed, unpublished, due and complete states. Offer refresh only when it checks for updates.
+- [ ] PH-19 Show one empty Signals message. Verify published clips, practice, homework and quiz access with player and coach accounts.
+
+### 6. Measured loading improvements
+
+- [ ] PH-20 Measure sign-in to usable practice on cold and warm starts. Compare requests, transferred bytes and decoded sizes by role before deferring staff resources.
+- [ ] PH-21 Benchmark 300 and 900 plays. Batch Game Plan rows if needed. Preserve bulk selection, search, counts and keyboard navigation across all matches.
+- [ ] PH-22 Check repeated tab visits and offscreen diagram loading. Avoid redundant work while keeping edits, role changes, media permissions and offline copies current.
+
+### Verification log
+
+- PH-01–04 • SW v2193 • Local Chromium, 360 × 640, 300 synthetic plays, service worker blocked. Playbook main-thread task time over three idle seconds fell from 1,629 ms to 11 ms in one before/after comparison. This measures idle work only. Repeat under comparable load before drawing device or battery conclusions.
+- Run `cd tests && BCOFFENSE_E2E_LOCAL=1 npm exec -- playwright test mobile-coach-idle --project=phone-narrow --project=iphone --project=webkit-iphone` for the lock and Practice checks.
+- For each pass, compare the relevant interaction with the previous version on the same device and dataset. Investigate slower results before shipping. Keep authorization on the server. Use synthetic fixtures and exclude credentials, team data and signed media links from evidence.
+- Release checks follow [the roadmap](CONSOLIDATED_ROADMAP.md#release-guardrails). Record real-device and offline findings separately from emulation.
+
+---
+
 ## Status Legend
 
 - `[ ]` Not started

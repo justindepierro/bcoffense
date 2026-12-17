@@ -1728,7 +1728,10 @@ function _setMobileCoachLockDisabled(control, locked) {
   }
 
   if (control.dataset.mobileLockDisabled === "true") {
-    if (control.dataset.mobileLockWasDisabled !== "true") {
+    if (
+      control.dataset.mobileLockWasDisabled !== "true" &&
+      control.dataset.authDisabled !== "true"
+    ) {
       control.disabled = false;
     }
     delete control.dataset.mobileLockDisabled;
@@ -1749,7 +1752,7 @@ function applyMobileCoachLockUi() {
   body.dataset.mobileCoachLocked = activeOnMobile ? "true" : "false";
 
   const toggle = document.getElementById("mobileCoachLockToggle");
-  const icon = document.getElementById("coachDockLockIcon");
+  const icon = document.querySelector("#coachDockLockIcon use");
   const label = document.getElementById("coachDockLockLabel");
   if (toggle) {
     toggle.hidden = !canUseCoachLock;
@@ -1760,10 +1763,13 @@ function applyMobileCoachLockUi() {
       activeOnMobile ? "Unlock mobile coach mode" : "Lock mobile coach mode",
     );
   }
-  if (icon) {
-    icon.innerHTML = communicationIcon(activeOnMobile ? "lock" : "lock-open");
-  }
-  if (label) label.textContent = activeOnMobile ? "Locked" : "Lock";
+  // Replacing the SVG retriggers the body child-list observer every frame.
+  const href = activeOnMobile
+    ? "./icons/communication-v2.svg#lock"
+    : "./icons/communication-v2.svg#lock-open";
+  if (icon && icon.getAttribute("href") !== href) icon.setAttribute("href", href);
+  const lockText = activeOnMobile ? "Locked" : "Lock";
+  if (label && label.textContent !== lockText) label.textContent = lockText;
 
   const lockPill = document.getElementById("mobileScriptCoachLock");
   const lockPillLabel = document.getElementById("mobileScriptCoachLockLabel");
@@ -1778,16 +1784,21 @@ function applyMobileCoachLockUi() {
       activeOnMobile ? "Unlock review mode" : "Lock practice for review",
     );
   }
-  if (lockPillLabel) lockPillLabel.textContent = activeOnMobile ? "Locked" : "Lock";
+  if (lockPillLabel && lockPillLabel.textContent !== lockText) {
+    lockPillLabel.textContent = lockText;
+  }
 
   const banner = document.getElementById("mobileCoachLockBanner");
   if (banner) banner.hidden = !activeOnMobile;
 
-  document
-    .querySelectorAll(
-      "#mainApp .panel.active input, #mainApp .panel.active select, #mainApp .panel.active textarea, #mainApp .panel.active button, .custom-modal-overlay input, .custom-modal-overlay select, .custom-modal-overlay textarea, .custom-modal-overlay button, .modal-overlay input, .modal-overlay select, .modal-overlay textarea, .modal-overlay button",
-    )
-    .forEach((control) => _setMobileCoachLockDisabled(control, activeOnMobile));
+  // While unlocked only controls previously disabled by this lock need work.
+  // Include inactive panels so a tab switch cannot strand a disabled control.
+  const controls = activeOnMobile
+    ? "#mainApp .panel.active :is(input, select, textarea, button), :is(.custom-modal-overlay, .modal-overlay) :is(input, select, textarea, button)"
+    : '[data-mobile-lock-disabled="true"]';
+  document.querySelectorAll(controls).forEach((control) => {
+    _setMobileCoachLockDisabled(control, activeOnMobile);
+  });
 }
 
 function setMobileCoachLock(locked, options = {}) {

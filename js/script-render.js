@@ -892,8 +892,9 @@ function renderScriptGuidedEmptyState() {
   return `
       <div class="empty-state">
         <span class="empty-state__icon">${communicationIcon("clipboard-list")}</span>
-        <p class="empty-state__text">Add plays from the left panel to start building this period</p>
-        <p class="empty-state__hint">Click <strong>+ Add</strong> on any play, or check multiple and use <strong>Add Selected</strong></p>
+        <p class="empty-state__text">Add plays from the library to start this period.</p>
+        <button type="button" class="btn btn-primary script-library-start" data-action="openPlayLibrary">Open Library</button>
+        <p class="empty-state__hint">Choose <strong>+ Add</strong> for one play or <strong>Add Selected</strong> for several.</p>
       </div>
     `;
 }

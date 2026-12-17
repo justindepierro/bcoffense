@@ -332,6 +332,8 @@ checklist records deployment and live verification separately.
 
 ### Engineering follow-through
 
+- [ ] Track [phone performance and usability](MOBILE_AUDIT.md#phone-improvements-for-december-2026) in PH-01 through PH-22. Prioritize idle work and first-screen controls.
+
 - [ ] Split `js/script-quiz.js` by rendering/runtime responsibility without
   changing its public delegated actions.
 - [ ] Treat only measured mobile breakpoint, save, or render regressions as
