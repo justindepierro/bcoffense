@@ -87,14 +87,14 @@ test("phone staff can search, filter, and edit without obscured controls", async
     const tools = document.querySelector(".quick-tools-actions").getBoundingClientRect();
     return [...row.querySelectorAll("button")].map((button) => ({
       clipped: button.scrollWidth > button.clientWidth,
-      right: button.getBoundingClientRect().right,
-      toolsLeft: tools.left,
+      top: button.getBoundingClientRect().top,
+      toolsBottom: tools.bottom,
     }));
   });
   expect(cardLayout.length).toBeGreaterThanOrEqual(4);
   for (const action of cardLayout) {
     expect(action.clipped).toBe(false);
-    expect(action.right).toBeLessThanOrEqual(action.toolsLeft + 1);
+    expect(action.top).toBeGreaterThanOrEqual(action.toolsBottom);
   }
   await expectTouchSize(page.locator("#pbCards .pb-card-actions--staff").first().locator("button"), 4);
 

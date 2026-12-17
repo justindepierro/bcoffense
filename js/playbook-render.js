@@ -558,7 +558,12 @@ function renderPlaybook() {
 
     const countEl = document.getElementById("playCount");
     if (countEl) {
-      if (totalFiltered <= PLAYS_PER_PAGE) {
+      if (document.body.classList.contains("shell-phone") && !isStudyPortal) {
+        const range = totalFiltered > PLAYS_PER_PAGE
+          ? `${start + 1}–${Math.min(start + PLAYS_PER_PAGE, totalFiltered)} of `
+          : "";
+        countEl.textContent = `${range}${totalFiltered} ${totalFiltered === 1 ? "play" : "plays"}`;
+      } else if (totalFiltered <= PLAYS_PER_PAGE) {
         countEl.textContent = `Showing ${totalFiltered} of ${plays.length} plays`;
       } else {
         countEl.textContent = `Showing ${start + 1}–${Math.min(start + PLAYS_PER_PAGE, totalFiltered)} of ${totalFiltered} plays (${plays.length} total)`;

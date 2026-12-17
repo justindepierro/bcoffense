@@ -9424,6 +9424,41 @@ body > .more-tools-menu.script-workspace-tools-menu,
   }
 }
 
+.mobile-script-coach-now__next {
+  display: none;
+}
+
+@media screen {
+  body.shell-phone.is-staff-mobile-shell #script {
+    .script-section-head .script-stats-bar {
+      width: 100%;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+    .script-stats-bar .stat-item:not(.stat-health-btn) {
+      min-height: 30px;
+      padding-inline: 5px;
+      gap: 3px;
+      flex-wrap: wrap;
+    }
+    .script-stats-bar .ratio-bar-wrap {
+      display: none;
+    }
+    /* Field mode already offers Load in the admin controls when available. */
+    &[data-controls-mode="field"]:has(#mobileScriptCoachNow:not([hidden]) #mobileScriptLoadBtn:enabled)
+      .script-field-load-btn,
+    .mobile-script-coach-now__assignments:empty {
+      display: none;
+    }
+    &[data-controls-mode="field"] .mobile-script-coach-now__next:not(:empty) {
+      display: block;
+      color: var(--color-text-secondary);
+      font-size: var(--font-size-sm);
+      font-weight: 700;
+      overflow-wrap: anywhere;
+    }
+  }
+}
+
 .script-library-start {
   display: none;
 }

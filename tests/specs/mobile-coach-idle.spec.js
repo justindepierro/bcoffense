@@ -23,6 +23,16 @@ test("coach lock settles and protects dynamically inserted controls", async ({ p
   });
   await expect(icon).toHaveAttribute("href", /#lock$/);
   await expect(page.locator("#editProbe")).toBeDisabled();
+  await page.evaluate(() => {
+    const overlay = document.createElement("div");
+    overlay.className = "custom-modal-overlay";
+    overlay.hidden = true;
+    const input = document.createElement("input");
+    input.id = "modalEditProbe";
+    overlay.append(input);
+    document.body.append(overlay);
+  });
+  await expect(page.locator("#modalEditProbe")).toBeDisabled();
   await expect(page.locator("#disabledProbe")).toHaveAttribute("data-mobile-lock-disabled", "true");
   await expect(page.locator("#roleProbe")).toBeDisabled();
   await page.locator("#roleProbe").evaluate(button => {
@@ -46,6 +56,7 @@ test("coach lock settles and protects dynamically inserted controls", async ({ p
   await page.evaluate(() => setMobileCoachLock(false, { silent: true }));
   await expect(icon).toHaveAttribute("href", /#lock-open$/);
   await expect(page.locator("#editProbe")).toBeEnabled();
+  await expect(page.locator("#modalEditProbe")).toBeEnabled();
   await expect(page.locator("#disabledProbe")).toBeDisabled();
   await expect(page.locator("#roleProbe")).toBeDisabled();
 });

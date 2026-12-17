@@ -2249,6 +2249,11 @@ function updateCSSourceBar() {
   if (focusedWristbandControl) focusLayerElement(bar.querySelector(wristbandControl));
 }
 
+function toggleCallSheetPhoneSetup() {
+  const button = document.getElementById("csPhoneSetup");
+  button.setAttribute("aria-expanded", String(button.getAttribute("aria-expanded") !== "true"));
+}
+
 // ============ Finalize Week (#171-175) ============
 
 async function finalizeWeek() {

@@ -884,12 +884,10 @@ body.shell-phone #callSheetGrid.callsheet-phone-cards {
 
 .cs-mobile-card-title h3 {
   margin: 0;
-  overflow: hidden;
   color: inherit;
   font-size: var(--font-size-base);
   line-height: 1.2;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
 .cs-mobile-card-title p {
@@ -6635,5 +6633,27 @@ body[data-active-tab="callsheet"] .gp-drawer-tab.gp-drawer-toggle-active {
   body.shell-phone #callSheetPickerOverlay .cs-picker-filters .btn {
     flex-basis: 82px;
     padding-inline: var(--space-xs);
+  }
+}
+
+.cs-phone-setup {
+  display: none;
+}
+
+@media screen {
+  body.shell-phone #callsheet:not(.callsheet-index-mode, .cs-sideline-mode) {
+    .cs-phone-setup {
+      display: inline-flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: var(--space-xs);
+    }
+    .cs-phone-setup::after { content: "▾"; }
+    .cs-phone-setup[aria-expanded="true"]::after { content: "▴"; }
+    /* Retain the toolbar loader for replacing a linked wristband. */
+    &:has(.csb-wb--missing) .cs-load-wristband-btn,
+    &:has(#csPhoneSetup[aria-expanded="false"]) :is(.cs-load-wristband-btn, #csTemplateOpen, #csAutoPopulate, #csSourceBar) {
+      display: none;
+    }
   }
 }

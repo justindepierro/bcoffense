@@ -2045,6 +2045,23 @@ body.shell-tablet .player-notify-btn {
 
 /* Keep board shortcuts in document flow so they never take taps meant for
    the sheet, board or library underneath. Other tabs retain their own tray. */
+.pb-phone-heading {
+  display: none;
+}
+
+@media screen {
+  body.shell-phone.is-staff-mobile-shell.is-portrait-screen[data-active-tab="playbook"] .pb-phone-heading {
+    display: block;
+    margin-right: auto;
+    font-size: var(--font-size-lg);
+    font-weight: 700;
+  }
+
+  body.shell-phone.is-staff-mobile-shell .workspace-tool-row #pageActionsFab > span {
+    display: none;
+  }
+}
+
 .workspace-tool-row {
   display: contents;
 }
@@ -2052,6 +2069,7 @@ body.shell-tablet .player-notify-btn {
   /* Split View already has a dedicated Script action slot and no Tools
      launcher. Keep its first period controls in the initial viewport. */
   body.is-mobile-screen:not([data-auth-role="player"]):is(.shell-phone, .shell-tablet.is-portrait-screen, [data-layout-profile="tablet-compact"]):is(
+    .shell-phone.is-staff-mobile-shell.is-portrait-screen[data-active-tab="playbook"],
     [data-active-tab="callsheet"], [data-active-tab="gameplan"],
     [data-active-tab="script"]:not([data-layout-profile="tablet-compact"]), [data-active-tab="wristband"]
   ) .workspace-tool-row {

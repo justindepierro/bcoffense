@@ -9298,3 +9298,47 @@ body.shell-phone:has(#playbook.pb-filter-open) :is(.quick-tools, .mobile-primary
     min-height: var(--tap-min);
   }
 }
+
+@media screen and (orientation: portrait) {
+  /* Quick Tools sits above the search row on staff phones. */
+  body.shell-phone.is-staff-mobile-shell.is-portrait-screen #playbook {
+    #statsBar {
+      flex: 1 1 0;
+      min-width: 0;
+      overflow-x: auto;
+      flex-wrap: nowrap;
+    }
+    #statsBar .stat-item--all-active {
+      display: none;
+    }
+    .pb-card {
+      padding: 8px;
+    }
+    .pb-card-play {
+      margin: -9px -8px 4px;
+      padding: 6px 8px;
+    }
+    .pb-card-icons,
+    .pb-card-study-row {
+      display: inline-flex;
+      max-width: 100%;
+      vertical-align: middle;
+      margin-block: 0;
+    }
+    .pb-card-actions--staff {
+      grid-template-columns: repeat(auto-fit, minmax(72px, 1fr));
+      margin: 5px 0 0;
+      gap: 4px;
+      padding-top: 0;
+      border: 0;
+    }
+    .pb-card-action {
+      min-height: var(--tap-min);
+      white-space: normal;
+      overflow-wrap: anywhere;
+    }
+    .pb-card-action .communication-icon {
+      display: none;
+    }
+  }
+}

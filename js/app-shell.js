@@ -1928,6 +1928,7 @@ function _getMobileScriptOrdinal(scriptIndex) {
   return {
     current: ordinal >= 0 ? ordinal + 1 : 0,
     total: playable.length,
+    nextIndex: playable[ordinal + 1],
   };
 }
 
@@ -2178,6 +2179,7 @@ function updateMobileCoachScriptNow() {
   const periodEl = document.getElementById("mobileScriptCoachPeriod");
   const progressEl = document.getElementById("mobileScriptCoachProgress");
   const callEl = document.getElementById("mobileScriptCoachCall");
+  const nextEl = document.getElementById("mobileScriptCoachNext");
   const detailEl = document.getElementById("mobileScriptCoachDetail");
   const assignmentsEl = document.getElementById("mobileScriptCoachAssignments");
 
@@ -2189,6 +2191,7 @@ function updateMobileCoachScriptNow() {
     if (periodEl) periodEl.textContent = "No period";
     if (progressEl) progressEl.textContent = "0 / 0";
     if (callEl) callEl.textContent = "Add plays to start coach mode.";
+    if (nextEl) nextEl.textContent = "";
     if (detailEl) detailEl.textContent = "";
     if (assignmentsEl) assignmentsEl.textContent = "";
     _renderMobileScriptPeriodOptions(-1);
@@ -2203,6 +2206,12 @@ function updateMobileCoachScriptNow() {
   if (periodEl) periodEl.textContent = _getMobileScriptPeriodLabel(currentIndex);
   if (progressEl) progressEl.textContent = `${ordinal.current} / ${ordinal.total}`;
   if (callEl) callEl.textContent = _getMobileScriptCallTitle(play);
+  if (nextEl && !panel.hidden) {
+    const preview = ordinal.nextIndex === undefined
+      ? "End of practice"
+      : "Next · " + _getMobileScriptCallTitle(script[ordinal.nextIndex]);
+    if (nextEl.textContent !== preview) nextEl.textContent = preview;
+  }
   if (detailEl) detailEl.textContent = _getMobileScriptCallDetail(play);
   const assignments = _getMobileScriptAssignments(play);
   if (assignmentsEl) {

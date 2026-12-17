@@ -13,15 +13,15 @@ Use these IDs in changes and verification notes. Check a box when the behavior p
 
 - [x] PH-01 Stop replacing the lock SVG on each render. Verify zero icon mutations over six repeated updates.
 - [x] PH-02 Limit unlock cleanup to controls marked by coach lock. Test late controls, tab changes and controls already disabled before locking.
-- [ ] PH-03 Profile locked mode with a populated script. Limit scans to changed controls only if newly added edits and modal actions remain protected.
+- [x] PH-03 Profile locked mode with a populated script. Limit scans to changed controls only if newly added edits and modal actions remain protected.
 
 ### 2. Get the first task on screen
 
 - [x] PH-04 Empty Practice should show time, health when available and a working Open Library action without zero-count clutter.
-- [ ] PH-05 Compact populated Practice stats. Keep the current and next calls visible in Field mode and distinguish Actions from the lightning shortcut.
-- [ ] PH-06 Call Sheet should show a category at 360 × 640. Group setup, templates and sources while preserving Front, Back, Personnel, undo and Finalize access.
+- [x] PH-05 Compact populated Practice stats. Keep the current and next calls visible in Field mode and distinguish Actions from the lightning shortcut.
+- [x] PH-06 Call Sheet should show a category at 360 × 640. Group setup, templates and sources while preserving Front, Back, Personnel, undo and Finalize access.
 - [ ] PH-07 Jump to a category and return to the same place after editing. Verify both sheet sides and index cards.
-- [ ] PH-08 Fit two complete short play cards at 360 × 640. Keep one results count and full-width action rows with 44 px touch targets. Test long calls.
+- [x] PH-08 Fit two complete short play cards at 360 × 640. Keep one results count and full-width action rows with 44 px touch targets. Test long calls.
 - [ ] PH-09 Keep search and filters accessible. Test opening a play by name and returning to the same query, page and scroll position without interfering with selection.
 
 ### 3. Consistent phone interactions
@@ -50,6 +50,14 @@ Use these IDs in changes and verification notes. Check a box when the behavior p
 - [ ] PH-22 Check repeated tab visits and offscreen diagram loading. Avoid redundant work while keeping edits, role changes, media permissions and offline copies current.
 
 ### Verification log
+
+- PH-03, PH-05, PH-06, PH-08 • SW v2194 • Compared the previous release with the phone layout in local Chromium at 360 × 640 using 300 synthetic plays and a 48-play practice. Each version ran twice, alternating order, with 11 timed switches per tab after warm-up. Median synchronous tab switch through layout, in milliseconds, before → after
+  - Playbook 9.9–10.0 → 9.7–10.0
+  - Practice 12.6–12.9 → 12.1–12.5
+  - Call Sheet 10.0–10.7 → 9.8–10.3
+  - No lock refreshes during 1.2 seconds idle in each run. Keep the active lock scan on content changes to protect new edits, including modal controls. These samples exclude asynchronous work and network time.
+- At 360 × 640 the first Call Sheet category and two complete short Playbook cards fit above navigation. Long calls wrap. Setup & Sources contains templates, Auto-Populate and Finalize. The existing admin Field controls preview the next playable call without extending permissions.
+- Run `cd tests && BCOFFENSE_E2E_LOCAL=1 npm exec -- playwright test phone-workspaces mobile-coach-idle 28-playbook-phone-workflow --project=phone-narrow --project=webkit-iphone`. Offline Chromium returned all seven updated JS and CSS assets from v2194. The session endpoint remained network-only.
 
 - PH-01–04 • SW v2193 • Local Chromium, 360 × 640, 300 synthetic plays, service worker blocked. Playbook main-thread task time over three idle seconds fell from 1,629 ms to 11 ms in one before/after comparison. This measures idle work only. Repeat under comparable load before drawing device or battery conclusions.
 - Run `cd tests && BCOFFENSE_E2E_LOCAL=1 npm exec -- playwright test mobile-coach-idle --project=phone-narrow --project=iphone --project=webkit-iphone` for the lock and Practice checks.
