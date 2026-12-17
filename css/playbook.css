@@ -9342,3 +9342,25 @@ body.shell-phone:has(#playbook.pb-filter-open) :is(.quick-tools, .mobile-primary
     }
   }
 }
+
+/* Match the title band while giving its full width to the presenter. */
+#pbCards button.pb-card-play {
+  display: block;
+  width: calc(100% + 28px);
+  min-height: var(--tap-min);
+  border: 0;
+  border-radius: 0;
+  text-align: left;
+  cursor: pointer;
+}
+
+#pbCards button.pb-card-play:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: -4px;
+}
+
+@media screen and (orientation: portrait) {
+  body.shell-phone.is-staff-mobile-shell #pbCards button.pb-card-play {
+    width: calc(100% + 16px);
+  }
+}

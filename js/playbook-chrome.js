@@ -116,6 +116,7 @@ function toggleColumnMenu() {
 
 // ── Playbook filter drawer ──
 let _pbFilterDrawerOpen = false;
+let _phoneFiltersOnOpen = null;
 
 // Portrait/phone filters are a modal viewport sheet. A coach iPad in
 // landscape, however, has a dedicated right-side workspace rail (see
@@ -218,6 +219,13 @@ function _applyPbFilterDrawerState({ returnFocus = true } = {}) {
     (drawer.contains(document.activeElement) || backdrop === document.activeElement)) {
     btn?.focus({ preventScroll: true });
   }
+  // Closing unchanged filters should leave a coach at the same play.
+  const staffPhone = document.body.classList.contains("shell-phone") &&
+    document.body.classList.contains("is-staff-mobile-shell");
+  const changed = staffPhone && !_pbFilterDrawerOpen && _phoneFiltersOnOpen !== null &&
+    _phoneFiltersOnOpen !== JSON.stringify(_captureFilterState());
+  _phoneFiltersOnOpen = staffPhone && _pbFilterDrawerOpen
+    ? JSON.stringify(_captureFilterState()) : null;
   panel.classList.toggle("pb-filter-open", _pbFilterDrawerOpen);
   drawer.toggleAttribute("inert", !_pbFilterDrawerOpen);
   drawer.setAttribute("aria-hidden", _pbFilterDrawerOpen ? "false" : "true");
@@ -227,6 +235,13 @@ function _applyPbFilterDrawerState({ returnFocus = true } = {}) {
   }
   syncPlaybookFilterTrigger(btn);
   _syncPbFilterDrawerLayer(drawer, _pbFilterDrawerOpen, { returnFocus });
+  if (changed) {
+    if (currentPage !== 0) {
+      currentPage = 0;
+      requestRenderPlaybook();
+    }
+    revealPhonePlaybookResults();
+  }
   if (_pbFilterDrawerOpen) {
     requestAnimationFrame(() => {
       const activeLayer = getActiveLayerState();

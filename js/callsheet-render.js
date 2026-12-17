@@ -805,6 +805,38 @@ function shouldRenderCallSheetPhoneCards() {
   return Boolean(document.body?.classList.contains("shell-phone"));
 }
 
+// Reuse render order rather than scanning every play in the new grid.
+// Index Card situations may share a category, so jump by position.
+function updateCallSheetPhoneJump(categories, card) {
+  const select = document.getElementById("csPhoneJump");
+  if (!select) return;
+  const labels = card
+    ? (card[_csIndexSide] || []).map(bucket => bucket.label)
+    : categories.map(getCategoryDisplayName);
+  const wrap = select.parentElement;
+  if (wrap.hidden !== !labels.length) wrap.hidden = !labels.length;
+  if (!labels.length) return;
+  const options = select.options;
+  if (options.length === labels.length + 1 &&
+      labels.every((label, i) => options[i + 1].textContent === label)) return;
+  select.replaceChildren(new Option("Jump to situation…", ""),
+    ...labels.map((label, i) => new Option(label, String(i))));
+}
+
+function jumpToCallSheetSituation(event) {
+  const select = event.target;
+  if (!select.value || !shouldRenderCallSheetPhoneCards()) return;
+  const targets = document.querySelectorAll(
+    "#callSheetGrid .cs-mobile-situation-card, #callSheetGrid .cs-index-card--editor .cs-index-bucket",
+  );
+  const target = targets[Number(select.value)];
+  select.value = "";
+  if (!target) return;
+  target.tabIndex = -1;
+  target.focus({ preventScroll: true });
+  scrollElementWithinPanel(target, { block: "start", behavior: "auto" });
+}
+
 /**
  * Render the call sheet
  */
@@ -882,8 +914,21 @@ function renderCallSheet() {
     html += '</div>';
   }
 
-  // Insert into grid container
+  // Rebuilding the editor replaces its nested scrollport. Only carry the
+  // offset across edits of this same card side, never a card or side switch.
+  const phoneCard = usePhoneCards && isIndexCards ? _csActiveCard() : null;
+  const cardKey = phoneCard ? JSON.stringify([phoneCard.id, _csIndexSide]) : "";
+  const offset = cardKey && container.dataset.phoneCardKey === cardKey
+    ? container.querySelector(".cs-index-card--editor .cs-index-grid")?.scrollTop
+    : 0;
   container.innerHTML = html;
+  if (cardKey) container.dataset.phoneCardKey = cardKey;
+  else delete container.dataset.phoneCardKey;
+  if (offset) {
+    const grid = container.querySelector(".cs-index-card--editor .cs-index-grid");
+    if (grid) grid.scrollTop = offset;
+  }
+  if (usePhoneCards) updateCallSheetPhoneJump(isIndexCards ? [] : categories, phoneCard);
   applyCallSheetSidelineGrid(container);
 
   // Update page toggle buttons

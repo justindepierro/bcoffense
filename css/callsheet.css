@@ -6657,3 +6657,20 @@ body[data-active-tab="callsheet"] .gp-drawer-tab.gp-drawer-toggle-active {
     }
   }
 }
+
+.cs-phone-jump {
+  display: none;
+}
+
+@media screen {
+  body.shell-phone #callsheet:not(.cs-sideline-mode) .cs-phone-jump:not([hidden]) {
+    display: block;
+    padding-bottom: var(--space-xs);
+  }
+
+  #csPhoneJump {
+    width: 100%;
+    min-height: var(--tap-min);
+    font-size: 16px;
+  }
+}

@@ -20,9 +20,9 @@ Use these IDs in changes and verification notes. Check a box when the behavior p
 - [x] PH-04 Empty Practice should show time, health when available and a working Open Library action without zero-count clutter.
 - [x] PH-05 Compact populated Practice stats. Keep the current and next calls visible in Field mode and distinguish Actions from the lightning shortcut.
 - [x] PH-06 Call Sheet should show a category at 360 × 640. Group setup, templates and sources while preserving Front, Back, Personnel, undo and Finalize access.
-- [ ] PH-07 Jump to a category and return to the same place after editing. Verify both sheet sides and index cards.
+- [x] PH-07 Jump to a category and return to the same place after editing. Verify both sheet sides and index cards.
 - [x] PH-08 Fit two complete short play cards at 360 × 640. Keep one results count and full-width action rows with 44 px touch targets. Test long calls.
-- [ ] PH-09 Keep search and filters accessible. Test opening a play by name and returning to the same query, page and scroll position without interfering with selection.
+- [x] PH-09 Keep search and filters accessible. Test opening a play by name and returning to the same query, page and scroll position without interfering with selection.
 
 ### 3. Consistent phone interactions
 
@@ -50,6 +50,10 @@ Use these IDs in changes and verification notes. Check a box when the behavior p
 - [ ] PH-22 Check repeated tab visits and offscreen diagram loading. Avoid redundant work while keeping edits, role changes, media permissions and offline copies current.
 
 ### Verification log
+
+- PH-07 and PH-09 • SW v2195 • Staff portrait phones keep the situation picker or Playbook controls at the top while scrolling. Tapping the call title presents it. Tapping the card body still selects it. Changed filters and new queries return to page one. Closing unchanged filters or the presenter preserves position.
+- The 360 × 640 phone tests cover edits on both sheet pages, 30 situations per Index Card side, a second card, 140 plays, a page-two presentation and changes to a search and formation filter. The focused Chromium and WebKit run passed 37 tests with one Chromium-only case skipped in WebKit. All nine changed scripts and styles loaded offline. The session endpoint remained network-only.
+- Repeated the v2194 timing procedure below against v2195. Playbook medians were 8.8–9.4 ms before and 9.0 ms after. Call Sheet medians were 8.8–9.3 ms before and 8.9–9.1 ms after. These are local emulation results.
 
 - PH-03, PH-05, PH-06, PH-08 • SW v2194 • Compared the previous release with the phone layout in local Chromium at 360 × 640 using 300 synthetic plays and a 48-play practice. Each version ran twice, alternating order, with 11 timed switches per tab after warm-up. Median synchronous tab switch through layout, in milliseconds, before → after
   - Playbook 9.9–10.0 → 9.7–10.0

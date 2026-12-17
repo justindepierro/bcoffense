@@ -133,6 +133,8 @@ function renderPlaybook() {
       typeof getCurrentAuthUser === "function" ? getCurrentAuthUser() : null;
     const isStudyPortal = currentUser?.role === "player" ||
       (currentUser?.role === "coach" && currentUser?.managedCoach === true);
+    const presentTitle = !isStudyPortal && document.body.classList.contains("shell-phone");
+    const titleTag = presentTitle ? "button" : "div";
     const isReadOnlyViewer = Boolean(
       currentUser &&
       !(typeof isAdminUser === "function" ? isAdminUser() : false),
@@ -496,11 +498,14 @@ function renderPlaybook() {
         const cardTitleText = (cardTitleCall || [play.formation, play.protection, play.play].filter(Boolean).join(" ")).replace(/<[^>]*>/g, "");
         // Long calls step the title down one more size so they still fit the card band.
         const cardTitleClass = cardTitleText.length > 28 ? " pb-card-play--long" : "";
+        const titleAttrs = presentTitle
+          ? ` type="button" data-action="openPlaybookPresentation" data-arg="${idx}" title="Present this play"`
+          : "";
         return `
           <div class="pb-card${wbClass}${gpClass}${hiddenClass}"${playTypeAttr} data-action="selectPlaybookRow" data-idx="${idx}" data-arg="${idx}"
                tabindex="0" role="button"
                aria-label="${escapeHtml(play.formation)} ${escapeHtml(play.play)}">
-            <div class="pb-card-play${isStudyPortal ? " pb-card-play--study" : ""}${cardTitleClass}">${personnelEmoji ? `<span class="pb-card-personnel" aria-hidden="true">${personnelEmoji}</span> ` : ""}${cardTitleCall || `${highlight(play.formation)} ${highlight(play.protection || "")} ${highlight(play.play)}`}</div>
+            <${titleTag}${titleAttrs} class="pb-card-play${isStudyPortal ? " pb-card-play--study" : ""}${cardTitleClass}">${personnelEmoji ? `<span class="pb-card-personnel" aria-hidden="true">${personnelEmoji}</span> ` : ""}${cardTitleCall || `${highlight(play.formation)} ${highlight(play.protection || "")} ${highlight(play.play)}`}</${titleTag}>
             ${playerCardMedia}
             <div class="pb-card-icons">${gpCardToggle}${item.installBadge}${item.relationBadge}${cardJv}${cardWbFlag}${_renderPlaybookMediaBadges(item)}${item.picturePill}</div>
             ${isStudyPortal ? `<div class="pb-card-sub">${playerCardSub}</div>` : ""}

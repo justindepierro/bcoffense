@@ -1140,6 +1140,11 @@ document.addEventListener("DOMContentLoaded", () => {
     const input = document.getElementById(id);
     if (!input) return;
     input.addEventListener("keydown", (e) => {
+      if (id === "searchPlay" && e.key === "Enter" && !e.isComposing &&
+          document.body.classList.contains("shell-phone")) {
+        e.preventDefault();
+        input.blur();
+      }
       if (e.key === "Escape" && input.value) {
         e.preventDefault();
         input.value = "";

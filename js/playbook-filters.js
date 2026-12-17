@@ -109,6 +109,7 @@ function isPlayOnHighlightedWristband(play) {
 const _debouncedFilterPlays = debounce(() => {
   currentPage = 0;
   filterPlays();
+  revealPhonePlaybookResults();
 }, 150);
 
 function debouncedFilterPlays() {
@@ -587,6 +588,7 @@ function clearPbSearch() {
   if (clearBtn) clearBtn.classList.add("hidden");
   currentPage = 0;
   filterPlays();
+  revealPhonePlaybookResults();
   input?.focus({ preventScroll: true });
 }
 

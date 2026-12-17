@@ -2169,3 +2169,25 @@ body.shell-tablet .player-notify-btn {
     gap: 6px;
   }
 }
+
+/* The document owns phone scrolling. An auto-overflow body would anchor
+   sticky controls to the full document height instead of the viewport. */
+@media screen and (orientation: portrait) {
+  body.shell-phone.is-staff-mobile-shell:is([data-active-tab="playbook"], [data-active-tab="callsheet"]):not(.play-presentation-open, .app-layer-locked) {
+    overflow-x: clip;
+    overflow-y: visible;
+
+    .app-header {
+      position: relative;
+    }
+
+    #playbook .pb-controls,
+    #callsheet .cs-phone-jump {
+      position: sticky;
+      top: 0;
+      z-index: var(--z-sticky);
+      background: var(--color-surface);
+      padding-top: var(--safe-area-top, 0px);
+    }
+  }
+}

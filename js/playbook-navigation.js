@@ -25,11 +25,27 @@ function _renderPagination(totalPages, totalFiltered) {
   }
 }
 
+// Only explicit searches and page changes should return to the first
+// result. Background media refreshes must leave the reader in place.
+function revealPhonePlaybookResults() {
+  const body = document.body;
+  if (body.dataset.activeTab !== "playbook" || !body.classList.contains("shell-phone") ||
+      !body.classList.contains("is-staff-mobile-shell") || !window.scrollY) return;
+  requestAnimationFrame(() => {
+    if (body.dataset.activeTab !== "playbook" || hasBlockingAppLayer()) return;
+    const results = document.querySelector("#playbook .pb-meta-bar");
+    if (results?.getBoundingClientRect().top < 0) {
+      scrollElementWithinPanel(results, { block: "start", behavior: "auto" });
+    }
+  });
+}
+
 function pbPagePrev() {
   if (currentPage > 0) {
     currentPage--;
     selectedRowIndex = -1;
     requestRenderPlaybook();
+    revealPhonePlaybookResults();
   }
 }
 
@@ -39,6 +55,7 @@ function pbPageNext() {
     currentPage++;
     selectedRowIndex = -1;
     requestRenderPlaybook();
+    revealPhonePlaybookResults();
   }
 }
 
