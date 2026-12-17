@@ -226,7 +226,29 @@
     const openWrap = document.querySelector(".tool-menu-wrap[data-anchored].open, .more-tools-wrap[data-anchored].open");
     if (!openWrap) return;
     const menu = _getMenu(openWrap);
-    if (!menu || menu.hasAttribute("data-keep-open")) return;
+    if (!menu) return;
+    if (menu.hasAttribute("data-keep-open")) {
+      // The group lives at the end of body while open. WebKit may skip
+      // checkboxes during native Tab navigation, so follow the visible
+      // controls in order and exit through the original toolbar.
+      if (e.key !== "Tab" || e.defaultPrevented || !menu.contains(e.target)) return;
+      const visible = el => el.getClientRects().length && getComputedStyle(el).visibility === "visible";
+      const controls = getLayerFocusableElements(menu).filter(visible);
+      const index = controls.indexOf(e.target);
+      if (index < 0) return;
+      const next = controls[index + (e.shiftKey ? -1 : 1)];
+      if (next) {
+        e.preventDefault();
+        next.focus();
+        return;
+      }
+      const after = !e.shiftKey && getLayerFocusableElements(openWrap.parentElement)
+        .find(el => !openWrap.contains(el) && (openWrap.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING) && visible(el));
+      if (e.shiftKey || after) e.preventDefault();
+      closeAnchoredMenu(openWrap, { returnFocus: !after });
+      if (after) focusLayerElement(after);
+      return;
+    }
 
     // Don't intercept if typing in a field inside the menu
     if (e.target.matches("input, textarea, select")) return;

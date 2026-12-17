@@ -3883,7 +3883,41 @@ kbd {
 }
 .cloud-sync-body {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-sm);
+}
+/* These actions follow the warning inside the scroller. Only the dialog
+   footer should remain pinned when space is tight. */
+.cloud-sync-modal .cloud-sync-ledger .cloud-sync-actions {
+  position: static;
+  padding: 0;
+  box-shadow: none;
+}
+.cloud-sync-tools .cloud-sync-actions .btn {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  padding-inline: 8px;
+}
+.cloud-sync-ledger > summary {
+  cursor: pointer;
+  min-height: 30px;
+}
+@media (max-height: 430px) {
+  .cloud-sync-modal > .custom-modal-header {
+    padding-block: 2px;
+  }
+  .cloud-sync-modal > .custom-modal-actions {
+    padding-block: 4px max(4px, env(safe-area-inset-bottom));
+  }
+  .cloud-sync-tools .cloud-sync-actions .btn {
+    padding-block: 4px;
+  }
+}
+@media (pointer: coarse), (max-width: 640px) {
+  .cloud-sync-ledger > summary {
+    min-height: 44px;
+    padding-block: 10px;
+  }
 }
 .cloud-sync-flow-grid {
   display: grid;
@@ -6727,7 +6761,7 @@ body > .header-overflow-menu {
   transition: background var(--transition-fast);
 }
 
-@media (max-width: 640px), (pointer: coarse) and (max-width: 820px) {
+@media (max-width: 640px), (pointer: coarse) {
   .tool-menu {
     white-space: normal;
   }

@@ -6051,9 +6051,7 @@
     }
     const existing = document.getElementById("cloudSyncOverlay");
     if (existing) return;
-    const menu = trigger?.closest?.(".tool-menu");
-    const wrap = menu?._anchoredWrap || menu?.closest(".tool-menu-wrap");
-    const returnFocus = wrap?.querySelector('[data-action="toggleParentOpen"]') || trigger;
+    const returnFocus = getBackupControlReturnFocus(trigger);
 
     const settings = getCloudSyncSettings();
     const canPush = userCanPushCloudBackup();
@@ -6085,14 +6083,28 @@
             <div class="cloud-sync-flow-card"><span>This device is behind?</span><strong>Recover this device</strong><small>Replace this device with the latest published team workspace.</small><button type="button" class="btn btn-secondary custom-modal-btn" data-action="pullCloudBackup" data-cloud-sync-action="pull">Recover this device</button></div>
             <div class="cloud-sync-flow-card"><span>A recovery went wrong?</span><strong>Undo a device recovery</strong><small>Return this device to its protected pre-recovery snapshot.</small><button type="button" class="btn btn-secondary custom-modal-btn" data-action="openStagedRestoreHistory">Undo recovery</button></div>
           </section>
-          <details class="cloud-sync-ledger"><summary>Advanced administrator tools</summary><p class="cloud-sync-warning">These tools can republish data or rebuild the player release. Use them only when you are deliberately repairing the workspace.</p><div class="custom-modal-actions cloud-sync-actions"><button type="button" class="btn btn-secondary custom-modal-btn" data-action="testCloudSyncConnection" data-cloud-sync-action="test">Check connection</button>${canPush ? '<button type="button" class="btn btn-secondary custom-modal-btn" data-action="rebuildPlayerRelease" data-cloud-sync-action="rebuild-release">Rebuild player release</button><button type="button" class="btn btn-primary custom-modal-btn" data-action="pushCloudBackup" data-cloud-sync-action="push" data-auth-admin-only="true">Republish local workspace</button>' : ""}</div></details>
-        </div>
-          <div class="custom-modal-actions cloud-sync-actions">
-          <button type="button" class="btn custom-modal-btn custom-modal-cancel" data-action="closeCloudSyncModal">Close</button>
           <span class="cloud-sync-meta">Cloud Index Card history recovery is temporarily paused to protect newer work. Saved cards remain in the Index Card Library.</span>
+          <details class="cloud-sync-ledger">
+            <summary>Advanced administrator tools</summary>
+            <div class="cloud-sync-tools">
+              <p class="cloud-sync-warning">These tools can republish data or rebuild the player release. Use them only when you are deliberately repairing the workspace.</p>
+              <div class="custom-modal-actions cloud-sync-actions">
+                <button type="button" class="btn btn-secondary custom-modal-btn" data-action="testCloudSyncConnection" data-cloud-sync-action="test">Check connection</button>
+                ${canPush ? '<button type="button" class="btn btn-secondary custom-modal-btn" data-action="rebuildPlayerRelease" data-cloud-sync-action="rebuild-release">Rebuild player release</button><button type="button" class="btn btn-primary custom-modal-btn" data-action="pushCloudBackup" data-cloud-sync-action="push" data-auth-admin-only="true">Republish local workspace</button>' : ""}
+              </div>
+            </div>
+          </details>
+        </div>
+        <div class="custom-modal-actions cloud-sync-actions">
+          <button type="button" class="btn custom-modal-btn custom-modal-cancel" data-action="closeCloudSyncModal">Close</button>
         </div>
       </div>
     `;
+    const tools = overlay.querySelector(".cloud-sync-ledger");
+    tools.addEventListener("toggle", () => {
+      if (!tools.open) return;
+      revealFilterControls(tools.querySelector("summary"), tools.querySelector(".cloud-sync-tools"), Infinity);
+    });
     document.body.appendChild(overlay);
     openLayer(overlay, {
       exclusive: false,

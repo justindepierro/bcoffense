@@ -115,6 +115,23 @@ test("Columns stays open for checkboxes, yields focus on click-away, and restore
   await expect(trigger).toBeFocused();
 });
 
+test("Tab leaves Columns in toolbar order in both directions", async ({ page }) => {
+  await goToTab(page, "playbook");
+  const trigger = columns(page);
+  const menu = columnMenu(page);
+  await trigger.press("Enter");
+  await page.keyboard.press("Tab");
+  await expect(menu.getByRole("checkbox", { name: "Type", exact: true })).toBeFocused();
+  await page.keyboard.press("Shift+Tab");
+  await page.keyboard.press("Shift+Tab");
+  await expect(menu).toBeHidden();
+  await expect(trigger).toBeFocused();
+  await trigger.press("Enter");
+  await menu.getByRole("button", { name: "Reset Columns" }).press("Tab");
+  await expect(menu).toBeHidden();
+  await expect(page.getByRole("button", { name: "Open analytics reports menu" })).toBeFocused();
+});
+
 test("The header overflow remains inside a short viewport and scrolls without the workbench", async ({ page }, info) => {
   await goToTab(page, "playbook");
   await page.setViewportSize({ width: 590, height: 310 });
