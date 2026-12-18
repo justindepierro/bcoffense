@@ -208,6 +208,8 @@ window.addEventListener("load", () => {
 // This avoids iOS URL-bar jumps and keeps the tab rail attached to the header.
 // Visual viewport scroll fires constantly while mobile browser chrome animates;
 // don't rewrite layout-critical vars on every one of those events.
+// The initial shell sync clears the editing selection before coach tools load.
+let _mobileEditingCall = null;
 let _mobileShellFrame = 0;
 let _mobileShellScrollTimer = 0;
 let _mobileShellLastStateKey = "";
@@ -2041,6 +2043,13 @@ function syncMobileScriptEditMode() {
   const button = document.getElementById("mobileScriptEditToggle");
   if (!body || !button) return;
   const isEditing = body.classList.contains("mobile-script-editing");
+  // A phone edit session can temporarily reveal Build without changing
+  // the saved Field/Run preference. Leaving the tab also ends the session.
+  if (!isEditing) _mobileEditingCall = null;
+  if (!isEditing && button.dataset.restoreScriptView) {
+    delete button.dataset.restoreScriptView;
+    applyScriptControlsMode();
+  }
   button.textContent = isEditing ? "Run Mode" : "Edit Sheet";
   button.setAttribute("aria-pressed", isEditing ? "true" : "false");
   button.title = isEditing
@@ -2069,7 +2078,17 @@ function toggleMobileScriptEditMode() {
   const body = document.body;
   if (!body) return;
   const nextEditing = !body.classList.contains("mobile-script-editing");
+  if (nextEditing && body.classList.contains("is-staff-mobile-shell") &&
+      ["field", "run"].includes(document.getElementById("script")?.dataset.controlsMode)) {
+    document.getElementById("mobileScriptEditToggle").dataset.restoreScriptView = "true";
+    applyScriptControlsMode("basic");
+  }
   setMobileScriptEditMode(nextEditing, { focusCurrent: !nextEditing });
+  if (nextEditing) requestAnimationFrame(() => {
+    if (body.classList.contains("mobile-script-editing") && body.dataset.activeTab === "script") {
+      _focusMobileCoachScriptRow();
+    }
+  });
 }
 
 function _setMobileScriptCoachControlsDisabled(disabled) {
@@ -2173,8 +2192,17 @@ function updateMobileCoachScriptNow() {
   const panel = document.getElementById("mobileScriptCoachNow");
   if (!panel) return;
 
+  // Reorders keep row objects intact, even when two calls have the same name.
+  // Explicit Next/Prev commands change the index and take precedence.
+  const editing = document.body.classList.contains("mobile-script-editing");
+  if (editing && _mobileEditingCall && _mobileEditingCall.index === _mobileCoachScriptIndex) {
+    const moved = script.indexOf(_mobileEditingCall.row);
+    if (moved >= 0) _mobileCoachScriptIndex = moved;
+  }
   const currentIndex = _normalizeMobileCoachScriptIndex();
   _mobileCoachScriptIndex = currentIndex;
+  _mobileEditingCall = editing && currentIndex !== null
+    ? { index: currentIndex, row: script[currentIndex] } : null;
 
   const periodEl = document.getElementById("mobileScriptCoachPeriod");
   const progressEl = document.getElementById("mobileScriptCoachProgress");

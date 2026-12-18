@@ -9338,7 +9338,7 @@ body.shell-phone:has(#playbook.pb-filter-open) :is(.quick-tools, .mobile-primary
       margin-block: 0;
     }
     .pb-card-actions--staff {
-      grid-template-columns: repeat(auto-fit, minmax(72px, 1fr));
+      grid-template-columns: repeat(auto-fit, minmax(48px, 1fr));
       margin: 5px 0 0;
       gap: 4px;
       padding-top: 0;
@@ -9349,8 +9349,22 @@ body.shell-phone:has(#playbook.pb-filter-open) :is(.quick-tools, .mobile-primary
       white-space: normal;
       overflow-wrap: anywhere;
     }
+    .pb-card-actions--staff:has(> :nth-child(6)) {
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+    .pb-card-actions--staff .pb-card-action {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 3px;
+      padding: 3px 1px;
+      line-height: 1.1;
+    }
     .pb-card-action .communication-icon {
-      display: none;
+      flex: none;
+      width: 16px;
+      height: 16px;
     }
   }
 }

@@ -520,3 +520,70 @@ test("bulk add renders the library once and keeps batch cell selection separate 
   await page.evaluate(() => toggleWbSelectionMode());
   await expect(first).toHaveAttribute("aria-selected", "false");
 });
+
+test("phone navigation and five coach actions fit across narrow screens", async ({ page }, info) => {
+  await goToTab(page, "playbook");
+  await page.evaluate(() => {
+    plays.forEach((play, i) => { play.mediaId = "play:" + i; });
+    window.canPublishTeamStream = () => true;
+    invalidatePlaybookRuntimeIndex();
+    invalidateFilterCache();
+    filterPlays();
+  });
+  const nav = page.locator("#mobilePrimaryNav");
+  const actions = page.locator("#pbCards .pb-card-actions--staff").first().locator("button");
+  await expect(actions).toHaveCount(5);
+  for (const width of [320, 360, 390, 440]) {
+    await page.setViewportSize({ width, height: 640 });
+    for (const group of [nav.locator("button:visible"), actions]) {
+      await expect.poll(() => group.evaluateAll(buttons => buttons.length >= 5 && buttons.every(button => {
+        const box = button.getBoundingClientRect();
+        return box.width >= 44 && box.height >= 44 && box.left >= 0 && box.right <= innerWidth &&
+          button.scrollWidth <= button.clientWidth && box.top === buttons[0].getBoundingClientRect().top;
+      }))).toBe(true);
+    }
+    if (width === 360) {
+      await aboveNavigation(page, page.locator("#pbCards .pb-card").nth(1));
+      await page.screenshot({path: info.outputPath("coach-cards.png"), scale: "css", animations: "disabled"});
+    }
+  }
+  await nav.getByRole("button", { name: "Practice" }).tap();
+  await expect(nav.locator('[aria-current="page"]')).toHaveText("Practice");
+  await nav.getByRole("button", { name: "Plays" }).tap();
+  await expect(nav.locator('[aria-current="page"]')).toHaveText("Plays");
+});
+
+test("Edit Sheet opens the current call, supports touch selection and moves, then returns to Field", async ({ page }, info) => {
+  await goToTab(page, "script");
+  await page.evaluate(async () => {
+    for (let i = 0; i < 8; i++) await addToScript(i % 2, 0);
+    window.scrollTo(0, 0);
+  });
+  await page.locator('#script [data-surface="field"]').tap();
+  await page.locator('#mobileScriptCoachNow [data-action="coachNextScriptCall"]').tap();
+  const edit = page.locator("#mobileScriptEditToggle");
+  await edit.tap();
+  await expect(page.locator("#script")).toHaveAttribute("data-controls-mode", "basic");
+  const row = page.locator("#scriptPlays .script-item:has(.script-select-tools)").nth(1);
+  await expect(row).toContainText("Four Verts");
+  await aboveNavigation(page, row);
+  for (const width of [320, 360]) {
+    await page.setViewportSize({ width, height: 640 });
+    await assertNoHorizontalOverflow(page);
+    for (const selector of [".script-select-target", ".script-move-menu-btn", ".script-disc-badge"]) {
+      const box = await row.locator(selector).boundingBox();
+      expect(box.width).toBeGreaterThanOrEqual(44);
+      expect(box.height).toBeGreaterThanOrEqual(44);
+    }
+  }
+  await row.locator(".script-select-target").tap({ position: { x: 4, y: 4 } });
+  await expect(row.locator(".bulk-select-cb")).toBeChecked();
+  await row.locator(".script-move-menu-btn").tap();
+  await page.locator(".script-move-menu button").filter({ hasText: /Move .* up$/ }).tap();
+  await expect(row).toContainText("Buck Sweep");
+  await expect(page.locator("#mobileScriptCoachCall")).toContainText("Four Verts");
+  await page.locator("#scriptPlays .ph-label-input").first().scrollIntoViewIfNeeded();
+  await page.screenshot({path: info.outputPath("practice-edit.png"), scale: "css", animations: "disabled"});
+  await edit.tap();
+  await expect(page.locator("#script")).toHaveAttribute("data-controls-mode", "field");
+});

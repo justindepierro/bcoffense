@@ -53,7 +53,17 @@ Use these IDs in changes and verification notes. Check a box when the behavior p
 
 - [x] PH-23 Put Review options on a separate line and keep the sync status clear of recovery controls. Show counts before and after, mark lower totals in words and list every changed field.
 
+### 8. Playbook cards, Practice editing and navigation
+
+- [x] PH-24 Keep the five common coach actions together at 320–440 px. Give each an icon, label and at least 44 px of touch area. Allow two rows when Readiness adds a sixth action.
+- [x] PH-25 Open Edit Sheet at the current call, make selection, movement and discussion independently tappable and keep the current call through a move. Restore the saved view when leaving editing.
+- [x] PH-26 Align phone navigation icons and labels over an opaque background. Keep the full Bulletin Board accessible name.
+
 ### Verification log
+
+#### PH-24 through PH-26 • SW v2208
+
+The phone workspace tests use a coach with five Playbook actions at 320, 360, 390 and 440 px. The Practice fixture repeats two calls across eight rows, selects from the edge of a label, moves the second call up and verifies the current call and Field view. The original checkbox measured 16 × 16 px, Move measured 22 × 44 px and Discussion measured 26 × 16 px. Each touch area now measures at least 44 × 44 px. This is browser emulation.
 
 #### PH-23 • SW v2207
 

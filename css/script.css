@@ -9703,6 +9703,96 @@ body.shell-phone.is-staff-mobile-shell #script .script-list:has(.script-library-
   }
 }
 
+.script-select-target { display: contents; }
+
+@media screen and (max-width: 560px) {
+  body.shell-phone.is-staff-mobile-shell #script .script-item :is(.script-disc-badge, .script-pb-chip) {
+    min-width: var(--tap-min);
+    min-height: var(--tap-min);
+    justify-content: center;
+    border: 1px solid var(--color-border-light);
+    border-radius: var(--radius-md);
+  }
+
+  body.shell-phone.is-staff-mobile-shell #script .script-item .play-call .call-meta {
+    gap: 3px;
+    padding: 2px 4px;
+    letter-spacing: normal;
+  }
+  body.shell-phone.is-staff-mobile-shell #script .script-disc-badge {
+    margin-left: auto;
+  }
+  body.shell-phone.is-staff-mobile-shell.mobile-script-editing #script {
+    .period-header-wrapper .period-header {
+      padding: 8px;
+      gap: 6px;
+    }
+    .period-header .ph-top { margin: 0; }
+    .period-header .ph-main:not(:has(details[open])) {
+      display: grid;
+      grid-template-columns: repeat(3, var(--tap-min)) minmax(0, 1fr);
+      align-items: center;
+      gap: 4px;
+      .ph-left { display: contents; }
+      .ph-right { grid-column: 4; grid-row: 1; min-width: 0; }
+      .ph-label-input { grid-column: 1 / 4; width: 100%; min-width: 0; }
+      .ph-meta-span { grid-column: 1 / 4; }
+      .ph-minutes-input { justify-self: end; width: 100%; max-width: 80px; }
+      .ph-ratio-bar { width: 100%; }
+    }
+    .script-item:is(.script-item--detail, .script-item--compact) {
+      grid-template-columns: var(--tap-min) minmax(0, 1fr);
+      gap: 6px;
+      padding: 5px;
+    }
+    .script-item .script-select-tools {
+      flex-direction: column;
+      align-items: center;
+      gap: 2px;
+      padding: 0;
+    }
+    .script-select-target, .script-item .script-move-menu-btn {
+      display: grid;
+      place-items: center;
+      width: var(--tap-min);
+      min-height: var(--tap-min);
+      flex: none;
+      margin: 0;
+      border-radius: var(--radius-md);
+    }
+    .script-select-target:has(:checked) {
+      background: var(--color-primary-light);
+    }
+    .script-item .bulk-select-cb { width: 20px; height: 20px; }
+    .script-item .script-move-menu-btn .communication-icon { width: 18px; height: 18px; }
+    .script-section-head .period-buttons {
+      width: 100%;
+      max-width: none;
+      margin: 0;
+      gap: 6px;
+    }
+    .period-buttons .btn {
+      flex: 1 1 0;
+      min-width: 0;
+      padding-inline: 4px;
+      white-space: normal;
+    }
+    .period-template-quickpick { flex: 1 1 100%; order: 1; }
+    .script-toolbar .script-toolbar-center {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto var(--tap-min);
+      gap: 6px;
+    }
+    .script-toolbar-center :is(.btn, .toolbar-sort-select) {
+      padding-inline: 6px;
+      width: 100%;
+      min-width: 0;
+      min-height: var(--tap-min);
+    }
+    .script-sort-status { grid-column: 1 / -1; }
+  }
+}
+
 /* T-009 P1 — Script secondary editor touch targets.
    The coach tablet keeps the worksheet dense, but these controls open a
    separate decision or mutate the active period. Give them independent 44px

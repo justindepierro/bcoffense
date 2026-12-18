@@ -785,7 +785,7 @@ function renderScriptPlayRow(play, index, playNumber, renderContext, profile = n
   return `
     <div class="${itemClasses}" draggable="true" data-drag="scriptStart" data-idx="${index}" role="group" aria-label="Draggable play ${playNumber}: ${escapeHtml(playLabel)}">
       <div class="script-select-tools">
-        <input type="checkbox" class="bulk-select-cb" data-index="${index}" ${isSelected ? "checked" : ""} data-field="bulkSelect" data-idx="${index}" title="Select for bulk edit" aria-label="Select play ${playNumber} for bulk edit">
+        <label class="script-select-target"><input type="checkbox" class="bulk-select-cb" data-index="${index}" ${isSelected ? "checked" : ""} data-field="bulkSelect" data-idx="${index}" title="Select for bulk edit" aria-label="Select play ${playNumber} for bulk edit"></label>
         <button type="button" class="script-move-menu-btn" data-action="openScriptMoveMenu" data-idx="${index}" title="Move options" aria-label="Open move options for ${escapeHtml(playLabel)}">${communicationIcon("arrows-sort")}</button>
       </div>
       <div class="play-num" aria-hidden="true"><span class="play-num-badge">${playNumber}</span>${wbBadge}</div>
