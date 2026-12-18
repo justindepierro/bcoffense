@@ -1296,7 +1296,7 @@ test.describe("Player mobile experience", () => {
     })).toBe(true);
     const playbookFilters = page.locator("#pbFilterToggleBtn");
     await expect(playbookFilters).toBeVisible();
-    await expect(page.getByRole("button", { name: /Present Showing/i })).toBeVisible();
+    await expect(page.getByRole("button", { name: /View Plays/i })).toBeVisible();
     await expect(page.getByRole("button", { name: /^Diagrams$/i })).toBeVisible();
     await expect(page.getByRole("button", { name: /^Coach Notes$/i })).toBeVisible();
     await expect(page.locator(".pb-card-media--diagram").first()).toBeVisible();

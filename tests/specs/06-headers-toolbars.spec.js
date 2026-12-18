@@ -148,7 +148,10 @@ async function assertAppChromeTopLayer(page) {
     // rail is the navigation surface that must stay above panel content.
     const rail = document.getElementById("ipadRail");
     const railVisible = Boolean(rail && getComputedStyle(rail).display !== "none" && rail.getBoundingClientRect().width > 0);
-    const tabs = railVisible ? rail : document.querySelector("#mainApp .tabs");
+    const mobileNav = document.getElementById("mobilePrimaryNav");
+    const tabs = mobileNav?.getClientRects().length
+      ? mobileNav
+      : railVisible ? rail : document.querySelector("#mainApp .tabs");
     const topAtCenter = (element) => {
       if (!element) return null;
       const rect = element.getBoundingClientRect();
@@ -906,15 +909,19 @@ test.describe("Header and toolbar contract", () => {
     await seedTinyPlaybook(page);
     await goToTab(page, "playbook");
 
-    await expect(page.getByRole("button", { name: /^Filters$/i })).toBeVisible();
-    await expect(page.getByRole("button", { name: /Present Showing/i })).toBeVisible();
+    const filters = page.getByRole("button", {
+      name: await page.locator("body.shell-phone").count() ? "Filter the playbook" : "Filters",
+      exact: true,
+    });
+    await expect(filters).toBeVisible();
+    await expect(page.getByRole("button", { name: /View Plays/i })).toBeVisible();
     await expect(page.locator(".pb-player-summary__filter-pill", { hasText: "Game Plan" })).toBeVisible();
     await expect(page.getByRole("button", { name: /Add Play/i })).toHaveCount(0);
     await expect(page.locator(".quick-tools-add")).toBeHidden();
     await expect(page.getByRole("button", { name: /Data/i })).toHaveCount(0);
     await assertAppChromeTopLayer(page);
 
-    await page.getByRole("button", { name: /^Filters$/i }).click();
+    await filters.click();
     const filterModal = page.locator("#playerPlaybookFilterOverlay");
     await expect(filterModal).toBeVisible();
     await expect(filterModal.locator('[data-filter-group="gamePlan"]')).toBeVisible();
@@ -1016,7 +1023,7 @@ test.describe("Player mobile playbook command surface", () => {
     await expect(page.locator("#playbook .pb-controls > :not(.pb-top-row):visible")).toHaveCount(0);
     await expect(page.locator("#pbFilterToggleBtn")).toBeVisible();
     await expect(summary.getByRole("button", { name: /^Filters$/i })).toHaveCount(0);
-    await expect(summary.getByRole("button", { name: /Present Showing/i })).toBeVisible();
+    await expect(summary.getByRole("button", { name: /View Plays/i })).toBeVisible();
 
     const layout = await page.evaluate(() => {
       const summaryEl = document.getElementById("playerPlaybookSummary");

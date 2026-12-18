@@ -1155,8 +1155,14 @@ body.is-mobile-screen .pb-signal-badge {
   overflow-wrap: anywhere;
 }
 
-.pb-player-summary p {
+.pb-player-summary__copy p {
   display: none;
+}
+
+.pb-study-empty .pb-player-summary p {
+  margin: 6px 0 0;
+  font-size: var(--font-size-sm);
+  color: var(--color-text-secondary);
 }
 
 .pb-player-summary__actions {
@@ -8743,7 +8749,13 @@ body.shell-tablet #playbook .pb-card-actions {
 }
 /* End T-009 P1 Player Playbook summary and filter touch targets. */
 
-/* A player already has Filters, Present Showing, and the practice route in
+/* Study controls return automatically when shared plays or matches return. */
+#playbook.pb-study-empty :is(.pb-controls, .pb-meta-bar, #playbookContainer),
+#playbook.pb-study-no-results [data-action="openSelectedPlaybookPresentation"] {
+  display: none !important;
+}
+
+/* A player already has Filters, View Plays, and the practice route in
    the Playbook summary, plus Search and Present in the toolbar. On a real
    iPad, the coach-oriented fixed Actions pill duplicates those routes and can
    sit directly over a card's Ask button. Keep the phone's thumb FAB policy

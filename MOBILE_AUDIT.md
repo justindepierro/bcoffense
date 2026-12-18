@@ -39,7 +39,7 @@ Use these IDs in changes and verification notes. Check a box when the behavior p
 
 ### 5. Player clarity
 
-- [ ] PH-17 Hide presentation and filters for an unpublished playbook. Keep Clear Filters for zero matches. Rename Present Showing to View Plays where accurate.
+- [x] PH-17 Hide presentation and filters for an unpublished playbook. Keep Clear Filters for zero matches. Rename Present Showing to View Plays where accurate.
 - [ ] PH-18 Prioritize today's assignments. Distinguish loading, failed, unpublished, due and complete states. Offer refresh only when it checks for updates.
 - [ ] PH-19 Show one empty Signals message. Verify published clips, practice, homework and quiz access with player and coach accounts.
 
@@ -50,6 +50,10 @@ Use these IDs in changes and verification notes. Check a box when the behavior p
 - [ ] PH-22 Check repeated tab visits and offscreen diagram loading. Avoid redundant work while keeping edits, role changes, media permissions and offline copies current.
 
 ### Verification log
+
+- PH-17 • SW v2200 • Players and managed coaches see one explanation and a practice or Home action when no plays are visible. Search and filters return when plays are shared. Zero matches keeps Clear Filters available. View Plays opens the filtered list and disappears at zero results.
+- Twenty targeted phone, iPad and desktop checks passed, including an empty list, hidden-only plays, search recovery, filtered presentation, touch targets and focus after retrying diagrams. The changed stylesheet and renderer loaded offline while the session endpoint stayed network-only. Physical phones remain unverified.
+- Local 390 × 844 Chromium, two runs per version, 11 timed renders per run. Median render plus layout for 300 plays was 25.6–26.7 ms on v2199 and 26.4–26.6 ms on v2200. Empty renders measured 1.5–1.9 ms and 2.1 ms respectively.
 
 - PH-16 • SW v2199 • Wristband shows all three format choices at 320 × 568. Builder and Library share one switcher. Empty-card actions sit above the rows. Adding from Library reveals the new cell and preserves search. The editor keeps Apply and Cancel in reach, and batch selection marks checked rows.
 - The v2198 gate blocked a spare toolbar row on player iPads. The shared stylesheet now hides the Wristband heading by default. All eight player iPad header tests and ten phone Wristband cases passed on v2199.

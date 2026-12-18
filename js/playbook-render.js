@@ -307,7 +307,16 @@ function renderPlaybook() {
           : "",
       };
     });
+    // Distinguish an empty team release from a search with no matches.
+    const playerVisiblePlays = isStudyPortal && typeof isPlayHiddenFromPlayers === "function"
+      ? plays.filter((play) => !isPlayHiddenFromPlayers(play))
+      : plays;
+    const emptyStudyBook = isStudyPortal && !playerVisiblePlays.length;
+    const panel = document.getElementById("playbook");
+    panel.classList.toggle("pb-study-empty", emptyStudyBook);
+    panel.classList.toggle("pb-study-no-results", isStudyPortal && !totalFiltered);
     renderPlayerPlaybookSummary({
+      playerVisiblePlays,
       searchTerm,
       filteredCount: totalFiltered,
       currentUser,
@@ -532,7 +541,10 @@ function renderPlaybook() {
       const container = document.getElementById("playbookContainer");
       if (container) container.appendChild(emptyEl);
     }
-    if (pageSlice.length === 0) {
+    if (isStudyPortal && !pageSlice.length) {
+      emptyEl.innerHTML = emptyStudyBook ? "" :
+        '<p class="empty-state__text" role="status">No plays match your filters.</p>';
+    } else if (pageSlice.length === 0) {
       const jvOn = document.getElementById("pbJvFilter")?.checked || false;
       const jvCount =
         typeof getGamePlanFlaggedCount === "function"
@@ -559,7 +571,7 @@ function renderPlaybook() {
           '<p class="empty-state__text">No plays match your filters.</p><p class="empty-state__hint">Try removing a filter, broadening your search, or clearing the Type and Personnel chips above.</p><button class="btn btn-sm btn-secondary" data-action="clearAllFilters">✕ Clear All Filters</button>';
       }
     }
-    emptyEl.hidden = pageSlice.length > 0;
+    emptyEl.hidden = emptyStudyBook || pageSlice.length > 0;
 
     const countEl = document.getElementById("playCount");
     if (countEl) {
@@ -569,9 +581,9 @@ function renderPlaybook() {
           : "";
         countEl.textContent = `${range}${totalFiltered} ${totalFiltered === 1 ? "play" : "plays"}`;
       } else if (totalFiltered <= PLAYS_PER_PAGE) {
-        countEl.textContent = `Showing ${totalFiltered} of ${plays.length} plays`;
+        countEl.textContent = `Showing ${totalFiltered} of ${playerVisiblePlays.length} plays`;
       } else {
-        countEl.textContent = `Showing ${start + 1}–${Math.min(start + PLAYS_PER_PAGE, totalFiltered)} of ${totalFiltered} plays (${plays.length} total)`;
+        countEl.textContent = `Showing ${start + 1}–${Math.min(start + PLAYS_PER_PAGE, totalFiltered)} of ${totalFiltered} plays (${playerVisiblePlays.length} total)`;
       }
     }
 
@@ -1073,7 +1085,7 @@ function _renderPlayUsagePills(usage, weekLabel) {
     </span>`;
 }
 
-function renderPlayerPlaybookSummary({ searchTerm = "", filteredCount = 0, currentUser = null } = {}) {
+function renderPlayerPlaybookSummary({ playerVisiblePlays, searchTerm = "", filteredCount = 0, currentUser = null } = {}) {
   const section = document.getElementById("playerPlaybookSummary");
   if (!section) return;
 
@@ -1097,6 +1109,26 @@ function renderPlayerPlaybookSummary({ searchTerm = "", filteredCount = 0, curre
       savedAt: "",
     })
     : null;
+  const featuredScriptId = featuredScript ? escapeHtml(String(featuredScript.id)) : "";
+  const practiceAction = loadedScriptStats
+    ? '<button type="button" class="btn btn-primary" data-action="showTab" data-arg="script">Open Practice</button>'
+    : featuredScript
+      ? `<button type="button" class="btn btn-primary" data-action="loadPublishedPlayerScript" data-arg="${featuredScriptId}">Load Latest Practice</button>`
+      : '<button type="button" class="btn btn-secondary" data-action="showTab" data-arg="dashboard">Team Home</button>';
+  const focusedAction = section.contains(document.activeElement) ? document.activeElement : null;
+  section.hidden = false;
+  if (!playerVisiblePlays.length) {
+    section.innerHTML = `
+      <div class="pb-player-summary__main">
+        <div role="status">
+          <h2>No plays available yet</h2>
+          <p>Plays will appear here when your team shares them.</p>
+        </div>
+        <div class="pb-player-summary__actions">${practiceAction}</div>
+      </div>`;
+    if (focusedAction) focusLayerElement(section.querySelector("button"));
+    return;
+  }
   const hasFilters =
     Boolean(searchTerm) ||
     activeTypeChips.size > 0 ||
@@ -1113,10 +1145,6 @@ function renderPlayerPlaybookSummary({ searchTerm = "", filteredCount = 0, curre
     (typeof playerPlaybookStudyFilters !== "undefined" && playerPlaybookStudyFilters.size > 0) ||
     Boolean(document.getElementById("pbGamePlanFilter")?.checked) ||
     Boolean(document.getElementById("pbJvFilter")?.checked);
-  const playerVisiblePlays =
-    typeof isPlayHiddenFromPlayers === "function"
-      ? plays.filter((play) => !isPlayHiddenFromPlayers(play))
-      : plays;
   // Player readiness is a Cloudflare release concern, never a device-cache
   // concern. Start the bounded manifest warm-up when this surface opens so
   // the summary and quick filters converge on the same canonical answer.
@@ -1144,31 +1172,24 @@ function renderPlayerPlaybookSummary({ searchTerm = "", filteredCount = 0, curre
       ? `${loadedScriptStats.playCount} practice plays loaded`
       : `${publishedScripts.length} published practice${publishedScripts.length === 1 ? "" : "s"}`,
   ];
-  const featuredScriptId = featuredScript ? escapeHtml(String(featuredScript.id)) : "";
-  const practiceAction = loadedScriptStats
-    ? '<button type="button" class="btn btn-primary" data-action="showTab" data-arg="script">Open Practice</button>'
-    : featuredScript
-      ? `<button type="button" class="btn btn-primary" data-action="loadPublishedPlayerScript" data-arg="${featuredScriptId}">Load Latest Practice</button>`
-      : '<button type="button" class="btn btn-secondary" data-action="showTab" data-arg="dashboard">Team Home</button>';
   const playbookFilterAction =
     '<button type="button" class="btn btn-primary" data-action="openPlayerPlaybookFilters" aria-haspopup="dialog">Filters</button>';
-  const playbookPresentAction =
-    '<button type="button" class="btn btn-secondary" data-action="openSelectedPlaybookPresentation">Present Showing</button>';
-  const tertiaryAction = hasFilters
+  const playbookPresentAction = filteredCount
+    ? '<button type="button" class="btn btn-secondary" data-action="openSelectedPlaybookPresentation">View Plays</button>'
+    : "";
+  const tertiaryAction = hasFilters || !filteredCount
     ? '<button type="button" class="btn btn-secondary" data-action="clearAllFilters">Clear Filters</button>'
     : "";
   const gamePlanOnly = _isPlayerSummaryQuickFilterActive("gamePlan", "current");
   const diagramsOnly = _isPlayerSummaryQuickFilterActive("study", "diagram");
   const notesOnly = _isPlayerSummaryQuickFilterActive("study", "notes");
 
-  const focusedAction = section.contains(document.activeElement) ? document.activeElement : null;
-  section.hidden = false;
   section.innerHTML = `
     <div class="pb-player-summary__main">
       <div class="pb-player-summary__copy">
         <span class="pb-player-summary__eyebrow">${currentUser?.managedCoach ? "Team Playbook" : "Player Playbook"}</span>
         <h2>Find the play, study the picture, ask the question.</h2>
-        <p>Use quick filters for diagrams, coach notes, game plan calls, personnel, and formations. Open Study when you need the full-screen swipe view.</p>
+        <p>Use quick filters for diagrams, coach notes, game plan calls, personnel, and formations. Choose View Plays to swipe through the results in full screen.</p>
       </div>
       <div class="pb-player-summary__actions">
         ${playbookFilterAction}
@@ -1197,7 +1218,10 @@ function renderPlayerPlaybookSummary({ searchTerm = "", filteredCount = 0, curre
   if (focusedAction?.dataset.action) {
     const replacement = Array.from(section.querySelectorAll("button[data-action]")).find((button) =>
       button.dataset.action === focusedAction.dataset.action && button.dataset.arg === focusedAction.dataset.arg);
-    focusLayerElement(replacement || section.querySelector('button[data-action="openPlayerPlaybookFilters"]'));
+    const filterTrigger = document.body.classList.contains("shell-phone")
+      ? document.getElementById("pbFilterToggleBtn")
+      : section.querySelector('button[data-action="openPlayerPlaybookFilters"]');
+    focusLayerElement(replacement || filterTrigger);
   }
 }
 

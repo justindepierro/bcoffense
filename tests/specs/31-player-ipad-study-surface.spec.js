@@ -188,7 +188,7 @@ test.describe("Player M1 iPad study surfaces", () => {
 
     const summary = page.locator("#playerPlaybookSummary");
     const filters = summary.getByRole("button", { name: "Filters", exact: true });
-    const present = summary.getByRole("button", { name: "Present Showing", exact: true });
+    const present = summary.getByRole("button", { name: "View Plays", exact: true });
     await expect(filters).toBeVisible();
     await expect(present).toBeVisible();
     const summaryActions = page.locator("#playerPlaybookSummary .pb-player-summary__actions .btn");
@@ -233,7 +233,7 @@ test.describe("Player M1 iPad study surfaces", () => {
     await filterOverlay.getByRole("button", { name: /Close filters/i }).click();
     await expect(filterOverlay).toHaveCount(0);
 
-    // Present Showing remains a direct, unobstructed study action; its open
+    // View Plays remains a direct, unobstructed study action; its open
     // state is also the player Safari presentation-policy regression below.
     await present.click();
     const presentation = page.locator("#playPresentationOverlay");

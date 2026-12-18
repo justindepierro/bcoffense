@@ -543,3 +543,46 @@ test("phone player study actions and filters fit narrow and landscape screens", 
     await expect(sheet).toBeHidden();
   }
 });
+
+test("phone players can distinguish an empty release from a search with no matches", async ({ page }, testInfo) => {
+  test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1" || !["webkit-iphone", "phone-narrow"].includes(testInfo.project.name),
+    "Requires a local phone fixture.");
+  await login(page, { role: "player", username: "player" });
+  await dismissFirstUse(page);
+  await goToTab(page, "playbook");
+  const book = page.locator("#playbook");
+  const search = book.locator("#searchPlay");
+  const view = book.getByRole("button", { name: "View Plays", exact: true });
+  const clear = book.getByRole("button", { name: "Clear Filters", exact: true });
+  const setPlays = (rows) => page.evaluate((rows) => {
+    plays = rows;
+    invalidateFilterCache();
+    filterPlays();
+  }, rows);
+  const original = await page.evaluate(() => plays);
+  await expect(view).toBeVisible();
+  for (const rows of [[], original.map(play => ({ ...play, playerHidden: true }))]) {
+    await setPlays(rows);
+    await expect(book.getByText("No plays available yet")).toBeVisible();
+    await expect(book.getByText(/when your team shares them/)).toBeVisible();
+    await expect(book.locator("#playerPlaybookSummary button:visible")).toHaveCount(1);
+    await expect(book.locator("#pbFilterToggleBtn")).toBeHidden();
+    await expect(search).toBeHidden();
+    await expect(book.locator("#pbEmptyState")).toBeHidden();
+    await expect(book.locator('[data-action="openSelectedPlaybookPresentation"]:visible')).toHaveCount(0);
+    await assertNoHorizontalOverflow(page);
+  }
+  await setPlays(original);
+  await search.fill("unmatched play");
+  await expect(book.getByText("No plays match your filters.")).toBeVisible();
+  await expect(view).toBeHidden();
+  await expect(book.locator("#pbFilterToggleBtn")).toBeVisible();
+  await expectTouchSize(clear);
+  await clear.tap();
+  await expect(search).toHaveValue("");
+  await expect(view).toBeVisible();
+  await search.fill("Buck");
+  await expect(book.locator("#pbCards .pb-card")).toHaveCount(1);
+  await view.tap();
+  await expect(page.locator("#playPresentationTitle")).toContainText(/Buck/i);
+});
