@@ -4853,3 +4853,39 @@ body.gp-printing .gp-print-detail-val {
     }
   }
 }
+
+.gp-phone-actions-label { display: none; }
+@media screen {
+  body.shell-phone.is-staff-mobile-shell #gameplan .gp-box-play {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 6px;
+    padding: 8px;
+    .gp-box-play-grip, .gp-box-play-btn, .gp-box-play-remove { display: none; }
+    .gp-box-play-body { min-width: 0; }
+    .gp-box-play-call { font-size: var(--font-size-sm); overflow-wrap: anywhere; }
+    .gp-box-play-actions { gap: 6px; width: 100%; }
+    .gp-box-play-actions > :is(.gp-box-play-flag, .gp-box-play-disc, .gp-box-play-tablet-menu),
+    .gp-box-play-personnel, .gp-box-play-variants {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-width: var(--tap-min);
+      min-height: var(--tap-min);
+      height: auto;
+      border: 1px solid var(--color-border-light);
+      border-radius: var(--radius-md);
+      opacity: 1;
+    }
+    .gp-box-play-personnel { padding: 0 8px; font-size: var(--font-size-sm); }
+    .gp-box-play-tablet-menu {
+      flex: 1;
+      gap: 5px;
+      background: var(--color-bg-light);
+      color: var(--color-primary);
+      font-weight: 700;
+    }
+    .gp-phone-actions-label { display: inline; }
+  }
+  body.shell-phone .gp-play-context-menu .cs-ctx-item { min-height: var(--tap-min); }
+}

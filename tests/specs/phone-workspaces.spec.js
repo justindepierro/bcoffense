@@ -587,3 +587,93 @@ test("Edit Sheet opens the current call, supports touch selection and moves, the
   await edit.tap();
   await expect(page.locator("#script")).toHaveAttribute("data-controls-mode", "field");
 });
+
+test("phone editor jumps to collapsed sections without losing unsaved changes", async ({ page }, info) => {
+  await goToTab(page, "playbook");
+  await page.locator(".pb-card-action--edit").first().tap();
+  const editor = page.locator("#playEditorOverlay");
+  const jump = editor.locator("#playEditorSectionJump");
+  await expect(jump).toBeVisible();
+  await expect.poll(async () => (await jump.boundingBox()).height).toBeGreaterThanOrEqual(44);
+  await page.screenshot({ path: info.outputPath("editor.png"), animations: "disabled", scale: "css" });
+  await editor.locator("#pe-play").fill("Sweep check");
+  await jump.selectOption({ label: "Player Responsibilities" });
+  const responsibilities = editor.locator(".pb-resp-toggle");
+  await expect(responsibilities).toBeFocused();
+  await expect(responsibilities).toHaveAttribute("aria-expanded", "true");
+  const rule = editor.locator(".pb-resp-body textarea").first();
+  await expect(rule).toBeInViewport();
+  await rule.fill("Block the edge");
+  await jump.selectOption({ label: "Tags" });
+  await expect(editor.locator(".pb-editor-section-toggle").filter({ hasText: "Tags" })).toHaveAttribute("aria-expanded", "true");
+  await jump.selectOption({ label: "Core" });
+  await expect(editor.locator("#pe-play")).toHaveValue("Sweep check");
+  await expect(rule).toHaveValue("Block the edge");
+  await jump.selectOption({ label: "Player Responsibilities" });
+  await expect(rule).toBeInViewport();
+  await page.setViewportSize({ width: 320, height: 568 });
+  await expect(editor.locator('[data-action="savePlayEditor"]')).toBeInViewport();
+  await assertNoHorizontalOverflow(page);
+});
+
+test("phone situation arrows follow the current sheet after jumping and editing", async ({ page }, info) => {
+  await goToTab(page, "callsheet");
+  const jump = page.locator("#csPhoneJump");
+  const prev = page.getByRole("button", { name: "Previous situation", exact: true });
+  const next = page.getByRole("button", { name: "Next situation", exact: true });
+  // Locator.tap centers sticky controls, scrolling the sheet before touchstart.
+  const tapArrow = async button => {
+    await aboveNavigation(page, button);
+    const box = await button.boundingBox();
+    await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
+  };
+  const cards = page.locator(".cs-mobile-situation-card");
+  for (const side of ["Front", "Back"]) {
+    await page.locator("#callsheet" + side + "Btn").tap();
+    await jump.selectOption("3");
+    await tapArrow(next);
+    await expect(cards.nth(4)).toBeFocused();
+    await aboveNavigation(page, cards.nth(4).locator("h3"));
+    await cards.nth(4).locator(".cs-add-blank-btn").first().tap();
+    await tapArrow(prev);
+    await expect(cards.nth(3)).toBeFocused();
+    await aboveNavigation(page, cards.nth(3).locator("h3"));
+    if (side === "Front") await page.screenshot({ path: info.outputPath("situations.png"), animations: "disabled", scale: "css" });
+    await page.setViewportSize({ width: 440, height: 956 });
+    await jump.selectOption("0");
+    await tapArrow(prev);
+    await expect(cards.last()).toBeFocused();
+    await tapArrow(next);
+    await expect(cards.first()).toBeFocused();
+    await page.setViewportSize({ width: 360, height: 640 });
+  }
+  await page.locator("#callsheetIndexCardsBtn").tap();
+  await expect(prev).toBeHidden();
+  await expect(next).toBeHidden();
+});
+
+test("phone assigned play menu offers touch actions and returns focus", async ({ page }, info) => {
+  await goToTab(page, "gameplan");
+  await page.locator("#gpLibraryList .gp-library-select-target").first().tap();
+  await page.locator("#gpPhoneAssign").tap();
+  await page.getByRole("dialog", { name: "Add to Box" }).getByRole("button", { name: "Run", exact: true }).tap();
+  await page.locator('#gpJumpBar [data-arg="Run"]').tap();
+  const row = page.locator('#gpBoxes > [data-box-id="Run"] .gp-box-play').first();
+  const actions = row.getByRole("button", { name: "Actions for this play" });
+  await expect(actions).toBeInViewport();
+  for (const width of [320, 360]) {
+    await page.setViewportSize({ width, height: 640 });
+    await expect.poll(() => row.evaluate(el => el.scrollWidth <= el.clientWidth &&
+      [...el.querySelectorAll("button")].filter(b => b.offsetWidth).every(b => b.offsetWidth >= 44 && b.offsetHeight >= 44))).toBe(true);
+  }
+  await page.screenshot({ path: info.outputPath("assigned-play.png"), animations: "disabled", scale: "css" });
+  await actions.tap();
+  const menu = page.locator(".gp-play-context-menu");
+  await expect(menu.getByText("Remove from box")).toBeVisible();
+  await expect(menu.getByText("Move to box…")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(actions).toBeFocused();
+  await actions.tap();
+  await menu.getByText("Mark for wristband").tap();
+  await expect(row.getByRole("checkbox", { name: "Send to wristband" })).toBeChecked();
+});

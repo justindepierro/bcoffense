@@ -9398,3 +9398,41 @@ body.shell-phone:has(#playbook.pb-filter-open) :is(.quick-tools, .mobile-primary
 }
 .pb-media-compare figure { margin: 0; overflow-wrap: anywhere; }
 .pb-media-match .pb-media-compare img { width: 100%; height: auto; object-fit: contain; }
+
+#playEditorSectionJump { display: none; }
+@media screen and (orientation: portrait) {
+  body.shell-phone #playEditorOverlay:not([data-layer-keyboard]) {
+    padding: 12px;
+    .pb-editor-header { padding: 10px 12px 6px; }
+    #playEditorSectionJump {
+      display: block;
+      flex: none;
+      width: calc(100% - 24px);
+      height: var(--tap-min);
+      margin: 0 12px;
+      font-size: 16px;
+    }
+    .pb-editor-body { padding: 6px 12px 12px; }
+    .pb-editor-lead .pb-editor-grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      align-items: end;
+    }
+    .pb-editor-lead .pb-editor-field:not(:has(#pe-type, #pe-personnel)) {
+      grid-column: 1 / -1;
+    }
+    .pb-editor-actions {
+      grid-template-columns: repeat(6, minmax(0, 1fr));
+      padding-inline: 12px;
+    }
+    .pb-editor-actions > .btn {
+      grid-column: span 2;
+      padding-inline: 2px;
+      white-space: normal;
+    }
+    .pb-editor-actions > :is([data-action="savePlayEditor"], [data-action="requestClosePlayEditor"]) {
+      grid-column: span 3;
+    }
+    .pb-editor-actions > .btn-success .communication-icon,
+    .pb-editor-actions > .btn-danger .communication-icon { display: none; }
+  }
+}

@@ -1145,6 +1145,12 @@ function _populateEditorForm(play, isNew, options = {}) {
 
   setInnerHTML(body, html);
   _playEditorMoveCoreToTop(body);
+  const jump = document.getElementById("playEditorSectionJump");
+  if (jump) {
+    const headings = body.querySelectorAll(".pb-editor-section-title");
+    jump.replaceChildren(new Option("Jump to section…", ""), ...Array.from(headings, (heading, i) =>
+      new Option(heading.textContent.replace(/[▼▶]/g, "").trim(), String(i))));
+  }
   _wirePlayEditorFieldActions(body);
   body.querySelectorAll("[data-personnel-variant-id]").forEach((button) => {
     button.addEventListener("click", () => {
@@ -2855,6 +2861,21 @@ function _playEditorWireLivePreview(body) {
 }
 
 // Phones lead with the whole Core group (type, personnel, formation, play name, ...); the rest of the editor follows below it.
+function jumpToPlayEditorSection(event) {
+  const select = event.target;
+  const body = document.getElementById("playEditorBody");
+  if (!select.value || !body || body.inert) return;
+  const heading = body.querySelectorAll(".pb-editor-section-title")[Number(select.value)];
+  select.value = "";
+  if (!heading) return;
+  if (heading.matches('[data-action="toggleCollapsiblePanel"][aria-expanded="false"]')) {
+    toggleCollapsiblePanel(heading);
+  }
+  if (!heading.matches("button, [tabindex]")) heading.tabIndex = -1;
+  heading.focus({ preventScroll: true });
+  body.scrollTop += heading.getBoundingClientRect().top - body.getBoundingClientRect().top - 8;
+}
+
 function _playEditorMoveCoreToTop(body) {
   if (!body || !document.body.classList.contains("is-mobile-screen")) return;
   const core = [...body.querySelectorAll(".pb-editor-section")].find((section) =>

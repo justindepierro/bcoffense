@@ -814,6 +814,9 @@ function updateCallSheetPhoneJump(categories, card) {
     ? (card[_csIndexSide] || []).map(bucket => bucket.label)
     : categories.map(getCategoryDisplayName);
   const wrap = select.parentElement;
+  wrap.querySelectorAll(".cs-step-situation").forEach(button => {
+    button.hidden = Boolean(card) || labels.length < 2;
+  });
   if (wrap.hidden !== !labels.length) wrap.hidden = !labels.length;
   if (!labels.length) return;
   const options = select.options;
@@ -821,6 +824,27 @@ function updateCallSheetPhoneJump(categories, card) {
       labels.every((label, i) => options[i + 1].textContent === label)) return;
   select.replaceChildren(new Option("Jump to situation…", ""),
     ...labels.map((label, i) => new Option(label, String(i))));
+}
+
+// Follow the visible card even after a manual scroll or an edit rerenders the list.
+function stepCallSheetSituation(direction) {
+  const select = document.getElementById("csPhoneJump");
+  if (!select || !shouldRenderCallSheetPhoneCards()) return;
+  const cards = Array.from(document.querySelectorAll("#callSheetGrid .cs-mobile-situation-card"));
+  if (cards.length < 2) return;
+  // scrollIntoView leaves room for the document header. A sliver of the
+  // previous card can be visible between that offset and the sticky picker.
+  const edge = Math.max(select.parentElement.getBoundingClientRect().bottom,
+    parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop) || 0);
+  // At the end of a short sheet several cards can share the same scroll
+  // position. Honor the last explicit jump until its card moves or is rebuilt.
+  const selected = cards.findIndex(card => card.hasAttribute("data-jump-top") &&
+    Math.abs(card.getBoundingClientRect().top - Number(card.dataset.jumpTop)) < 2);
+  const current = selected >= 0 ? selected :
+    cards.findIndex(card => card.getBoundingClientRect().bottom > edge + 1);
+  const index = current < 0 ? cards.length - 1 : current;
+  const next = (index + Number(direction) + cards.length) % cards.length;
+  focusCallSheetSituation(cards[next]);
 }
 
 function jumpToCallSheetSituation(event) {
@@ -831,10 +855,18 @@ function jumpToCallSheetSituation(event) {
   );
   const target = targets[Number(select.value)];
   select.value = "";
+  focusCallSheetSituation(target);
+}
+
+function focusCallSheetSituation(target) {
   if (!target) return;
   target.tabIndex = -1;
   target.focus({ preventScroll: true });
   scrollElementWithinPanel(target, { block: "start", behavior: "auto" });
+  if (target.classList.contains("cs-mobile-situation-card")) {
+    target.parentElement.querySelector("[data-jump-top]")?.removeAttribute("data-jump-top");
+    target.dataset.jumpTop = String(target.getBoundingClientRect().top);
+  }
 }
 
 /**

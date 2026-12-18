@@ -59,7 +59,17 @@ Use these IDs in changes and verification notes. Check a box when the behavior p
 - [x] PH-25 Open Edit Sheet at the current call, make selection, movement and discussion independently tappable and keep the current call through a move. Restore the saved view when leaving editing.
 - [x] PH-26 Align phone navigation icons and labels over an opaque background. Keep the full Bulletin Board accessible name.
 
+### 9. Play Editor, Call Sheet navigation and Game Plan
+
+- [x] PH-27 Jump directly to the sections in the current portrait Play Editor. Expand a collapsed section without changing unsaved fields or opening the keyboard.
+- [x] PH-28 Step through Front and Back situations from the sticky phone picker. Wrap in both directions and let manual scrolling change the starting point. Keep the existing picker for Index Cards.
+- [x] PH-29 Put assigned Game Plan play commands in a labeled Actions menu. Keep discussion, flags and personnel directly accessible.
+
 ### Verification log
+
+#### PH-27 through PH-29 • SW v2209
+
+The 360 × 640 test fixture placed Player Responsibilities over 4,000 pixels down the form. The picker jumps there, then to Tags and Core, while preserving edits to the play name and a responsibility. Situation tests cover navigation after adding a blank row and wrapping from the final card on a 440 × 956 screen. Game Plan tests check 44 px targets, menu focus return and the wristband flag at narrow phone widths. The checks use local data and emulated browsers.
 
 #### PH-24 through PH-26 • SW v2208
 

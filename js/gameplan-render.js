@@ -1161,7 +1161,7 @@ function _gpRenderBoxPlay(boxId, play, idx, allowReorder, rawIdx, renderCtx) {
       </div>
       <div class="gp-box-play-actions">
         <button type="button" class="gp-box-play-tablet-menu" aria-label="Actions for this play"
-          data-action="openGamePlanPlayActionMenu" data-arg="${escapeHtml(actionArg)}" title="Actions for this play">${communicationIcon("dots")}</button>
+          data-action="openGamePlanPlayActionMenu" data-arg="${escapeHtml(actionArg)}" title="Actions for this play">${communicationIcon("dots")}<span class="gp-phone-actions-label">Actions</span></button>
         ${discBtn}
         ${flagBtns}
         ${reorderBtns}

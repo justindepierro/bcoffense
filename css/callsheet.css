@@ -6664,11 +6664,22 @@ body[data-active-tab="callsheet"] .gp-drawer-tab.gp-drawer-toggle-active {
 
 @media screen {
   body.shell-phone #callsheet:not(.cs-sideline-mode) .cs-phone-jump:not([hidden]) {
-    display: block;
+    display: flex;
+    align-items: center;
+    gap: 6px;
     padding-bottom: var(--space-xs);
   }
 
+  .cs-phone-jump .cs-step-situation:not([hidden]) {
+    flex: none;
+    width: var(--tap-min);
+    min-height: var(--tap-min);
+    padding: 0;
+  }
   #csPhoneJump {
+    height: var(--tap-min);
+    flex: 1;
+    min-width: 0;
     width: 100%;
     min-height: var(--tap-min);
     font-size: 16px;
