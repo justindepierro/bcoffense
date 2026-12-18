@@ -184,3 +184,57 @@ test.describe("Playbook authoring and cleanup tablet touch targets", () => {
     await assertNoHorizontalOverflow(page);
   });
 });
+
+test("iPad card grid stays below the result count and tappable type filters", async ({ page }, testInfo) => {
+  test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1" || !testInfo.project.name.startsWith("ipad-"));
+  await login(page, { role: "coach", username: "coach", password: "password" });
+  await dismissFirstUse(page);
+  await goToTab(page, "playbook");
+  await page.evaluate(() => {
+    const types = ["Run Option", "Run", "Pass", "RPO", "Screen", "Play Action", "Quick", "Movement", "Drop"];
+    plays = Array.from({ length: 161 }, (_, i) => ({
+      id: "tablet-" + i, type: types[i % types.length], formation: "Rip",
+      play: i < 4 ? "F-Lid " + i : "Counter " + i, personnel: "11",
+    }));
+    invalidateFilterCache();
+    invalidateStatsBarCache();
+    populateFilters();
+    filterPlays();
+  });
+  const cards = page.locator("#pbCards .pb-card");
+  const type = page.locator('#statsBar [data-arg="Run Option"]');
+  const assertSeparated = async () => {
+    await expect.poll(() => type.evaluate((button) => {
+      const grid = document.getElementById("pbCards").getBoundingClientRect();
+      const bar = document.getElementById("statsBar").getBoundingClientRect();
+      const count = document.getElementById("playCount").getBoundingClientRect();
+      const rect = button.getBoundingClientRect();
+      const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.bottom - 3);
+      return Math.max(bar.bottom, count.bottom) <= grid.top && rect.height >= 44 && button.contains(hit);
+    })).toBe(true);
+    await assertNoHorizontalOverflow(page);
+  };
+  await expect(cards).toHaveCount(50);
+  await assertSeparated();
+  await page.locator("#searchPlay").fill("Lid");
+  await expect(cards).toHaveCount(4);
+  await assertSeparated();
+  await type.tap();
+  await expect(cards).toHaveCount(1);
+  await page.locator("#statsBar .stat-item--total").tap();
+  await expect(cards).toHaveCount(4);
+  await cards.first().locator(".pb-card-play").tap();
+  await expect(cards.first()).toHaveAttribute("aria-pressed", "true");
+  await expect.poll(() => cards.first().evaluate((card) => {
+    const box = card.getBoundingClientRect();
+    const frame = document.getElementById("playbookContainer").getBoundingClientRect();
+    const style = getComputedStyle(card);
+    const outset = parseFloat(style.outlineOffset) + parseFloat(style.outlineWidth);
+    return box.left - frame.left >= outset && box.top - frame.top >= outset;
+  })).toBe(true);
+  await page.setViewportSize(testInfo.project.name === "ipad-portrait"
+    ? { width: 1194, height: 694 } : { width: 810, height: 1080 });
+  await expect(page.locator("body")).toHaveClass(testInfo.project.name === "ipad-portrait"
+    ? /is-landscape-screen/ : /is-portrait-screen/);
+  await assertSeparated();
+});

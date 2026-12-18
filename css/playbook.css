@@ -4148,6 +4148,27 @@ body[data-auth-role="player"] .pb-card .pb-present-btn {
   border-left-color: var(--color-success);
 }
 
+/* The tablet panel scrolls as a column. Keep results and filters in flow
+   even when the card grid is taller than the viewport. */
+body.shell-tablet.is-staff-mobile-shell #playbook .pb-meta-bar {
+  flex: none;
+}
+
+body.shell-tablet.is-staff-mobile-shell #playbook #statsBar {
+  flex: 1 1 0;
+}
+
+/* Cards have their own borders. Leave space for the selected card outline
+   inside the table container's paint containment. */
+body.shell-tablet.is-staff-mobile-shell #playbook #playbookContainer {
+  border: 0;
+  padding: 4px;
+}
+
+body.shell-tablet.is-staff-mobile-shell #playbook .pb-card-play {
+  margin-inline: -12px;
+}
+
 body.shell-tablet #playbook #playbookContainer {
   overflow-x: visible;
 }

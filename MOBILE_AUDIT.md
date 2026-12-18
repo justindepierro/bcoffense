@@ -65,7 +65,15 @@ Use these IDs in changes and verification notes. Check a box when the behavior p
 - [x] PH-28 Step through Front and Back situations from the sticky phone picker. Wrap in both directions and let manual scrolling change the starting point. Keep the existing picker for Index Cards.
 - [x] PH-29 Put assigned Game Plan play commands in a labeled Actions menu. Keep discussion, flags and personnel directly accessible.
 
+### 10. iPad Playbook
+
+- [x] PH-30 Keep the result count and type filters clear of the first row of coach cards. Preserve the selected card outline and filter taps through rotation.
+
 ### Verification log
+
+#### PH-30 • iPad coach Playbook • SW v2213
+
+WebKit reproduced the overlap before the fix. The results area shrank to 24 px while its buttons needed 44 px. The new test covers a full page, a search showing four of 161 plays, type filtering, selection and rotation. Nine applicable iPad checks passed. Additional emulated widths from 768 to 1366 px showed no horizontal page overflow. The change uses CSS only. Physical iPads remain unverified.
 
 #### PH-27 through PH-29 • SW v2209
 
