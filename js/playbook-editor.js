@@ -456,7 +456,12 @@ const PLAY_GROUP_FIELDS = [
 ];
 
 function playGroupNames(value) {
-  return String(value ?? "").split(/[,|;\/]+/).map((part) => part.trim()).filter(Boolean);
+  const names = new Map();
+  for (const part of String(value ?? "").split(",")) {
+    const name = part.trim().replace(/\s+/g, " ");
+    if (name && !names.has(name.toLowerCase())) names.set(name.toLowerCase(), name);
+  }
+  return [...names.values()];
 }
 
 const _EDITOR_SECTIONS = [
@@ -1436,6 +1441,19 @@ async function _savePlayEditor(opts = {}) {
   fields.forEach((el) => {
     data[el.dataset.field] = (el.value || "").trim();
   });
+  for (const { key } of PLAY_GROUP_FIELDS) {
+    if (key in data && (wasNew || data[key] !== (plays[_editingMasterIdx]?.[key] || ""))) {
+      data[key] = playGroupNames(data[key]).join(",");
+    }
+  }
+  if (wasNew && _pendingPlayEditorClips.some((clip) => clip.review &&
+      (clip.review.oppositeId !== _pendingPlayEditorRelations?.oppositeId ||
+       !_playEditorClipReviewCurrent(clip.review, data)))) {
+    showToast("The play or clip destinations changed. Remove the pending group clip and select it again before saving.", {
+      type: "warning", duration: 7000,
+    });
+    return false;
+  }
   if (_editingPersonnelVariantId === "base") {
     const roster = getTeamRoster();
     for (const select of body.querySelectorAll("[data-key-player-slot]")) {
@@ -2209,10 +2227,41 @@ function _wirePlayEditorImage(play, isNew) {
   }
 }
 
+function _playEditorClipIdentity(play) {
+  return JSON.stringify([
+    String(play?.play || "").trim().toLowerCase(),
+    ...PLAY_GROUP_FIELDS.map(({ key }) => playGroupNames(play?.[key]).map((v) => v.toLowerCase()).sort()),
+  ]);
+}
+
+function _playEditorClipDestinations() {
+  const destinations = new Map();
+  for (const candidate of plays) {
+    const sig = window.playClips.sigForPlay(candidate);
+    if (!sig || sig.startsWith("signals/")) continue;
+    // A shared media ID makes the actual recipient ambiguous.
+    destinations.set(sig, destinations.has(sig) ? null : candidate);
+  }
+  return destinations;
+}
+
+function _playEditorClipRecipient(play) {
+  return JSON.stringify([play.id, play.personnel, play.formation, play.playTag1, play.playTag2,
+    play.formTag1, play.formTag2, play.motion, play.shift, _playEditorClipIdentity(play)]);
+}
+
+function _playEditorClipReviewCurrent(review, play, current = _playEditorClipDestinations()) {
+  if (review.source !== _playEditorClipIdentity(play)) return false;
+  return review.recipients.every(([sig, identity]) => {
+    const candidate = current.get(sig);
+    return candidate && _playEditorClipRecipient(candidate) === identity;
+  });
+}
+
 function _playEditorClipGroups(play, isNew) {
   if (typeof plays === "undefined" || !Array.isArray(plays)) return [];
   // A position prefix changes the assignment, but F-Lid and Y-Lid share film.
-  const family = (name) => String(name || "").trim().replace(/^[a-z](?:\s*[-–—]\s*|\s+)/i, "")
+  const family = (name) => String(name || "").trim().replace(/^[fhxtyz](?:\s*[-–—]\s*|\s+)/i, "")
     .replace(/\s+/g, " ").toLowerCase();
   const name = family(isNew ? document.getElementById("pe-play")?.value : play.play);
   const oppositeNames = new Set();
@@ -2232,28 +2281,24 @@ function _playEditorClipGroups(play, isNew) {
     if (family(other?.play) === name) addOpposite(p.play);
   }
   const groups = new Map([name, ...oppositeNames].filter(Boolean).map((key) => [key, []]));
-  const seen = new Set(isNew ? [] : [window.playClips.sigForPlay(play)]);
-  for (const p of plays) {
+  const recipients = _playEditorClipDestinations();
+  if (!isNew) recipients.delete(window.playClips.sigForPlay(play));
+  for (const [sig, p] of recipients) {
+    if (!p) continue;
     const group = groups.get(family(p.play));
     if (!group) continue;
-    const sig = window.playClips.sigForPlay(p);
-    if (!sig || seen.has(sig)) continue;
-    seen.add(sig);
     group.push(sig);
   }
   const choices = Array.from(groups, ([key, targets]) => ({
     label: key[0].toUpperCase() + key.slice(1), targets,
   })).filter((group) => group.targets.length);
-  const source = isNew ? "" : window.playClips.sigForPlay(play);
   for (const { key, label } of PLAY_GROUP_FIELDS) {
     const value = isNew ? document.getElementById(`pe-${key}`)?.value : play[key];
     const names = new Map(playGroupNames(value).map((v) => [v.toLowerCase(), v]));
     for (const [match, display] of names) {
       const targets = new Set();
-      for (const candidate of plays) {
-        if (!playGroupNames(candidate[key]).some((v) => v.toLowerCase() === match)) continue;
-        const sig = window.playClips.sigForPlay(candidate);
-        if (sig && sig !== source) targets.add(sig);
+      for (const [sig, candidate] of recipients) {
+        if (candidate && playGroupNames(candidate[key]).some((v) => v.toLowerCase() === match)) targets.add(sig);
       }
       if (targets.size) choices.push({ label: `${label} · ${display}`, targets: [...targets], custom: true });
     }
@@ -2262,7 +2307,22 @@ function _playEditorClipGroups(play, isNew) {
 }
 
 async function _promptPlayEditorClip(play, isNew, file, savedClip) {
+  const generation = _playEditorMediaGeneration;
   const groups = _playEditorClipGroups(play, isNew);
+  const selected = () => [...new Set(groups.filter((group) => group.checkbox.checked).flatMap((group) => group.targets))];
+  const sourceSig = groups.length && !isNew ? window.playClips.sigForPlay(play) : "";
+  const oppositeId = groups.length && isNew ? _pendingPlayEditorRelations?.oppositeId : play.oppositeId;
+  const source = groups.length ? _playEditorClipIdentity(isNew ? _playEditorCollectRelationDraft() : play) : "";
+  const recipients = new Map();
+  if (groups.length) {
+    for (const [sig, candidate] of _playEditorClipDestinations()) {
+      if (!candidate) continue;
+      const name = [candidate.personnel, candidate.formation, candidate.formTag1, candidate.formTag2,
+        candidate.shift, candidate.motion, candidate.play, candidate.playTag1, candidate.playTag2]
+        .filter(Boolean).join(" ") || candidate.oneWord || "Untitled play";
+      recipients.set(sig, { name, identity: _playEditorClipRecipient(candidate) });
+    }
+  }
   if (savedClip && !groups.length) {
     showToast("No matching plays yet. Assign families or series in Cleanup Data.", { type: "info" });
     return null;
@@ -2278,43 +2338,83 @@ async function _promptPlayEditorClip(play, isNew, file, savedClip) {
       row.append(group.checkbox, `${group.custom ? "" : "All "}${group.label} (${group.targets.length} additional)`);
       options.append(row);
     }
+    const preview = document.createElement("details");
+    const count = document.createElement("summary");
+    const names = document.createElement("ul");
+    preview.append(count, names);
+    preview.hidden = true;
+    options.append(preview);
+    options.addEventListener("change", () => {
+      const targets = selected();
+      preview.hidden = !targets.length;
+      count.textContent = `Review ${targets.length} additional ${targets.length === 1 ? "play" : "plays"}`;
+      names.replaceChildren(...targets.map((sig) => {
+        const item = document.createElement("li");
+        item.textContent = recipients.get(sig).name;
+        return item;
+      }));
+    });
   }
   const title = savedClip ? savedClip.label || "" : file.name.replace(/\.[^.]+$/, "") || file.name;
-  const label = await showPrompt("Clip title (optional)", title.slice(0, 120), {
+  const label = await showPrompt("Clip title (optional)", title.slice(0, 120).replace(/[\uD800-\uDBFF]$/, ""), {
     title: savedClip ? "Copy Clip" : "Add Clip", iconName: "video",
     confirmText: savedClip ? "Copy" : isNew ? "Add Clip" : "Upload",
     maxLength: 120, extraContent: groups.length ? options : null,
   });
   if (label === null) return null;
-  const targets = [...new Set(groups.filter((group) => group.checkbox.checked).flatMap((group) => group.targets))];
+  if (generation !== _playEditorMediaGeneration) throw new Error("The editor changed. Select the clip again.");
+  const targets = selected();
   if (savedClip && !targets.length) {
     showToast("No plays selected. Nothing copied.", { type: "info" });
     return null;
   }
-  return { label: label.trim(), targets };
+  const review = targets.length ? {
+    source, sourceSig, oppositeId,
+    recipients: targets.map((sig) => [sig, recipients.get(sig).identity]),
+  } : null;
+  return { label: label.trim(), targets, review };
 }
 
 async function _uploadPlayEditorClip(play, clip, assertReady, savedClip = null) {
   const api = window.playClips;
   const { file, label, targets, originEvidence } = clip;
-  if (!targets?.length) return api.upload(play, file, label, { originEvidence });
-  const sigs = new Set(savedClip ? targets : [api.sigForPlay(play), ...targets]);
+  if (!targets?.length && !savedClip && !clip.review) return api.upload(play, file, label, { originEvidence });
+  if (!targets?.length) throw new Error("Select the destination plays again.");
+  const sourceSig = api.sigForPlay(play);
+  const checkReview = () => {
+    assertReady();
+    const destinations = _playEditorClipDestinations();
+    const current = destinations.get(sourceSig);
+    if (!current || current.id !== play.id || !clip.review ||
+        (clip.review.sourceSig && (clip.review.sourceSig !== sourceSig || current.oppositeId !== clip.review.oppositeId)) ||
+        !_playEditorClipReviewCurrent(clip.review, current, destinations)) {
+      throw new Error("The play or clip destinations changed. Review the selection and try again.");
+    }
+  };
+  checkReview();
+  // Use exactly the IDs shown in the review, even if the editor has since closed.
+  const sigs = new Set(clip.review.recipients.map(([sig]) => sig));
+  if (sigs.has(sourceSig) || targets.length !== sigs.size || targets.some((sig) => !sigs.has(sig))) {
+    throw new Error("The selected plays changed. Review the clip destinations again.");
+  }
+  const ordered = savedClip ? targets : [sourceSig, ...targets];
   let prepared;
   if (savedClip) {
     const response = await fetch(api.fileUrl(play, savedClip.id), { credentials: "same-origin" });
-    if (!response.ok) throw new Error("Could not load the saved clip.");
+    if (response.status !== 200) throw new Error("Could not load the complete saved clip.");
     const uploadFile = await response.blob();
-    if (!uploadFile.size || !uploadFile.type.startsWith("video/")) throw new Error("Could not read the saved video.");
+    if (!uploadFile.size || (savedClip.size && Number(savedClip.size) !== uploadFile.size) || !uploadFile.type.startsWith("video/")) throw new Error("Could not read the saved video.");
     prepared = { uploadFile, uploadDuration: savedClip.duration };
   } else {
     prepared = await api.prepareSilentVideoUpload(file);
   }
   let uploaded = 0;
+  let duplicates = 0;
   let full = 0;
   let queued = 0;
   let error = "";
   // Each destination needs its own retry identity, but encoding only runs once.
-  for (const sig of sigs) {
+  for (const sig of ordered) {
     assertReady();
     try {
       const existing = await api.listForSig(sig, { force: true });
@@ -2323,21 +2423,26 @@ async function _uploadPlayEditorClip(play, clip, assertReady, savedClip = null) 
         full++;
         continue;
       }
-      const result = await api.uploadPreparedWithRetryForSig(sig, { ...prepared }, label, { originEvidence });
+      checkReview();
+      const result = await api.uploadPreparedWithRetryForSig(sig, { ...prepared }, label, {
+        originEvidence, idempotencyKey: `group-clip-${crypto.randomUUID()}`,
+        beforeSend: checkReview,
+      });
       if (!result?.ok) {
         error = result?.error || "Review this device before retrying.";
         break;
       }
-      if (result.queued) queued++;
+      if (result.duplicate) duplicates++;
+      else if (result.queued) queued++;
       else uploaded++;
     } catch (err) {
       error = err.message || "Upload failed.";
       break;
     }
   }
-  const remaining = sigs.size - uploaded - full - queued;
-  const summary = [`Clip added to ${uploaded} of ${sigs.size} plays.`,
-    full && `${full} already full.`, queued && `${queued} queued for retry.`,
+  const remaining = ordered.length - uploaded - full - queued - duplicates;
+  const summary = [`Clip added to ${uploaded} of ${ordered.length} plays.`,
+    duplicates && `${duplicates} already had this clip.`, full && `${full} already full.`, queued && `${queued} queued for retry.`,
     remaining && `${remaining} unconfirmed.`, error].filter(Boolean).join(" ");
   showToast(summary, { type: full || remaining ? "warning" : queued ? "info" : "success", duration: 6500 });
   return { ok: !remaining, batch: true };
@@ -2441,7 +2546,7 @@ function _wirePlayEditorClips(play, isNew) {
   }
 
   const sig = window.playClips.sigForPlay(play);
-  if (!sig) {
+  if (!sig || sig.startsWith("signals/")) {
     listEl.innerHTML = `<div class="pb-editor-clips-empty">This play has no stable signature for clips.</div>`;
     if (actionsEl) actionsEl.style.display = "none";
     return;
@@ -2833,8 +2938,15 @@ function _flushPendingPlayEditorMedia(play) {
       })());
     }
     if (_pendingPlayEditorClips.length && typeof window.playClips !== "undefined") {
+      // Serialize uploads sharing the same play so each sees the previous manifest.
+      let previous = Promise.resolve();
       _pendingPlayEditorClips.forEach((clip) => {
-        tasks.push(_uploadPlayEditorClip(play, clip, assertReady));
+        const task = previous.then(() => {
+          assertReady();
+          return _uploadPlayEditorClip(play, clip, assertReady);
+        });
+        tasks.push(task);
+        previous = task.catch(() => {});
       });
     }
     return Promise.allSettled(tasks);

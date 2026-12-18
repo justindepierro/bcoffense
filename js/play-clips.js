@@ -832,6 +832,7 @@
       throw error;
     }
     opts.assertWriterReady?.();
+    opts.beforeSend?.();
     let response;
     try {
       response = await fetch(manifestUrl(sig), {
@@ -865,7 +866,7 @@
     }
     if (_indexSet) _indexSet.add(sig);
     invalidateManifestCache(sig);
-    if (typeof window.recordPlayerPublishStatus === "function") {
+    if (!data.duplicate && typeof window.recordPlayerPublishStatus === "function") {
       window.recordPlayerPublishStatus(opts.publishType || "clips", {
         updatedAt: data.clip?.uploadedAt || new Date().toISOString(),
         label: data.clip?.label

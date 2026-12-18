@@ -706,7 +706,7 @@ test("focused bulk merge checks for changes while confirmation is open", async (
 test("families and series persist, survive CSV and offer shared film across different calls", async ({ page }) => {
   const cleanup = page.locator("#playbookSanitizeOverlay");
   const fields = {
-    formationFamily: "Spread", playFamily: "Core calls", playSubfamily: "First install", series: "Opening drive",
+    formationFamily: "Spread", playFamily: "Lid / Trash", playSubfamily: "First install", series: "Opening drive",
   };
   for (const [field, value] of Object.entries(fields)) {
     await cleanup.locator("#playbookSanitizeField").selectOption(field);

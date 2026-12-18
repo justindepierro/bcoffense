@@ -399,7 +399,8 @@ function _sanitizeBucketViewActive(def = _sanitizeFieldDef(_sanitizeFieldKey)) {
 
 function _sanitizeBucketValues(value) {
   // Match the separators accepted by call sheet criteria, retaining display case.
-  return playGroupNames(value);
+  if (_sanitizeFieldDef(_sanitizeFieldKey).group) return playGroupNames(value);
+  return String(value ?? "").split(/[,|;\/]+/).map((part) => part.trim()).filter(Boolean);
 }
 
 function _sanitizeBuckets(def, entries) {
@@ -432,7 +433,9 @@ function _sanitizeBuckets(def, entries) {
 function _sanitizeInputValue(input, previous) {
   const value = input.value.trim();
   const source = input.dataset.sanitizeBucket;
-  return source === undefined ? value : _sanitizeBucketEditValue(previous, source, value);
+  if (source !== undefined) return _sanitizeBucketEditValue(previous, source, value);
+  if (value !== previous && _sanitizeFieldDef(_sanitizeFieldKey).group) return playGroupNames(value).join(",");
+  return value;
 }
 
 function _sanitizeBucketEditValue(previous, source, value, add = false) {
@@ -1004,13 +1007,14 @@ async function applySanitizeBucketSelection(action) {
 
   const def = _sanitizeFieldDef(fieldKey);
   const buckets = _sanitizeBuckets(def, _sanitizeSourceEntries());
-  const targetKey = typed.trim().toLowerCase();
-  if (def.group && (/[,|;\/]/.test(typed) || targetKey === source)) {
-    showToast("Choose a different group name without commas, slashes, pipes or semicolons.", { type: "warning" });
+  const normalized = def.group ? typed.trim().replace(/\s+/g, " ") : typed.trim();
+  const targetKey = normalized.toLowerCase();
+  if (def.group && (typed.includes(",") || targetKey === source)) {
+    showToast("Choose a different group name without commas.", { type: "warning" });
     return;
   }
   if ((!def.group && !buckets.has(targetKey)) || targetKey === source) return;
-  const destination = buckets.get(targetKey)?.label || typed.trim();
+  const destination = buckets.get(targetKey)?.label || normalized;
   const sourceBucket = buckets.get(source);
   const selection = new Set(_sanitizeBucketSelection);
   const changes = [];

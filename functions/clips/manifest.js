@@ -258,6 +258,20 @@ async function uploadClipWithLease(context, access, lease) {
       error: "This retry identity belongs to a different clip. Refresh and upload the video again.",
     }, { status: 409 });
   }
+  // Group operations can overlap, including a retry after a partially completed
+  // copy. Only reuse a verified object on this exact play, under the writer lease.
+  if (!prior && !replaceExisting && idempotency.key.startsWith("group-clip-")) {
+    for (const item of entries) {
+      if (!item?.idempotencyKey || item.checksum !== entry.checksum ||
+          item.size !== entry.size || item.contentType !== entry.contentType) continue;
+      const expectedId = await idempotentClipId(access.teamId, sig, item.idempotencyKey);
+      if (item.id !== expectedId || item.r2key !== canonicalClipR2Key(access.teamId, expectedId)) continue;
+      const object = await bucket.head(item.r2key);
+      if (isMatchingIdempotentClipObject(object, item, access.teamId, sig)) {
+        return authJson({ ok: true, clip: publicClip(item), duplicate: true });
+      }
+    }
+  }
   if (!prior && !replaceExisting && entries.length >= MAX_CLIPS_PER_PLAY) {
     return authJson(
       { ok: false, error: `This play already has the maximum of ${MAX_CLIPS_PER_PLAY} clips.` },

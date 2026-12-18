@@ -241,6 +241,27 @@ console.log("\n▸ Clip R2 retention contract");
   );
 }
 
+// Different group selections can resolve to the same destination.
+{
+  const { env, kv, bucket } = makeEnvironment();
+  const sig = "play/shared-film";
+  async function send(target, idempotencyKey, body) {
+    const request = await makeStaffRequest(env, "POST", target, "", { idempotencyKey, body });
+    return (await onRequestPost({ request, env })).json();
+  }
+  const original = await send(sig, "clip-original-upload-001");
+  const repeat = await send(sig, "group-clip-another-selection");
+  assert(repeat.duplicate && repeat.clip.id === original.clip.id, "group copy reuses exact verified destination bytes");
+  assert(bucket.puts.length === 1 && JSON.parse(kv.values.get(teamManifestKey(sig))).length === 1,
+    "repeated group copy consumes no object or clip slot");
+  const different = await send(sig, "group-clip-different-content", new Uint8Array([4, 3, 2, 1]));
+  assert(different.ok && !different.duplicate, "equal size does not collapse different clips");
+  const other = await send("play/other", "group-clip-different-play");
+  assert(other.ok && other.clip.id !== original.clip.id, "matching film on another play has independent storage");
+  const single = await send(sig, "clip-separate-manual-upload");
+  assert(single.ok && !single.duplicate, "single uploads preserve existing behavior");
+}
+
 // Two tabs can flush the same durable upload job concurrently. Their shared
 // retry key derives one scoped immutable ID, and their racing manifest writes
 // still converge on one active entry.

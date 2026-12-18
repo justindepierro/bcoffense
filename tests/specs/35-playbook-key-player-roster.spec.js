@@ -1028,7 +1028,7 @@ test("clip title and optional Lid and Trash groups work for new uploads and save
   await page.evaluate(() => {
     closePlayEditor();
     plays = ["F-Lid", "LID", "Y-Lid", "Trash", "H-Trash", "Solid", "Lid Screen"].map((play, i) =>
-      ({ play, id: String(i + 1), mediaId: "film-" + i, formation: "Trips" }));
+      ({ play, id: String(i + 1), mediaId: "film-" + i, formation: "Trips", series: i < 3 ? "Opening" : "" }));
     filteredPlays = plays.slice();
     window.sentFilm = [];
     window.encodedFilm = 0;
@@ -1057,6 +1057,9 @@ test("clip title and optional Lid and Trash groups work for new uploads and save
   await expect(modal.getByRole("checkbox", { checked: true })).toHaveCount(0);
   await modal.getByLabel(/All Lid/).check();
   await modal.getByLabel(/All Trash/).check();
+  await modal.getByLabel(/Series · Opening/).check();
+  await modal.getByText("Review 4 additional plays").click();
+  await expect(modal.locator(".pb-clip-groups li")).toHaveCount(4);
   await modal.getByRole("button", { name: "Upload" }).click();
   await expect.poll(() => page.evaluate(() => window.sentFilm.slice().sort())).toEqual(
     [0, 1, 2, 3].map((i) => ["film-" + i, "Week 2", "new"]),
@@ -1067,4 +1070,109 @@ test("clip title and optional Lid and Trash groups work for new uploads and save
   await modal.getByRole("button", { name: "Copy", exact: true }).click();
   await expect.poll(() => page.evaluate(() => window.sentFilm.slice(4))).toEqual([["film-3", "Saved film", "saved"]]);
   expect(await page.evaluate(() => window.encodedFilm)).toBe(1);
+});
+
+test("pending group film requires a fresh selection after a new play is renamed", async ({ page }) => {
+  await page.evaluate(() => {
+    closePlayEditor();
+    window.playClips.canManage = () => true;
+    addNewPlay();
+  });
+  await page.locator("#pe-play").fill("Power");
+  await page.locator("#peClipFile").setInputFiles({
+    name: "Power.mov", mimeType: "video/quicktime", buffer: Buffer.from("film"),
+  });
+  const modal = page.getByRole("dialog", { name: "Add Clip", exact: true });
+  await modal.getByLabel(/All Power/).check();
+  await modal.getByRole("button", { name: "Add Clip" }).click();
+  await expect(page.locator("[data-pending-clip-idx]")).toBeVisible();
+  await page.locator("#pe-play").fill("Counter");
+  expect(await page.evaluate(() => savePlayEditor())).toBe(false);
+  await expect(page.locator("#pe-play")).toHaveValue("Counter");
+  expect(await page.evaluate(() => plays.length)).toBe(1);
+  await page.locator("[data-pending-clip-remove]").click();
+  expect(await page.evaluate(() => savePlayEditor())).toBe(true);
+});
+
+test("film matching excludes ambiguous media IDs, signals and unrelated gap names", async ({ page }) => {
+  expect(await page.evaluate(() => {
+    plays = ["A Gap", "B Gap", "A Gap", "A Gap", "A Gap", "A Gap"].map((play, i) => ({
+      id: String(i), play, mediaId: ["source", "wrong", "shared", "shared", "signals/other", "correct"][i],
+    }));
+    return _playEditorClipGroups(plays[0], false).flatMap((g) => g.targets);
+  })).toEqual(["correct"]);
+});
+
+test("saved film rejects partial video responses and a destination changed during preflight", async ({ page }) => {
+  const result = await page.evaluate(async () => {
+    const source = plays[0];
+    const target = { id: "p2", play: "Power", formation: "Trips" };
+    plays.push(target);
+    const api = window.playClips;
+    let writes = 0;
+    const sig = api.sigForPlay(target);
+    const clip = {
+      label: "Film", targets: [sig],
+      review: {
+        source: _playEditorClipIdentity(source),
+        recipients: [[sig, _playEditorClipRecipient(target)]],
+      },
+    };
+    const saved = { id: "saved", size: 4 };
+    const originalFetch = window.fetch;
+    try {
+      api.uploadPreparedWithRetryForSig = async () => { writes++; return { ok: true }; };
+      api.listForSig = async () => { target.play = "Changed"; return []; };
+      const video = new Blob(["film"], { type: "video/mp4" });
+      window.fetch = async () => new Response(video, { status: 206 });
+      const partial = await _uploadPlayEditorClip(source, clip, () => {}, saved).catch((error) => error.message);
+      window.fetch = async () => new Response(video);
+      const changed = await _uploadPlayEditorClip(source, clip, () => {}, saved);
+      return { partial, changed, writes };
+    } finally {
+      window.fetch = originalFetch;
+    }
+  });
+  expect(result.partial).toContain("complete saved clip");
+  expect(result.changed.ok).toBe(false);
+  expect(result.writes).toBe(0);
+});
+
+test("new play group clips upload to the saved ID and the reviewed play only", async ({ page }) => {
+  await page.evaluate(() => {
+    closePlayEditor();
+    window.groupFilmUploads = [];
+    Object.assign(window.playClips, {
+      canManage: () => true,
+      listForSig: async () => [],
+      prepareSilentVideoUpload: async (uploadFile) => ({ uploadFile }),
+      uploadPreparedWithRetryForSig: async (sig, prepared, label, options) => {
+        options.beforeSend();
+        window.groupFilmUploads.push({ sig, label, key: options.idempotencyKey });
+        return { ok: true };
+      },
+    });
+    addNewPlay();
+  });
+  await page.locator("#pe-play").fill("Power");
+  await page.locator("#pe-formation").fill("Bunch");
+  await page.locator("#peClipFile").setInputFiles({
+    name: "Install.mp4", mimeType: "video/mp4", buffer: Buffer.from("film"),
+  });
+  const modal = page.getByRole("dialog", { name: "Add Clip", exact: true });
+  await modal.getByLabel(/All Power/).check();
+  await modal.getByRole("button", { name: "Add Clip" }).click();
+  await expect(page.locator("[data-pending-clip-idx]")).toBeVisible();
+  expect(await page.evaluate(() => savePlayEditor())).toBe(true);
+  await expect.poll(() => page.evaluate(() => window.groupFilmUploads.length)).toBe(2);
+  const result = await page.evaluate(() => ({
+    uploads: window.groupFilmUploads,
+    expected: plays.map((p) => window.playClips.sigForPlay(p)).sort(),
+  }));
+  expect(result.uploads.map((item) => item.sig).sort()).toEqual(result.expected);
+  expect(new Set(result.uploads.map((item) => item.key)).size).toBe(2);
+  for (const item of result.uploads) {
+    expect(item.key).toMatch(/^group-clip-/);
+    expect(item.label).toBe("Install");
+  }
 });
