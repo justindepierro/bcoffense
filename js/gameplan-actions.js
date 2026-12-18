@@ -200,8 +200,7 @@ function toggleGamePlanLibrarySelect(sig) {
   if (!sig) return;
   if (_gpSelected.has(sig)) _gpSelected.delete(sig);
   else _gpSelected.add(sig);
-  // Light re-render of just the row classes — easier to re-render whole list
-  requestRenderGamePlan();
+  if (!_gpRefreshPhoneSelection()) requestRenderGamePlan();
 }
 
 function updateGamePlanFilter(field, valueOrEvent) {
@@ -595,12 +594,12 @@ function autoRouteHoldingBox() {
 function gpSelectAllVisible() {
   const board = _gpEnsureBoard();
   _gpFilteredLibrary(board).forEach((p) => _gpSelected.add(_gpPlaySignature(p)));
-  requestRenderGamePlan();
+  if (!_gpRefreshPhoneSelection()) requestRenderGamePlan();
 }
 
 function gpClearLibrarySelection() {
   _gpSelected.clear();
-  requestRenderGamePlan();
+  if (!_gpRefreshPhoneSelection()) requestRenderGamePlan();
 }
 
 function gpInvertVisibleSelection() {
@@ -610,7 +609,7 @@ function gpInvertVisibleSelection() {
     if (_gpSelected.has(sig)) _gpSelected.delete(sig);
     else _gpSelected.add(sig);
   });
-  requestRenderGamePlan();
+  if (!_gpRefreshPhoneSelection()) requestRenderGamePlan();
 }
 
 async function gpAddAllVisibleToBox(trigger = document.activeElement) {

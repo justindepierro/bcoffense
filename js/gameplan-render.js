@@ -142,7 +142,7 @@ function _gpCaptureLibraryFocus(active) {
 function _gpRestoreLibraryFocus(root, focus) {
   if (!focus) return;
   const target = root.querySelector(focus.selector);
-  if (!target || target.disabled) {
+  if (!target || target.disabled || target.hidden) {
     if (focus.selector === "#gpPhoneAssign" && focusLayerElement(root.querySelector("#gpBulkSheetTrigger"))) return;
     root.querySelector("#gpLibrarySearch")?.focus({ preventScroll: true });
     return;
@@ -154,6 +154,72 @@ function _gpRestoreLibraryFocus(root, focus) {
 }
 
 let _gpRenderedLibraryCriteria = "";
+const GP_PHONE_LIBRARY_BATCH = 48;
+
+// The full filtered array drives search, counts and bulk actions. Only the
+// row markup is incremental. Listeners belong to this render's scrollport.
+function _gpBindPhoneLibrary(list, matches, renderRow) {
+  function appendThrough(end) {
+    const start = list.childElementCount;
+    if (start >= end || start >= matches.length || !list.isConnected) return;
+    list.insertAdjacentHTML("beforeend", matches.slice(start, end).map(renderRow).join(""));
+  }
+  function appendBatch() {
+    appendThrough(list.childElementCount + GP_PHONE_LIBRARY_BATCH);
+  }
+  list.addEventListener("scroll", () => {
+    if (list.childElementCount < matches.length &&
+        list.scrollHeight - list.scrollTop <= 2 * list.clientHeight) appendBatch();
+  }, { passive: true });
+  // Native Tab and screen-reader focus can reach the end before a scroll event.
+  list.addEventListener("focusin", event => {
+    if (list.lastElementChild?.contains(event.target)) appendBatch();
+  });
+  list.addEventListener("keydown", event => {
+    if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    const row = event.target.closest(".gp-play-row");
+    if (!row) return;
+    let target;
+    switch (event.key) {
+      case "Home": target = list.firstElementChild; break;
+      case "End":
+        appendThrough(matches.length);
+        target = list.lastElementChild;
+        break;
+      case "ArrowDown":
+        if (!row.nextElementSibling) appendBatch();
+        target = row.nextElementSibling;
+        break;
+      case "ArrowUp": target = row.previousElementSibling; break;
+      default: return;
+    }
+    event.preventDefault();
+    target?.querySelector(".gp-play-row-checkbox")?.focus();
+  });
+}
+
+function _gpLibraryCountText(count) {
+  return count + " of " + plays.length + (_gpSelected.size ? " • " + _gpSelected.size + " selected" : "");
+}
+
+// Keep the loaded rows and the focused checkbox intact even after a long scroll.
+function _gpRefreshPhoneSelection() {
+  const list = document.getElementById("gpLibraryList");
+  if (!list?.dataset.matchCount) return false;
+  for (const row of list.children) {
+    const checked = _gpSelected.has(row.dataset.sig);
+    row.classList.toggle("is-selected", checked);
+    row.querySelector(".gp-play-row-checkbox").checked = checked;
+  }
+  const pane = list.closest("#gpLibraryPane");
+  pane.querySelector(".gp-library-count").textContent = _gpLibraryCountText(list.dataset.matchCount);
+  pane.querySelector("#gpAddSelected").disabled = !_gpSelected.size;
+  const assign = pane.querySelector("#gpPhoneAssign");
+  assign.hidden = !_gpSelected.size;
+  assign.textContent = "Add (" + _gpSelected.size + ")…";
+  syncGamePlanBulkSheetForViewport();
+  return true;
+}
 
 function renderGamePlan() {
   const root = document.getElementById("gameplan");
@@ -241,13 +307,19 @@ function renderGamePlan() {
 
   const toolbarHtml = _gpRenderLibraryFilters(opponent);
   const filtered = _gpFilteredLibrary(board);
+  const batchRows = document.body.classList.contains("shell-phone") && filtered.length > GP_PHONE_LIBRARY_BATCH;
+  const previousList = root.querySelector("#gpLibraryList");
+  const keepRows = criteria === _gpRenderedLibraryCriteria && previousList?.dataset.matchCount &&
+    (previousList.scrollTop > 0 || previousList.contains(active));
+  const initialCount = batchRows ? Math.max(GP_PHONE_LIBRARY_BATCH, keepRows ? previousList.childElementCount : 0) : filtered.length;
+  const renderRow = play => _gpRenderLibraryRow(play, assignedSigs, renderCtx);
   const libraryHtml = `
     <aside class="gp-library app-library-pane" id="gpLibraryPane" role="region"
       aria-label="Game Plan play library" aria-hidden="${libraryCollapsed ? "true" : "false"}">
       <div class="gp-library-header">
-        ${_gpSelected.size ? `<button type="button" class="btn btn-primary btn-sm gp-phone-assign" id="gpPhoneAssign" data-action="assignSelectedToGamePlanBox">Add (${_gpSelected.size})…</button>` : ""}
+        <button type="button" class="btn btn-primary btn-sm gp-phone-assign" id="gpPhoneAssign" data-action="assignSelectedToGamePlanBox" ${_gpSelected.size ? "" : "hidden"}>Add (${_gpSelected.size})…</button>
         <span class="gp-library-title">Library</span>
-        <span class="gp-library-count">${filtered.length} of ${plays.length}${_gpSelected.size > 0 ? ` • ${_gpSelected.size} selected` : ""}</span>
+        <span class="gp-library-count">${_gpLibraryCountText(filtered.length)}</span>
         <button type="button" class="btn btn-sm btn-secondary gp-bulk-trigger" id="gpBulkSheetTrigger"
           data-action="openGamePlanBulkSheet" title="Bulk selection actions" aria-haspopup="dialog"
           aria-controls="gpBulkSheetOverlay" aria-expanded="${_gpShowBulkSheet ? "true" : "false"}">⋯ Bulk</button>
@@ -271,10 +343,10 @@ function renderGamePlan() {
         <button id="gpAddAllVisible" type="button" class="btn btn-sm" data-action="gpAddAllVisibleToBox" title="Add every visible play to a box you pick">${communicationIcon("plus")} Add all visible to…</button>
       </div>
       <div class="gp-library-list app-library-list" id="gpLibraryList"
-        data-approved-scroller="gameplan-library-results">
+        data-approved-scroller="gameplan-library-results" ${batchRows ? `data-match-count="${filtered.length}"` : ""}>
         ${filtered.length === 0
       ? `<div class="gp-box-empty">No plays match the current filters.</div>`
-      : filtered.map((p) => _gpRenderLibraryRow(p, assignedSigs, renderCtx)).join("")}
+      : (batchRows ? filtered.slice(0, initialCount) : filtered).map(renderRow).join("")}
       </div>
     </aside>`;
 
@@ -339,6 +411,7 @@ function renderGamePlan() {
     root.querySelector(`button[data-action="${action}"][data-arg="${CSS.escape(arg)}"]`)?.focus({ preventScroll: true });
   }
   _gpAttachLibraryHandlers();
+  if (batchRows) _gpBindPhoneLibrary(root.querySelector("#gpLibraryList"), filtered, renderRow);
   _gpAttachBoxHandlers();
   _gpAttachTrashZoneHandlers();
   libraryScrollports.forEach(({ selector, scrollTop }) => {

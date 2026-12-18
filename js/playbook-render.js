@@ -259,17 +259,11 @@ function renderPlaybook() {
       // object must not make a known-dangling remote record look diagram-ready
       // in the player study feed; staff still retain their local copy for the
       // admin recovery workflow.
-      const localDisplaySig =
-        isStudyPortal && remoteImage?.status === "unavailable" ? "" : localImageSig;
-      const remoteImageSig = hasCloudDiagram ? mediaId : "";
-      const hasPlayerDiagram = Boolean(localDisplaySig || hasCloudDiagram);
-      const playerDiagramState = hasPlayerDiagram
-        ? "ready"
-        : remoteImage?.status === "unavailable"
-          ? "unavailable"
-          : remoteImage?.status === "unpublished"
-            ? "unpublished"
-            : "missing";
+      const blockedStatus = isStudyPortal ? _pbBlockedDiagramStatus(remoteImage) : "";
+      const localDisplaySig = blockedStatus ? "" : localImageSig;
+      const remoteImageSig = hasCloudDiagram && !blockedStatus ? mediaId : "";
+      const hasPlayerDiagram = Boolean(localDisplaySig || remoteImageSig);
+      const playerDiagramState = blockedStatus || (hasPlayerDiagram ? "ready" : "missing");
       return {
         play,
         idx: start + localIdx,
@@ -425,6 +419,8 @@ function renderPlaybook() {
       const container = document.getElementById("playbookContainer");
       if (container) container.insertBefore(cardsEl, container.firstChild);
     }
+    _pbThumbObserver?.disconnect();
+    _pbThumbObserver = null;
     cardsEl.innerHTML = pageItems
       .map((item) => {
         const { play, idx, gpSig, onWristband, imageSig } = item;
@@ -819,6 +815,13 @@ function _truncatePlayerPlaybookText(text, maxLength) {
 
 let _pbThumbObserver = null;
 
+function _pbBlockedDiagramStatus(manifest) {
+  if (manifest?.status === "unavailable" || (manifest?.published && manifest.available === false)) return "unavailable";
+  if (manifest?.status === "unauthorized" || manifest?.status === "auth-required") return "auth-required";
+  if (manifest?.status === "unpublished") return "unpublished";
+  return "";
+}
+
 function hydratePlayerPlaybookThumbnails(root = document) {
   if (
     typeof window === "undefined" ||
@@ -827,7 +830,14 @@ function hydratePlayerPlaybookThumbnails(root = document) {
   ) {
     return;
   }
+  const viewer = window.getCurrentAuthUser?.();
+  const isCurrent = (media) => {
+    const current = window.getCurrentAuthUser?.();
+    return media.isConnected && viewer?.role === current?.role &&
+      viewer?.d1UserId === current?.d1UserId && viewer?.username === current?.username;
+  };
   const hydrateCard = (media) => {
+    if (!isCurrent(media)) return;
     if (media.dataset.pbThumbLoading === "true" || media.dataset.pbThumbLoaded === "true") {
       return;
     }
@@ -908,19 +918,17 @@ function hydratePlayerPlaybookThumbnails(root = document) {
 
     const cachedUrl =
       typeof window.playImages.urlFor === "function" ? window.playImages.urlFor(sig) : null;
-    // Preserve the instant offline/cache path for ordinary diagrams. The one
-    // exception is an already-known dangling cloud manifest: that record is
-    // authoritative evidence that its immutable binary is gone, so never let
-    // a stale local object make it look ready.
-    const knownRemote =
-      play && typeof window.playImages.getCachedRemoteManifestForPlay === "function"
-        ? window.playImages.getCachedRemoteManifestForPlay(play)
-        : null;
-    const hasKnownDanglingRemote = Boolean(
-      knownRemote?.status === "unavailable" ||
-      (knownRemote?.published && knownRemote?.available === false),
+    // Recheck the manifest when the card enters view. An earlier object
+    // URL must not override a withdrawn diagram or a denied media request.
+    const blockedStatus = () => _pbBlockedDiagramStatus(
+      play && window.playImages.getCachedRemoteManifestForPlay?.(play),
     );
-    if (cachedUrl && !hasKnownDanglingRemote) {
+    const blocked = blockedStatus();
+    if (blocked) {
+      setState(blocked);
+      return;
+    }
+    if (cachedUrl) {
       setUrl(cachedUrl);
       return;
     }
@@ -934,17 +942,18 @@ function hydratePlayerPlaybookThumbnails(root = document) {
           : Promise.resolve({ status: "missing", url: "" });
     readinessPromise
       .then((readiness) => {
-        if (!media.isConnected) return;
+        if (!isCurrent(media)) return;
+        const denied = blockedStatus() || _pbBlockedDiagramStatus(readiness);
+        if (denied) {
+          setState(denied);
+          return;
+        }
         if (readiness?.url) {
           setUrl(readiness.url);
           return;
         }
-        if (readiness?.status === "unpublished") {
-          setState("unpublished");
-        } else if (readiness?.status === "offline") {
+        if (readiness?.status === "offline") {
           setState("offline");
-        } else if (readiness?.status === "unavailable") {
-          setState("unavailable");
         } else if (readiness?.status === "load-error") {
           setState("load-error");
         } else {
@@ -952,7 +961,7 @@ function hydratePlayerPlaybookThumbnails(root = document) {
         }
       })
       .catch(() => {
-        if (!media.isConnected) return;
+        if (!isCurrent(media)) return;
         setState("error");
       })
       .finally(() => {
@@ -993,16 +1002,15 @@ function hydratePlayerPlaybookThumbnails(root = document) {
     }
   }
 
-  // Cards with an already-resolved object URL hydrate instantly. Uncached cards
-  // are gated behind an IntersectionObserver so off-screen player diagrams do
-  // NOT download blobs until they scroll near the viewport — the key phone win.
+  // Even cached diagrams require decoding and drawing a canvas. Gate both
+  // paths so hidden tabs and distant rows do no thumbnail work.
   if (_pbThumbObserver) _pbThumbObserver.disconnect();
   _pbThumbObserver =
     typeof IntersectionObserver === "function"
       ? new IntersectionObserver(
           (entries, obs) => {
             entries.forEach((entry) => {
-              if (!entry.isIntersecting) return;
+              if (obs !== _pbThumbObserver || !entry.isIntersecting) return;
               obs.unobserve(entry.target);
               hydrateCard(entry.target);
             });
@@ -1012,16 +1020,8 @@ function hydratePlayerPlaybookThumbnails(root = document) {
       : null;
 
   cards.forEach((media) => {
-    const sig = media.dataset.pbThumbSig || "";
-    const cachedUrl =
-      typeof window.playImages.urlFor === "function"
-        ? window.playImages.urlFor(sig)
-        : null;
-    if (cachedUrl || !_pbThumbObserver) {
-      hydrateCard(media);
-    } else {
-      _pbThumbObserver.observe(media);
-    }
+    if (_pbThumbObserver) _pbThumbObserver.observe(media);
+    else hydrateCard(media);
   });
 }
 

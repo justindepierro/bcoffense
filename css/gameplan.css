@@ -4816,7 +4816,7 @@ body.gp-printing .gp-print-detail-val {
 
 @media screen and (orientation: portrait) {
   body.shell-phone.is-staff-mobile-shell #gameplan {
-    .gp-phone-opponent, .gp-phone-library, .gp-phone-assign {
+    .gp-phone-opponent, .gp-phone-library, .gp-phone-assign:not([hidden]) {
       display: inline-flex;
       min-height: 44px;
       min-width: 44px;
@@ -4824,7 +4824,7 @@ body.gp-printing .gp-print-detail-val {
       align-items: center;
     }
     .gp-header-empty:has(+ .gp-phone-opponent),
-    .gp-phone-assign + .gp-library-title,
+    .gp-phone-assign:not([hidden]) + .gp-library-title,
     .gp-cmd-empty :is(.gp-cmd-count, .gp-cmd-kicker, .gp-health-svg, .gp-health-score) {
       display: none;
     }

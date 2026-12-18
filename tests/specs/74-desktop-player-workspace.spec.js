@@ -75,7 +75,7 @@ async function openPlayer(page, state = { release: buildRelease() }) {
   await page.route("**/api/notifications/count", (route) => route.fulfill({ json: { ok: true, unread: 0 } }));
   await page.route("**/api/quiz-assignments", (route) => route.fulfill({ json: { ok: true, assignments: [] } }));
   const manifest = (sig) => {
-    const published = sig === counter.mediaId;
+    const published = state.release?.media?.diagramMediaIds?.includes(sig) ?? false;
     return { ok: true, published, available: published, version: "audit-v1",
       contentType: "image/png", size: imageBytes.length };
   };
@@ -109,7 +109,7 @@ async function openPlayer(page, state = { release: buildRelease() }) {
 }
 
 test.beforeEach(async ({}, testInfo) => {
-  const projects = testInfo.title.startsWith("Phone Signals") ? ["webkit-iphone", "phone-narrow"] : ["chromium-desktop", "desktop-webkit"];
+  const projects = testInfo.title.startsWith("Phone ") ? ["webkit-iphone", "phone-narrow"] : ["chromium-desktop", "desktop-webkit"];
   test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1" || !projects.includes(testInfo.project.name),
     "Uses an isolated player release.");
 });
@@ -448,4 +448,94 @@ test("Phone Signals opens published video and shows one message when withdrawn",
   await expect(page.locator("#playerScriptLauncherList")).toContainText("Revised Walkthrough");
   await goToTab(page, "quiz");
   await expect(page.locator("#quiz.panel.active")).toBeVisible();
+});
+
+test("Phone diagrams defer distant cards across visits and respect changed availability", async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 640 });
+  const release = buildRelease();
+  release.playbook = Array.from({ length: 50 }, (_, i) => ({
+    ...counter, id: "call-" + i, mediaId: "play:call-" + i, play: "Practice call " + i,
+  }));
+  release.media.diagramMediaIds = release.playbook.map(play => play.mediaId);
+  const files = [];
+  page.on("request", request => {
+    const url = new URL(request.url());
+    if (url.pathname === "/images/file") files.push(url.searchParams.get("sig"));
+  });
+  await openPlayer(page, { release });
+  await goToTab(page, "playbook");
+  const media = page.locator("#pbCards [data-pb-thumb-idx]");
+  await expect(media).toHaveCount(50);
+  await expect(media.first()).toHaveClass(/is-loaded/);
+  await expect(media.last()).not.toHaveClass(/is-loaded/);
+  expect(files).not.toContain("play:call-49");
+  // Simulate a fully warm cache. Count actual thumbnail render requests, not
+  // metadata lookups, and keep the regular canvas renderer in the loop.
+  await page.evaluate((url) => {
+    const api = window.playImages;
+    const render = api.renderSmartDiagramImage;
+    window.thumbCalls = [];
+    api.getCachedRemoteManifestForPlay = () => ({ published: true, available: true });
+    api.urlFor = () => url;
+    api.renderSmartDiagramImage = (img, ...args) => {
+      const media = img.closest("[data-pb-thumb-idx]");
+      if (media) window.thumbCalls.push(media.dataset.pbThumbIdx);
+      return render(img, ...args);
+    };
+  }, "data:image/png;base64," + imageBytes.toString("base64"));
+  for (let visit = 0; visit < 2; visit++) {
+    await goToTab(page, "dashboard");
+    await page.evaluate(() => { window.thumbCalls = []; });
+    await goToTab(page, "playbook");
+    await expect(media.first().locator("canvas")).toBeVisible();
+    const calls = await page.evaluate(() => window.thumbCalls);
+    console.log("warm visit", visit, "canvas renders", calls.length);
+    expect(calls).not.toContain("49");
+    expect(calls.length).toBeLessThan(12);
+  }
+  // Skipped cards acquire their real height as they approach the viewport.
+  await expect(async () => {
+    await page.evaluate(() => window.scrollTo(0, document.scrollingElement.scrollHeight));
+    await expect(media.last()).toBeInViewport({ timeout: 500 });
+  }).toPass({ timeout: 5000 });
+  await expect(media.last().locator("canvas")).toBeVisible();
+  await page.evaluate(() => {
+    window.scrollTo(0, 0);
+    window.playImages.getCachedRemoteManifestForPlay = () => ({ status: "offline" });
+    renderPlaybook();
+  });
+  await expect(media.first().locator("canvas")).toBeVisible();
+  await page.evaluate(() => {
+    window.playImages.getCachedRemoteManifestForPlay = () => ({ status: "unauthorized" });
+    renderPlaybook();
+  });
+  await expect(media.first()).toHaveAttribute("data-pb-diagram-state", "auth-required");
+  await expect(media.first().locator("img")).toBeHidden();
+  await page.evaluate(() => {
+    window.playImages.getCachedRemoteManifestForPlay = () => ({ status: "unpublished", published: false });
+    renderPlaybook();
+  });
+  await expect(media.last()).toHaveAttribute("data-pb-diagram-state", "unpublished");
+  await expect(media.last().locator("img")).toBeHidden();
+
+  // A response that returns after a role change cannot paint the old card.
+  await page.evaluate(() => {
+    const api = window.playImages;
+    const url = api.urlFor();
+    api.urlFor = () => null;
+    api.getCachedRemoteManifestForPlay = () => ({ published: true, available: true });
+    api.ensureDisplayReadinessForPlay = () => new Promise(resolve => {
+      (window.pendingDiagrams ||= []).push(() => resolve({ status: "ready", url }));
+    });
+    renderPlaybook();
+  });
+  await expect(media.first()).toHaveAttribute("data-pb-thumb-loading", "true");
+  await page.evaluate(() => {
+    const user = window.getCurrentAuthUser();
+    window.getCurrentAuthUser = () => ({ ...user, role: "coach" });
+    window.pendingDiagrams.forEach(finish => finish());
+  });
+  await expect(media.first()).toHaveAttribute("data-pb-thumb-loading", "false");
+  await expect(media.first().locator("img")).toBeHidden();
+  await expect(media.first().locator("canvas")).toHaveCount(0);
 });

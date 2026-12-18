@@ -3518,6 +3518,10 @@ input.smart-input-sm[type="number"] {
   padding-right: 42px;
   cursor: default;
 }
+/* Keep the warning available after cancel without covering dialog actions. */
+.toast.toast-persistent:has(~ .custom-modal-overlay.visible) {
+  visibility: hidden;
+}
 .toast.toast-persistent::after {
   display: none;
 }

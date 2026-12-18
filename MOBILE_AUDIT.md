@@ -46,10 +46,25 @@ Use these IDs in changes and verification notes. Check a box when the behavior p
 ### 6. Measured loading improvements
 
 - [x] PH-20 Measure sign-in to usable practice on cold and warm starts. Compare requests, transferred bytes and decoded sizes by role before deferring staff resources.
-- [ ] PH-21 Benchmark 300 and 900 plays. Batch Game Plan rows if needed. Preserve bulk selection, search, counts and keyboard navigation across all matches.
-- [ ] PH-22 Check repeated tab visits and offscreen diagram loading. Avoid redundant work while keeping edits, role changes, media permissions and offline copies current.
+- [x] PH-21 Benchmark 300 and 900 plays. Batch Game Plan rows if needed. Preserve bulk selection, search, counts and keyboard navigation across all matches.
+- [x] PH-22 Check repeated tab visits and offscreen diagram loading. Avoid redundant work while keeping edits, role changes, media permissions and offline copies current.
 
 ### Verification log
+
+#### PH-21 and PH-22 • SW v2205
+
+Local phone emulation, synthetic calls, one browser worker. Median of seven Game Plan renders including layout, measured in milliseconds before and after batching.
+
+| Browser | 300 before | 300 after | 900 before | 900 after |
+|---|---:|---:|---:|---:|
+| WebKit iPhone | 29 | 9 | 70 | 10 |
+| Chromium narrow | 20.8 | 8.8 | 48.4 | 10.1 |
+
+- The initial 900-play list went from 6,300 descendants to 336. Scrolling or focusing the last row adds another 48. End deliberately loads through the final match. These are initial render timings, excluding the cost of scrolling through all matches.
+- `gameplan-large-library.spec.js` checked search, keyboard navigation, focus after redraw, counts, bulk selection and the destination picker for all 450 matches with 48 initially displayed.
+- `74-desktop-player-workspace.spec.js` measured 100 cached canvas calls on the first return to a 50-card page before the change and 2–4 per return afterward at 360 × 640. Both engines passed three repeat runs. A distant card skipped the initial file request and rendered on scroll. Tests covered cached offline display, withdrawal, denied access and a delayed response across a role change.
+- Focused runs passed 24 phone checks and 28 desktop and tablet checks. These local measurements do not include physical devices or a fresh live-account pilot.
+- First-load and recovery checks passed 55 cases on desktop Chromium and iPhone WebKit. The Chromium-only service worker case skipped on WebKit. A persistent workspace warning previously covered Keep page open. The warning now hides behind a new dialog and returns on cancel. The test confirms unsaved edits remain intact.
 
 #### PH-20 loading baseline • SW v2204
 

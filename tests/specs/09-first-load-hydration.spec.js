@@ -307,6 +307,7 @@ test.describe("Local first-load hydration", () => {
       await notice.getByRole("button", { name: "Review or reload" }).click();
       await page.getByRole("button", { name: "Reload page", exact: true }).click();
       await expect(page.getByText("Reloading can discard unsaved screen edits.")).toBeVisible();
+      await expect(notice).toBeHidden();
       await page.getByRole("button", { name: "Keep page open" }).click();
       await expect(notice).toBeVisible();
       await notice.getByRole("button", { name: "Review or reload" }).click();
@@ -551,14 +552,15 @@ test.describe("Local first-load hydration", () => {
       await resetRuntimeErrorGuards(page);
       // The outgoing Dashboard can still be fetching its summary and icons
       // when this intentional reload tears down the document.
-      const searchIcon = page.locator("#commandPaletteBtn use");
-      const iconPath = new URL(await searchIcon.getAttribute("href"), page.url()).pathname;
+      // The compact phone header moves Search into More actions.
+      const headerIcon = page.locator("#commandPaletteBtn:visible use, #headerOverflowToggle:visible use").first();
+      const iconPath = new URL(await headerIcon.getAttribute("href"), page.url()).pathname;
       await reloadWithExpectedAbort(page, ["/api/questions?summary=1", iconPath], {
         waitUntil: "domcontentloaded",
       });
       await waitForHydratedTab(page, target.tab);
       await target.assert(page);
-      await expect.poll(() => searchIcon.evaluate((icon) => icon.getBBox().width)).toBeGreaterThan(0);
+      await expect.poll(() => headerIcon.evaluate((icon) => icon.getBBox().width)).toBeGreaterThan(0);
       await assertRuntimeClean(page, {
         maxMainFrameNavigations: 1,
         // WebKit reports this Chromium viewport extension as a console error.
@@ -879,7 +881,7 @@ test.describe("Local first-load hydration", () => {
 });
 
 async function waitForHydratedTab(page, tabName) {
-  await expect(page.locator("#mainApp")).toBeVisible({ timeout: 15_000 });
+  await expect(page.locator("#" + tabName + ".panel.active")).toBeVisible({ timeout: 15_000 });
   await expect
     .poll(
       () =>
