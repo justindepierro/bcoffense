@@ -40,7 +40,7 @@ Use these IDs in changes and verification notes. Check a box when the behavior p
 ### 5. Player clarity
 
 - [x] PH-17 Hide presentation and filters for an unpublished playbook. Keep Clear Filters for zero matches. Rename Present Showing to View Plays where accurate.
-- [ ] PH-18 Prioritize today's assignments. Distinguish loading, failed, unpublished, due and complete states. Offer refresh only when it checks for updates.
+- [x] PH-18 Prioritize today's assignments. Distinguish loading, failed, unpublished, due and complete states. Offer refresh only when it checks for updates.
 - [ ] PH-19 Show one empty Signals message. Verify published clips, practice, homework and quiz access with player and coach accounts.
 
 ### 6. Measured loading improvements
@@ -50,6 +50,11 @@ Use these IDs in changes and verification notes. Check a box when the behavior p
 - [ ] PH-22 Check repeated tab visits and offscreen diagram loading. Avoid redundant work while keeping edits, role changes, media permissions and offline copies current.
 
 ### Verification log
+
+- PH-18 • SW v2201 • Player Home puts unfinished work due later today first, then overdue work, future deadlines and undated work. Local time determines today. More homework omits the featured item. Practice and homework distinguish pending checks, unavailable data, confirmed empty results and completed homework. Swipe View requires a practice. Home hides update buttons offline.
+- Six phone checks, nine additional phone and iPad checks and nine desktop checks passed. Coverage included slow responses, a failed practice check and retry, private assignment submission, practice-only recording, release withdrawal, offline controls and keyboard focus. Physical phones remain unverified.
+- Local Chromium at 320 × 568 with two assignments, two runs per version and 21 timed Home renders per run. Median render plus layout was 1.0–1.3 ms on v2200 and 0.9–1.3 ms on v2201. Each startup made one release request and one homework request.
+- The local test server sends no-store for all scripts, so the deferred assignments script was unavailable offline there. A second local run allowing JavaScript caching served both changed scripts offline after loading them. Homework and session API requests stayed network-only in both runs.
 
 - PH-17 • SW v2200 • Players and managed coaches see one explanation and a practice or Home action when no plays are visible. Search and filters return when plays are shared. Zero matches keeps Clear Filters available. View Plays opens the filtered list and disappears at zero results.
 - Twenty targeted phone, iPad and desktop checks passed, including an empty list, hidden-only plays, search recovery, filtered presentation, touch targets and focus after retrying diagrams. The changed stylesheet and renderer loaded offline while the session endpoint stayed network-only. Physical phones remain unverified.

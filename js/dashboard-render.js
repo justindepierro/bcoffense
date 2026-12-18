@@ -291,9 +291,9 @@ function _dashRenderPlayerRefreshAction(featuredScript, loadedScript) {
     </div>
     <div class="${actionClass}">
       ${installAction}
-      <button type="button" class="player-home-refresh__btn" data-action="refreshPlayerTeamApp"${busy ? ' aria-disabled="true"' : ""}>
+      ${navigator.onLine === false ? "" : `<button type="button" class="player-home-refresh__btn" data-action="refreshPlayerTeamApp"${busy ? ' aria-disabled="true"' : ""}>
         ${escapeHtml(busy ? "Checking..." : needsRetry ? "Retry" : "Check now")}
-      </button>
+      </button>`}
     </div>
   </section>`;
 }
@@ -1612,15 +1612,25 @@ function renderPlayerDashboardHome() {
   const focus = _dashBuildPlayerHomeFocus(focusSource, focusStats);
 
   const homeworkState = typeof getPlayerQuizHomeworkState === "function" ? getPlayerQuizHomeworkState() : {};
-  const pendingAssignments = (homeworkState.assignments || []).filter((assignment) =>
-    !assignment.recipient?.completedAt && !assignment.recipient?.practiceRecordedAt);
-  const pendingHomework = pendingAssignments.find((assignment) => assignment.verificationMode === "verified")
-    || pendingAssignments[0];
+  const assignments = homeworkState.assignments || [];
+  const tomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1).getTime();
+  const { pending, completed } = assignments.length
+    ? _playerHomeAssignments(assignments, now.getTime(), tomorrow)
+    : { pending: [], completed: [] };
+  const pendingHomework = pending[0];
+  const deadline = Number(pendingHomework?.dueAt) * 1000;
+  const dueToday = deadline >= now && deadline < tomorrow;
+  const overdue = deadline > 0 && deadline < now;
   const updatesState = window.playerNotificationState || {};
   const unreadUpdates = Math.max(0, Number(updatesState.unread) || 0);
   const offline = navigator.onLine === false;
   const updatesChecked = !offline && updatesState.verified && !updatesState.error;
-  const homeworkChecked = !offline && homeworkState.loaded && !homeworkState.error;
+  const checkingHomework = !offline && homeworkState.loading;
+  const homeworkUnavailable = offline || Boolean(homeworkState.error && !checkingHomework);
+  const refresh = window.playerTeamRefreshState || {};
+  const hasPractice = Boolean(featuredScript || loadedScript);
+  const practiceChecked = refresh.result?.data?.ok === true;
+  const practiceCheckFailed = !practiceChecked && (refresh.tone === "warn" || refresh.result?.data?.ok === false);
 
   // Item 30: relative time helper for script card timestamps
   const _getTimeAgo = (isoStr) => {
@@ -1641,27 +1651,28 @@ function renderPlayerDashboardHome() {
     : loadedScript ? 'data-action="showTab" data-arg="script"' : 'data-action="refreshPlayerTeamApp"';
   const swipeAction = loadedScript
     ? 'data-action="openPlayerCurrentScriptPresentation"'
-    : featuredScript
-      ? `data-action="openPlayerCurrentScriptPresentation" data-arg="${featuredScriptId}"`
-      : 'data-action="refreshPlayerTeamApp"';
+    : `data-action="openPlayerCurrentScriptPresentation" data-arg="${featuredScriptId}"`;
   const playbookAction = 'data-action="showTab" data-arg="playbook"';
   const quizAction = 'data-action="openPlayerQuizHub"';
   const questionsAction = 'data-action="openPlayerPortal"';
-  const statusTitle =
-    featuredScript?.name || loadedScript?.name || "No practice published yet";
+  const practiceMessage = offline ? "Reconnect to check practice"
+    : refresh.busy ? "Checking practice…"
+    : practiceCheckFailed ? "Practice check unavailable"
+    : practiceChecked ? "No practice published yet" : "Practice not checked";
+  const statusTitle = featuredScript?.name || loadedScript?.name || practiceMessage;
   const practiceLabel = featuredScript?.date === todayValue ? "Today’s practice"
     : featuredScript ? "Recent practice" : loadedScript ? "Loaded practice" : "Practice";
   const notificationStatus = getPlayerHomeNotificationStatus();
   const practiceStatus = getPlayerHomePracticeStatus(featuredScript, loadedScript, todayValue);
   const refreshMarkup = _dashRenderPlayerRefreshAction(featuredScript, loadedScript);
-  const practiceStateMarkup = !refreshMarkup && (practiceStatus.tone === "offline" || (!featuredScript && !loadedScript))
+  const practiceStateMarkup = !refreshMarkup && hasPractice && practiceStatus.tone === "offline"
     ? `<section class="player-home-state player-home-state--${escapeHtml(practiceStatus.tone)}" role="status" aria-live="polite">
         <strong>${escapeHtml(practiceStatus.title)}</strong>
         <span>${escapeHtml(practiceStatus.body)}</span>
       </section>`
     : "";
-  const homeworkMarkup = (homeworkState.assignments || []).length > (pendingHomework ? 1 : 0) &&
-    typeof renderPlayerQuizHomeworkDashboard === "function" ? renderPlayerQuizHomeworkDashboard() : "";
+  const homeworkMarkup = pending.length > 1 || completed.length
+    ? renderPlayerQuizHomeworkDashboard([...pending.slice(1), ...completed]) : "";
   const homeworkStatus = pendingHomework
     ? (typeof _quizAssignmentPlayerStatus === "function"
       ? _quizAssignmentPlayerStatus(pendingHomework)
@@ -1670,30 +1681,40 @@ function renderPlayerDashboardHome() {
   const homeworkAction = pendingHomework
     ? `data-action="openPlayerQuizAssignmentDetails" data-arg="${escapeAttr(String(pendingHomework.id))}"`
     : 'data-action="openPlayerQuizHub"';
-  const homeworkTitle = pendingHomework?.title || (offline || homeworkState.error ? "Homework check unavailable"
-    : homeworkChecked ? "No homework due" : "Checking homework…");
-  const homeworkMeta = pendingHomework ? [homeworkStatus?.label,
-    typeof _quizAssignmentDueLabel === "function" && pendingHomework.dueAt ? _quizAssignmentDueLabel(pendingHomework.dueAt) : "",
-    pendingAssignments.length > 1 ? `${pendingAssignments.length - 1} more` : "",
-    !homeworkChecked && (offline || homeworkState.error) ? "Last checked" : "",
+  const homeworkTitle = pendingHomework ? pendingHomework.title || "Homework quiz"
+    : checkingHomework ? "Checking homework…"
+    : homeworkUnavailable ? "Homework check unavailable"
+    : !homeworkState.loaded ? "Homework not checked"
+    : assignments.length ? "Homework complete" : "No homework assigned";
+  const dueLabel = dueToday
+    ? `Due today at ${new Date(deadline).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })}`
+    : deadline && typeof _quizAssignmentDueLabel === "function" ? _quizAssignmentDueLabel(pendingHomework.dueAt) : "";
+  const homeworkMeta = pendingHomework ? [
+    overdue && homeworkStatus.label !== "Past due" ? "Past due" : "",
+    homeworkStatus.label === "Assigned" && dueLabel ? "" : homeworkStatus.label,
+    dueLabel,
+    pending.length > 1 ? `${pending.length - 1} more` : "",
+    homeworkUnavailable ? "Last known assignment" : checkingHomework ? "Checking for changes…" : "",
   ].filter(Boolean).join(" · ") : "";
-  const commandCenterMarkup = `<section class="player-home-today-card" aria-labelledby="playerDailyWorkTitle">
-    <h3 id="playerDailyWorkTitle">Today's work</h3>
-    <div class="player-home-command">
-      <div class="player-home-day-task" data-daily-task="practice">
+  const homeworkFirst = Boolean(pendingHomework && (dueToday || overdue || !hasPractice));
+  const practiceTask = `<div class="player-home-day-task" data-daily-task="practice">
         <div><span class="player-home-day-task__label">${practiceLabel}</span>
           <strong>${escapeHtml(statusTitle)}</strong>
           ${focusStats ? `<div class="player-home-today-metrics">${escapeHtml(`${focus.scriptLabel} · ${focus.positionLabel}`)}</div>` : ""}
         </div>
-        <button type="button" class="btn ${featuredScript || loadedScript ? "btn-primary" : "btn-secondary"} btn-sm" ${practiceAction}>${featuredScript || loadedScript ? "Open practice" : "Check practice"}</button>
-      </div>
-      <div class="player-home-day-task" data-daily-task="homework">
+        ${hasPractice || !offline ? `<button type="button" data-home-focus="daily-practice" class="btn ${hasPractice && !homeworkFirst ? "btn-primary" : "btn-secondary"} btn-sm" ${practiceAction}${!hasPractice && refresh.busy ? ' aria-disabled="true"' : ""}>${hasPractice ? "Open practice" : refresh.busy ? "Checking…" : "Check practice"}</button>` : ""}
+      </div>`;
+  const homeworkTask = `<div class="player-home-day-task" data-daily-task="homework">
         <div><span class="player-home-day-task__label">Homework</span>
           <strong>${escapeHtml(homeworkTitle)}</strong>
           ${homeworkMeta ? `<small>${escapeHtml(homeworkMeta)}</small>` : ""}
         </div>
-        <button type="button" class="btn btn-secondary btn-sm" ${homeworkAction}>${pendingHomework ? "View homework" : "Quiz Center"}</button>
-      </div>
+        <button type="button" data-home-focus="daily-homework" class="btn ${homeworkFirst ? "btn-primary" : "btn-secondary"} btn-sm" ${homeworkAction}>${pendingHomework ? "View homework" : "Quiz Center"}</button>
+      </div>`;
+  const commandCenterMarkup = `<section class="player-home-today-card" aria-labelledby="playerDailyWorkTitle">
+    <h3 id="playerDailyWorkTitle">Today's work</h3>
+    <div class="player-home-command">
+      ${homeworkFirst ? homeworkTask + practiceTask : practiceTask + homeworkTask}
     </div>
   </section>`;
   const recentScriptsMarkup = publishedScripts.length
@@ -1753,12 +1774,12 @@ function renderPlayerDashboardHome() {
       <span>Study tools</span>
     </div>
     <section class="player-home-quick-actions" aria-label="Player study tools">
-      <button type="button" class="player-home-quick-action player-home-quick-action--film" ${swipeAction}>
+      ${hasPractice ? `<button type="button" class="player-home-quick-action player-home-quick-action--film" ${swipeAction}>
         <span class="player-home-quick-icon">${communicationIcon("player-play")}</span>
         <strong>Swipe View</strong>
         <small>Diagram plus your rules</small>
-      </button>
-      <button type="button" class="player-home-quick-action player-home-quick-action--quiz" ${quizAction}>
+      </button>` : ""}
+      <button type="button" class="player-home-quick-action player-home-quick-action--quiz${hasPractice ? "" : " player-home-quick-action--primary"}" ${quizAction}>
         <span class="player-home-quick-icon">${communicationIcon("brain")}</span>
         <strong>Quiz</strong>
         <small>Test the call before reveal</small>
@@ -1829,9 +1850,9 @@ function renderPlayerDashboardHome() {
         </div>
       </article>
         </div>
-        <button type="button" class="player-home-details__refresh" data-action="refreshPlayerTeamApp">
+        ${offline ? "" : `<button type="button" class="player-home-details__refresh" data-action="refreshPlayerTeamApp" ${refresh.busy ? 'aria-disabled="true"' : ""}>
           Check for coach updates
-        </button>
+        </button>`}
       </div>
     </details>
     <details class="player-home-details player-home-details--library" data-home-details="library">
@@ -1872,7 +1893,7 @@ function renderPlayerDashboardHome() {
       ? `<button type="button" class="btn btn-secondary player-home-action" data-action="showTab" data-arg="script">
             Open Practice Tab
           </button>`
-      : `<button type="button" class="btn btn-secondary player-home-action" data-action="refreshPlayerTeamApp">
+      : offline || refresh.busy ? "" : `<button type="button" class="btn btn-secondary player-home-action" data-action="refreshPlayerTeamApp">
             Check for Practice
           </button>`
     }

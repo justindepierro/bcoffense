@@ -81,6 +81,15 @@ async function refreshQuizAssignments(options = {}) {
       if (state.draft && document.getElementById("quizAssignmentOverlay")?.classList.contains("hidden") === false) _renderQuizAssignmentModal();
     });
   state.request = request;
+  // Fast checks settle without an extra Home render. Ignore stale account responses.
+  if (!_isQuizAssignmentStaffClient()) {
+    setTimeout(() => {
+      if (state.request === request && owner === _quizAssignmentOwner() &&
+          document.getElementById("dashboard")?.classList.contains("active")) {
+        renderPlayerDashboardHome();
+      }
+    }, 200);
+  }
   renderPlayerQuizHomeworkCenter();
   return request;
 }
@@ -129,14 +138,33 @@ function _quizAssignmentLoadMessage(state) {
   return state.loaded ? "No homework assigned yet." : "Check for homework from your coaches.";
 }
 
-function renderPlayerQuizHomeworkDashboard() {
+function _playerHomeAssignments(assignments, now, tomorrow) {
+  const pending = [];
+  const completed = [];
+  for (const item of assignments) {
+    const done = item.verificationMode === "verified"
+      ? item.recipient?.completedAt : item.recipient?.practiceRecordedAt;
+    (done ? completed : pending).push(item);
+  }
+  // Today's remaining deadlines, recent overdue work, future dates, then undated.
+  // Keep the original response order in Quiz Center.
+  const group = (due) => !due ? 3 : due < now ? 1 : due < tomorrow ? 0 : 2;
+  pending.sort((a, b) => {
+    const left = Number(a.dueAt) * 1000 || 0;
+    const right = Number(b.dueAt) * 1000 || 0;
+    return group(left) - group(right) ||
+      (left < now ? right - left : left - right) ||
+      Number(b.verificationMode === "verified") - Number(a.verificationMode === "verified");
+  });
+  return { pending, completed };
+}
+
+function renderPlayerQuizHomeworkDashboard(remaining) {
   const state = getPlayerQuizHomeworkState();
-  if (!state.assignments.length && !state.error && state.loaded) return "";
-  const sorted = [...state.assignments].sort((a, b) => Number(Boolean(a.recipient?.completedAt || a.recipient?.practiceRecordedAt)) - Number(Boolean(b.recipient?.completedAt || b.recipient?.practiceRecordedAt)));
   return `<section class="player-homework" aria-label="Homework quizzes"><div class="player-homework__head">
     <h3>Coach homework</h3><button type="button" class="btn btn-sm btn-outline" data-action="openPlayerQuizHub">Quiz Center</button>
   </div>${state.error || !state.assignments.length ? `<p role="status">${escapeHtml(_quizAssignmentLoadMessage(state))}</p>` : ""}
-  <div class="player-homework__list">${_renderPlayerHomeworkItems(sorted.slice(0, 4))}</div></section>`;
+  <div class="player-homework__list">${_renderPlayerHomeworkItems(remaining.slice(0, 4))}</div></section>`;
 }
 
 function renderPlayerQuizHomeworkCenter() {
