@@ -109,8 +109,9 @@ async function openPlayer(page, state = { release: buildRelease() }) {
 }
 
 test.beforeEach(async ({}, testInfo) => {
-  test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1" || !["chromium-desktop", "desktop-webkit"].includes(testInfo.project.name),
-    "Uses an isolated desktop player release.");
+  const projects = testInfo.title.startsWith("Phone Signals") ? ["webkit-iphone", "phone-narrow"] : ["chromium-desktop", "desktop-webkit"];
+  test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1" || !projects.includes(testInfo.project.name),
+    "Uses an isolated player release.");
 });
 
 const home = (page) => page.locator("#playerDashboardHome");
@@ -419,7 +420,32 @@ test("Desktop Signals retries a clip list, plays published video, and removes wi
   }));
   expect(applied).toBe("r2");
   await expect(jet).toHaveCount(0);
-  await expect(detail).toContainText("Choose a published signal to view it.");
+  await expect(detail).toContainText("No published signals yet.");
   await expect(detail).not.toContainText("Start this motion");
   await assertNoHorizontalOverflow(page);
+});
+
+test("Phone Signals opens published video and shows one message when withdrawn", async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 640 });
+  const state = await openPlayer(page);
+  await goToTab(page, "signals");
+  const signals = page.locator("#signalsApp");
+  const jet = signals.locator(".signals-chip", { hasText: "Jet" });
+  await expect(jet).toBeVisible();
+  await expect(signals.getByText(/No published signals yet|Wing/)).toHaveCount(0);
+  await jet.tap();
+  const modal = page.locator("#signalClipModalOverlay");
+  await expect(modal.locator("video")).toBeVisible();
+  await expect.poll(() => modal.locator("video").evaluate(video => video.readyState)).toBeGreaterThan(0);
+  state.release = { ...buildRelease("r2"), signals: [], media: { ...state.release.media, clipSigs: [] } };
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(modal).toBeHidden();
+  await expect(signals.locator(".signals-chip, .signals-category")).toHaveCount(0);
+  await expect(signals.getByText("No published signals yet.", { exact: true })).toHaveCount(1);
+  await expect(signals.getByText("No published signals yet.", { exact: true })).toBeInViewport();
+  await assertNoHorizontalOverflow(page);
+  await goToTab(page, "script");
+  await expect(page.locator("#playerScriptLauncherList")).toContainText("Revised Walkthrough");
+  await goToTab(page, "quiz");
+  await expect(page.locator("#quiz.panel.active")).toBeVisible();
 });

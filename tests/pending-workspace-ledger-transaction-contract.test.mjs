@@ -126,7 +126,7 @@ assert.match(cloudSync, /else if \(workspaceConflictNeedsReview\(err\)\)[\s\S]*?
   "workspace conflicts require review instead of automatic retries");
 assert.match(cloudSync, /checkWorkspaceSeasonForPublish\([\s\S]*?remoteBeforePush\.seasonOrigin,[\s\S]*?rebaseCanonicalWorkspaceForAutoPush/,
   "season identity is checked before any automatic rebase");
-assert.match(cloudSync, /async function applyCloudBackupImmediately[\s\S]*?saveCloudSyncSettingsObject\(\{ workspaceSeasonOrigin: null \}\)[\s\S]*?getCloudSyncSettings\(\)\.workspaceSeasonOrigin[\s\S]*?storageManager\.restoreAllData/,
+assert.match(cloudSync, /async function applyCloudBackupImmediately[\s\S]*?saveCloudSyncSettingsObject\(\{ workspaceSeasonOrigin: null, interruptedPull,[\s\S]*?cleared\.workspaceSeasonOrigin[\s\S]*?storageManager\.restoreAllData/,
   "restore and rollback clear the old origin before replacing local data");
 const activeHead = { revision: "head", seasonOrigin: { teamId: "team-a", seasonId: "active" } };
 helpers.checkWorkspaceRevisionForPublish({ baseRevision: "head" }, activeHead);

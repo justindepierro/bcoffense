@@ -183,9 +183,12 @@ async function seedCoachSources(page) {
   }, [power, counter, trap, hidden]);
 }
 
-test.beforeEach(async ({}, testInfo) => {
-  test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1" || !["chromium-desktop", "desktop-webkit"].includes(testInfo.project.name),
+test.beforeEach(async ({ page }, testInfo) => {
+  const phone = ["webkit-iphone", "phone-narrow"].includes(testInfo.project.name) &&
+    /^(a managed Homework grant|managed Quiz access alone)/.test(testInfo.title);
+  test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1" || (!phone && !["chromium-desktop", "desktop-webkit"].includes(testInfo.project.name)),
     "Uses local staff and player fixture accounts.");
+  if (phone) await page.setViewportSize({ width: 360, height: 640 });
 });
 
 test("Coach Quiz Setup tabs and source actions keep keyboard focus while repairing the exact play", async ({ page }, testInfo) => {

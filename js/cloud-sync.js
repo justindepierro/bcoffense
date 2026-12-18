@@ -467,6 +467,8 @@
     }
     return {
       ...DEFAULT_SETTINGS,
+      interruptedPull: source.interruptedPull || null,
+      pullHistory: Array.isArray(source.pullHistory) ? source.pullHistory.slice(0, 6) : [],
       lastPushAt: source.lastPushAt || "",
       lastPullAt: source.lastPullAt || "",
       lastRemoteExportDate: source.lastRemoteExportDate || "",
@@ -502,6 +504,7 @@
     if (safeSettings.workspaceSeasonOrigin?.teamId !== safeSettings.workspaceTeamId) {
       safeSettings.workspaceSeasonOrigin = null;
     }
+    if (safeSettings.workspaceSeasonOrigin || !safeSettings.lastWorkspaceRevision) safeSettings.interruptedPull = null;
     if (!safeSettings.workspaceSeasonOrigin?.seasonId) safeSettings.workspaceSeasonName = "";
     if (!safeSettings.workspaceNeedsLocalRefresh) safeSettings.workspaceUnappliedKeys = null;
     safeSettings.pendingWorkspaceSyncByTeam = normalizePendingWorkspaceSyncByTeam(
@@ -4436,6 +4439,33 @@
     }
   }
 
+  // Keep a device-only checksum, never a second copy of the team's data.
+  // A lost season marker alone is NOT proof that a pull was interrupted.
+  async function capturePullBaseline() {
+    const workspace = buildCanonicalTeamWorkspace(await storageManager.getAllData({ requireReliableRead: true }));
+    delete workspace.exportDate;
+    const bytes = new TextEncoder().encode(JSON.stringify(workspace));
+    const digest = await crypto.subtle.digest("SHA-256", bytes);
+    return { workspace, checksum: Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("") };
+  }
+
+  function pullHistoryWith(settings, event) {
+    return [{ at: new Date().toISOString(), event }, ...settings.pullHistory].slice(0, 6);
+  }
+
+  async function verifyInterruptedPull(settings, remote, context) {
+    const marker = settings.interruptedPull;
+    if (!marker || settings.workspaceSeasonOrigin || !context || !userCanPushCloudBackup(context.user) ||
+        settings.workspaceTeamId !== context.teamId || marker.actor !== context.subject ||
+        marker.role !== context.role || !marker.base || marker.base !== settings.lastWorkspaceRevision ||
+        !marker.target || marker.target !== remote.revision || !window.workspaceScope?.matches(marker.origin) ||
+        !workspaceSeasonOriginsMatch(marker.origin, remote.seasonOrigin) || hasLocalTeamEditInProgress()) return null;
+    const baseline = await capturePullBaseline();
+    assertWorkspaceAuthContext(context);
+    if (baseline.checksum !== marker.checksum) return null;
+    return { marker, workspace: baseline.workspace };
+  }
+
   async function applyCloudBackupImmediately(remote, opts = {}) {
     if (_cloudNeedsSeasonScope(remote) ||
         (window.workspaceScope?.origin && remote?.seasonOrigin &&
@@ -4532,10 +4562,38 @@
           // A restore can be interrupted after replacing only part of the local
           // workspace. Clear its old origin first so partial or rollback data can
           // never inherit the season of the workspace it replaced.
+          const settingsBeforeRestore = getCloudSyncSettings({ throwOnError: true });
+          let interruptedPull = null;
+          if (opts.retryPull) {
+            // Recheck ownership under the writer lock. The guarded storage
+            // transaction compares every value again immediately before writing.
+            if (JSON.stringify(settingsBeforeRestore.interruptedPull) !== JSON.stringify(opts.retryPull.marker) ||
+                settingsBeforeRestore.workspaceTeamId !== authContext.teamId ||
+                settingsBeforeRestore.lastWorkspaceRevision !== opts.retryPull.marker.base ||
+                settingsBeforeRestore.workspaceSeasonOrigin) return false;
+            interruptedPull = opts.retryPull.marker;
+          } else if (opts.auto && opts.skipIfLocalEdits && authContext && userCanPushCloudBackup(authContext.user) &&
+              settingsBeforeRestore.workspaceTeamId === authContext.teamId &&
+              settingsBeforeRestore.lastWorkspaceRevision && remote.revision &&
+              window.workspaceScope?.matches(remote.seasonOrigin) &&
+              workspaceSeasonOriginsMatch(settingsBeforeRestore.workspaceSeasonOrigin, remote.seasonOrigin)) {
+            const { checksum } = await capturePullBaseline();
+            assertRestoreContext();
+            interruptedPull = { origin: remote.seasonOrigin, actor: authContext.subject, role: authContext.role,
+              base: settingsBeforeRestore.lastWorkspaceRevision, target: remote.revision, checksum };
+          }
+          if (interruptedPull) {
+            const pending = await waitForPendingWorkspaceSyncLedger(authContext.teamId);
+            assertRestoreContext();
+            if (pending || hasLocalTeamEditInProgress() ||
+                JSON.stringify(getCloudSyncSettings({ throwOnError: true })) !== JSON.stringify(settingsBeforeRestore)) return false;
+          }
           restoreAttempted = true;
-          const settingsBeforeRestore = getCloudSyncSettings();
-          saveCloudSyncSettingsObject({ workspaceSeasonOrigin: null });
-          if (getCloudSyncSettings().workspaceSeasonOrigin) {
+          saveCloudSyncSettingsObject({ workspaceSeasonOrigin: null, interruptedPull,
+            pullHistory: pullHistoryWith(settingsBeforeRestore, opts.retryPull ? "Retry started" :
+              opts.localRollback ? "Undo started" : opts.auto ? "Update started" : "Recovery started") });
+          const cleared = getCloudSyncSettings({ throwOnError: true });
+          if (cleared.workspaceSeasonOrigin || JSON.stringify(cleared.interruptedPull) !== JSON.stringify(interruptedPull)) {
             throw new Error("This device could not protect its workspace season. No restore was attempted.");
           }
           cloudAutoPushSuppress = true;
@@ -4549,7 +4607,7 @@
               // browser caches, and player-private data stay local.
               replaceMissingKeys: opts.replaceMissingKeys === false ? undefined : (restoreOnlyKeys || canonicalKeys),
               restoreOnlyKeys,
-              expectedLocalWorkspace: opts.expectedLocalWorkspace,
+              expectedLocalWorkspace: opts.retryPull?.workspace || opts.expectedLocalWorkspace,
               protectPendingWorkspaceAnnouncement: opts.skipIfLocalEdits === true,
               assertRestoreContext,
             }))) {
@@ -4585,6 +4643,8 @@
             assertRestoreContext();
             if (!opts.localRollback) {
               saveCloudSyncSettingsObject({
+                interruptedPull: null,
+                pullHistory: pullHistoryWith(cleared, opts.retryPull ? "Retry completed" : opts.auto ? "Update completed" : "Recovery completed"),
                 lastPullAt: new Date().toISOString(),
                 lastRemoteExportDate: summary.exportDate,
                 lastRemoteUpdatedAt: remote.updatedAt,
@@ -4653,6 +4713,19 @@
                 assertRestoreContext();
               }
               return false;
+            }
+            if (!workspaceRestored && interruptedPull && isWorkspaceAuthContextCurrent(authContext) &&
+                !["BC_TAB_LOCK_LOST", "BC_TAB_WRITE_CONFLICT"].includes(error?.code)) {
+              assertRestoreContext();
+              const current = getCloudSyncSettings({ throwOnError: true });
+              if (JSON.stringify(current.interruptedPull) === JSON.stringify(interruptedPull)) {
+                saveCloudSyncSettingsObject({ pullHistory: pullHistoryWith(current, "Update stopped during save") });
+                if (typeof showToast === "function") showToast(
+                  "Team update stopped during a save. Review this device before replacing its data.",
+                  { type: "warning", persistent: true, actionLabel: userCanOpenRecoveryTools() ? "Review options" : "",
+                    action: userCanOpenRecoveryTools() ? "openCloudSyncModal" : "" },
+                );
+              }
             }
             if (!workspaceRestored) throw error;
             console.error("Team workspace was restored but follow-up processing failed:", error);
@@ -5630,8 +5703,10 @@
       // replacing substantive untracked coach work in the background.
       const hasLocalWorkspace = await hasSubstantiveLocalTeamData();
       if (authContext) assertWorkspaceAuthContext(authContext);
-      if (!cacheBelongsToAnotherTeam && !settings.workspaceSeasonOrigin &&
-          remote.seasonOrigin?.seasonId != null && hasLocalWorkspace) {
+      const retryPull = await verifyInterruptedPull(settings, remote, authContext);
+      if (authContext) assertWorkspaceAuthContext(authContext);
+      if (!cacheBelongsToAnotherTeam && !settings.workspaceSeasonOrigin && !retryPull &&
+          remote.seasonOrigin?.seasonId != null && (hasLocalWorkspace || settings.interruptedPull)) {
         console.warn("Team workspace refresh preserved local work with an unverified season.");
         if (!opts.quiet) showToast("This device has work from an unverified season. Review it before updating.", {
           type: "warning", persistent: true,
@@ -5654,6 +5729,7 @@
         notify: false,
         navigate: false,
         skipIfLocalEdits: true,
+        retryPull,
         authContext,
       });
       if (restored) {
@@ -5757,6 +5833,10 @@
     // shell-start check in this same tab, but it must never inherit that
     // check's conclusion (especially on a browser that first opened signed
     // out or with an empty, default-only workspace).
+    // A reload after a tab was suspended can retain its earlier read flag.
+    if (canResumePendingWorkspaceSync && !cloudAutoPushSuppress && getCloudSyncSettings().interruptedPull) {
+      sessionStorage.removeItem(CLOUD_SYNC_AUTO_PULL_SESSION_KEY);
+    }
     if (opts.bootstrap === true) {
       sessionStorage.removeItem(CLOUD_SYNC_AUTO_PULL_SESSION_KEY);
     }
@@ -5898,11 +5978,13 @@
       if (authContext) assertWorkspaceAuthContext(authContext);
       const hasLocalCoachContent = await hasLocalCoachWorkspaceContent();
       if (authContext) assertWorkspaceAuthContext(authContext);
+      const retryPull = await verifyInterruptedPull(settings, remote, authContext);
+      if (authContext) assertWorkspaceAuthContext(authContext);
       const protectUnknownSeason = Boolean(
         !cacheBelongsToAnotherTeam && !settings.workspaceSeasonOrigin &&
-        remote.seasonOrigin?.seasonId != null && hasLocalWorkspace,
+        remote.seasonOrigin?.seasonId != null && (hasLocalWorkspace || settings.interruptedPull) && !retryPull,
       );
-      const remoteMatchesKnownRevision = !settings.workspaceNeedsLocalRefresh && hasKnownCanonicalWorkspaceRevision(settings) &&
+      const remoteMatchesKnownRevision = !retryPull && !settings.workspaceNeedsLocalRefresh && hasKnownCanonicalWorkspaceRevision(settings) &&
         remote.revision === settings.lastWorkspaceRevision &&
         !(settings.workspaceSeasonOrigin && remote.seasonOrigin &&
           !workspaceSeasonOriginsMatch(settings.workspaceSeasonOrigin, remote.seasonOrigin));
@@ -5955,9 +6037,10 @@
         });
         const canReviewWorkspace = userCanOpenRecoveryTools();
         showToast(
-          canReviewWorkspace
-            ? "Newer team workspace found. This device has unsynced coach work, so BCOffense kept it safe. Review options before replacing anything."
-            : "Newer team workspace found. This device has unsynced coach work, so BCOffense kept it safe. Ask an administrator before replacing anything.",
+          (settings.interruptedPull
+            ? "A team update stopped. The local data, account or team version could not be matched. Automatic sync paused."
+            : "Newer team workspace found. This device’s saved season or version couldn’t be verified. Automatic sync paused.") +
+            (canReviewWorkspace ? " Review options before replacing anything." : " Ask an administrator for help."),
           {
             type: "warning",
             persistent: true,
@@ -5974,6 +6057,7 @@
         confirm: false,
         notify: false,
         skipIfLocalEdits: true,
+        retryPull,
         authContext,
       });
       if (restored) {
@@ -6040,6 +6124,9 @@
           <div id="cloudSyncModalStatus" class="cloud-sync-modal-status cloud-sync-modal-status-info">
             Team workspace last published ${escapeHtml(formatCloudDate(settings.lastRemoteExportDate || settings.lastPushAt || settings.lastPullAt))}. This device last updated ${escapeHtml(formatCloudDate(settings.lastPullAt))}.
           </div>
+          ${settings.pullHistory.length ? `<details><summary>Recent updates on this device</summary>
+            <ul>${settings.pullHistory.map(item => `<li>${escapeHtml(formatCloudDate(item?.at))} · ${escapeHtml(String(item?.event || ""))}</li>`).join("")}</ul>
+          </details>` : ""}
           <section class="cloud-sync-explainer" aria-label="How team saving works">
             <div class="cloud-sync-explainer-item"><span>1</span><strong>Saved on this device</strong><small>Your edit is safe here immediately, even when you are offline.</small></div>
             <div class="cloud-sync-explainer-item"><span>2</span><strong>Published for team</strong><small>The latest team workspace is available to other staff devices.</small></div>

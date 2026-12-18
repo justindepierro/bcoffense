@@ -782,6 +782,7 @@ function _sigRenderCategory(category, summariesByComponent, gamePlanSignalStatus
   const body = components
     .map((component) => {
       const summaries = (summariesByComponent.get(component.componentType) || []).filter(_sigVisibleForRole);
+      if (!summaries.length) return "";
       const chips = summaries.map((summary) => {
         const selected =
           _sigSelected &&
@@ -820,13 +821,14 @@ function _sigRenderCategory(category, summariesByComponent, gamePlanSignalStatus
             <span>${summaries.length}</span>
           </div>
           <div class="signals-chip-row">
-            ${chips || `<div class="signals-empty-line">${_sigCanManage() ? "No playbook values yet." : "No published signals yet."}</div>`}
+            ${chips}
           </div>
         </section>
       `;
     })
     .join("");
 
+  if (!body) return "";
   return `
     <article class="signals-category">
       <header class="signals-category-head">
@@ -841,8 +843,7 @@ function _sigRenderDetailSkeleton(summary, record) {
   if (!summary) {
     return `
       <div class="signals-detail-empty${_sigCanManage() ? "" : " player-study-state"}">
-        <h2>Signals</h2>
-        <p>${_sigCanManage() ? "Choose a component chip to manage its signal." : "Choose a published signal to view it."}</p>
+        <p role="status">${_sigCanManage() ? "Add plays to the playbook to start recording signals." : "No published signals yet."}</p>
       </div>
     `;
   }
@@ -1464,6 +1465,15 @@ function renderSignals() {
   _sigLastRenderToken += 1;
   const token = _sigLastRenderToken;
   const canManage = _sigCanManage();
+  if (!visibleSummaries.length) {
+    root.innerHTML = `
+      <div class="signals-shell coach-grid-signals-workspace">
+        <header class="signals-header page-header-surface"><h1>Signals</h1></header>
+        <div class="signals-detail">${_sigRenderDetailSkeleton(null, null)}</div>
+      </div>
+    `;
+    return;
+  }
   const keyboardShortcuts = canManage ? `
     <span class="signals-shortcut"><kbd>Shift</kbd><b>click</b><em>No signal needed</em></span>
     <span class="signals-shortcut"><kbd>Ctrl/Cmd</kbd><b>click</b><em>On wristband</em></span>
