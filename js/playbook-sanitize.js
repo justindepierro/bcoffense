@@ -903,6 +903,166 @@ function _revealSanitizeActiveBucket(body) {
   rail.scrollLeft += activeRect.left - railRect.left - (rail.clientWidth - activeRect.width) / 2;
 }
 
+// Formation families span buckets. Only the current cleanup scope supplies
+// recipients, even when a linked opposite lives outside that scope.
+function _sanitizeFormationChoices(entries) {
+  const key = (value) => _sanitizeDisplayValue(value).toLowerCase();
+  const choices = new Map();
+  for (const { play } of entries) {
+    const label = _sanitizeDisplayValue(play.formation);
+    const name = key(label);
+    if (!name) continue;
+    if (!choices.has(name)) choices.set(name, { name, label, members: [], opposites: new Set() });
+    choices.get(name).members.push(play);
+  }
+  const pair = (a, b) => {
+    if (a === b || !choices.has(a) || !choices.has(b)) return;
+    choices.get(a).opposites.add(b);
+    choices.get(b).opposites.add(a);
+  };
+  for (const { name } of choices.values()) pair(name, key(mirrorPlayText(name)));
+  const byId = new Map(plays.filter((p) => p.id).map((p) => [String(p.id), key(p.formation)]));
+  for (const play of plays) {
+    if (play.oppositeId) pair(key(play.formation), byId.get(String(play.oppositeId)));
+  }
+  return choices;
+}
+
+function _renderSanitizeFormationPicker(entries, buckets, selectedKey) {
+  const choices = _sanitizeFormationChoices(entries);
+  if (!choices.size) return "";
+  const families = [...buckets].filter(([key]) => key).map(([, bucket]) =>
+    `<option value="${escapeHtml(bucket.label)}"></option>`).join("");
+  const rows = [...choices.values()].sort((a, b) => a.label.localeCompare(b.label, undefined, { numeric: true }))
+    .map(({ name, label, members, opposites }) => {
+      const pairs = [...opposites].map((other) => choices.get(other).label);
+      return `<label class="pb-formation-choice">
+        <input type="checkbox" value="${escapeHtml(name)}" aria-label="${escapeHtml(label)}"
+          data-opposites="${escapeHtml(JSON.stringify([...opposites]))}"
+          data-onchange="refreshSanitizeFormationPicker" />
+        <span>${escapeHtml(label)}${pairs.length ? `<small>Opposite · ${escapeHtml(pairs.join(", "))}</small>` : ""}</span>
+        <strong>${members.length}</strong>
+      </label>`;
+    }).join("");
+  const family = selectedKey ? buckets.get(selectedKey)?.label || "" : "";
+  return `<details class="pb-formation-picker" id="pbFormationPicker">
+    <summary>Tag formations</summary>
+    <p class="hint">Add a family to every matching play ${_sanitizeUseFiltered ? "in this filtered set" : "in the playbook"}, across all buckets. Existing tags stay in place.</p>
+    <label class="pb-sanitize-bucket-destination">Formation family
+      <input id="pbFormationFamily" list="pbFormationNames" value="${escapeHtml(family)}" maxlength="80"
+        placeholder="Create or choose a family" autocomplete="off" data-oninput="refreshSanitizeFormationPicker">
+    </label>
+    <datalist id="pbFormationNames">${families}</datalist>
+    <label class="pb-sanitize-bucket-search">Find formations
+      <input type="search" id="pbFormationSearch" autocomplete="off" data-oninput="refreshSanitizeFormationPicker">
+    </label>
+    <div class="pb-formation-options">${rows}</div>
+    <p class="hint" id="pbFormationNoMatch" hidden>No formations match this search.</p>
+    <div class="pb-formation-actions">
+      <button type="button" class="btn btn-secondary" data-action="addSanitizeFormationOpposites" disabled>Add opposites</button>
+      <span role="status">0 selected</span>
+      <button type="button" class="btn btn-primary" data-action="applySanitizeFormationFamily" disabled>Review tags</button>
+    </div>
+  </details>`;
+}
+
+function _sanitizeFormationSelection(panel) {
+  const checked = [...panel.querySelectorAll(".pb-formation-choice input:checked")];
+  const names = new Set(checked.map((box) => box.value));
+  const opposites = new Set(checked.flatMap((box) => JSON.parse(box.dataset.opposites)));
+  for (const name of names) opposites.delete(name);
+  const family = _sanitizeDisplayValue(panel.querySelector("#pbFormationFamily").value);
+  return { names, opposites, family };
+}
+
+function refreshSanitizeFormationPicker() {
+  const panel = document.getElementById("pbFormationPicker");
+  if (!panel) return;
+  const { names, opposites, family } = _sanitizeFormationSelection(panel);
+  const search = _sanitizeDisplayValue(panel.querySelector("#pbFormationSearch").value).toLowerCase();
+  let matches = 0;
+  for (const box of panel.querySelectorAll(".pb-formation-choice input")) {
+    const match = box.value.includes(search);
+    if (match) matches++;
+    box.closest("label").hidden = !box.checked && !match;
+  }
+  panel.querySelector("#pbFormationNoMatch").hidden = matches > 0;
+  panel.querySelector('[data-action="addSanitizeFormationOpposites"]').disabled = !opposites.size || _sanitizeNeedsReview;
+  panel.querySelector('[role="status"]').textContent = `${names.size} selected`;
+  panel.querySelector('[data-action="applySanitizeFormationFamily"]').disabled = !names.size || !family || _sanitizeNeedsReview;
+}
+
+function addSanitizeFormationOpposites() {
+  const panel = document.getElementById("pbFormationPicker");
+  if (!panel || _sanitizeNeedsReview) return;
+  const { opposites } = _sanitizeFormationSelection(panel);
+  for (const box of panel.querySelectorAll(".pb-formation-choice input")) {
+    if (opposites.has(box.value)) box.checked = true;
+  }
+  refreshSanitizeFormationPicker();
+}
+
+async function applySanitizeFormationFamily() {
+  const panel = document.getElementById("pbFormationPicker");
+  if (!panel || _sanitizeFieldKey !== "formationFamily" || _sanitizeNeedsReview ||
+      !await _sanitizeFlushBeforeAction() || !panel.isConnected) return;
+  const { names, family } = _sanitizeFormationSelection(panel);
+  if (!names.size || !family) return;
+  if (family.includes(",")) {
+    showToast("Enter one family name without commas.", { type: "warning" });
+    return;
+  }
+  const entries = _sanitizeSourceEntries();
+  const choices = _sanitizeFormationChoices(entries);
+  const buckets = _sanitizeBuckets(_sanitizeFieldDef("formationFamily"), entries);
+  const destination = buckets.get(family.toLowerCase())?.label || family;
+  const changes = [];
+  const labels = [];
+  for (const name of names) {
+    const choice = choices.get(name);
+    if (!choice) {
+      showToast("A selected formation changed. Reopen cleanup to review the current plays.", { type: "warning" });
+      return;
+    }
+    labels.push(choice.label);
+    for (const play of choice.members) {
+      const previous = playGroupNames(play.formationFamily);
+      if (previous.some((value) => value.toLowerCase() === destination.toLowerCase())) continue;
+      changes.push({ play, value: [...previous, destination].join(",") });
+    }
+  }
+  if (!changes.length) {
+    showToast("All selected plays already have this family.", { type: "info" });
+    return;
+  }
+  const snapshot = _sanitizeConfirmationSnapshot();
+  if (!snapshot) return;
+  const count = `${changes.length} ${changes.length === 1 ? "play" : "plays"}`;
+  const ok = await showConfirm(
+    `Add <strong>${escapeHtml(destination)}</strong> to ${count}${_sanitizeUseFiltered ? " in the filtered set" : ""}?\n${escapeHtml(labels.join(" · "))}\nExisting family tags will be kept.`,
+    { title: "Tag Formations", confirmText: "Apply tags", iconName: "check" },
+  );
+  if (!ok) return;
+  const current = _sanitizeFormationSelection(panel);
+  if (!panel.isConnected || !panel.closest(".custom-modal-overlay.visible") ||
+      current.family !== family || current.names.size !== names.size || [...names].some((name) => !current.names.has(name)) ||
+      !_sanitizeConfirmationUnchanged(snapshot) || hasUnsavedPlaybookCleanup()) {
+    showToast("The playbook or selection changed. Review the formations and try again.", { type: "warning" });
+    return;
+  }
+  if (!_sanitizeBeginPending()) return;
+  for (const { play, value } of changes) setPlayFieldPreservingRosterIdentity(play, "formationFamily", value);
+  _sanitizeInvalidateVocab();
+  if (!_sanitizeRecordMutation() || !await _persistSanitizeChanges({ captureActive: false })) return;
+  _sanitizeBucketSelection.clear();
+  _sanitizeBucketSearch = "";
+  _sanitizeBucketValue = destination;
+  _renderSanitizeList();
+  if (_sanitizeBucketViewActive()) _focusSanitizeActiveBucket();
+  else document.querySelector("#pbFormationPicker summary")?.focus();
+  showToast(`Tagged ${count} with ${destination}`, { type: "success" });
+}
+
 function _renderSanitizeBuckets(def, buckets, selectedKey) {
   const buttons = [...buckets].map(([key, bucket]) => `
     <button type="button" class="pb-sanitize-bucket" aria-pressed="${key === selectedKey}"
@@ -1076,7 +1236,9 @@ function _renderSanitizeList() {
   const groupHint = def.group && buckets
     ? `<p class="hint">Select plays to create or join a ${escapeHtml(def.label)}. Choose an existing group to move plays or add them to another group.</p>`
     : "";
-  const bucketPanel = buckets ? groupHint + _renderSanitizeBuckets(def, buckets, selectedKey) : "";
+  const formationPanel = def.key === "formationFamily" && !focusActive
+    ? _renderSanitizeFormationPicker(entries, buckets || _sanitizeBuckets(def, entries), buckets ? selectedKey : "") : "";
+  const bucketPanel = formationPanel + (buckets ? groupHint + _renderSanitizeBuckets(def, buckets, selectedKey) : "");
   const bucketOptions = buckets ? [...buckets].map(([key, { label }]) => {
     const value = key ? label : "";
     const optionLabel = key ? label : selectedKey ? "Remove from this bucket" : "Choose a bucket";
@@ -1113,6 +1275,7 @@ function _renderSanitizeList() {
 
   if (visibleEntries.length === 0) {
     body.innerHTML = `
+      ${formationPanel}
       ${focusActive ? _renderSanitizeFocusPanel(def, scopedEntries) : ""}
       ${standardizePanel}
       <div class="pb-sanitize-empty">

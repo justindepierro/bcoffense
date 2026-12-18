@@ -731,3 +731,61 @@ test("families and series persist, survive CSV and offer shared film across diff
   expect(result.parsed[1]).toMatchObject(fields);
   expect(result.groups.map((g) => g.targets)).toEqual(Array(4).fill(["play:p2"]));
 });
+
+test("tag formations adds mirrored and linked formations across buckets within the filtered set", async ({ page }) => {
+  await page.evaluate(async () => {
+    await closePlaybookSanitize();
+    plays = [
+      { id: "a", formation: "Trips Right", play: "Power", formationFamily: "Spread" },
+      { id: "b", formation: "trips  right", play: "Counter" },
+      { id: "c", formation: "Trips Left", play: "Power", formationFamily: "Wide" },
+      { id: "d", formation: "Ace", play: "Power", oppositeId: "e" },
+      { id: "e", formation: "Deuce", play: "Counter", oppositeId: "d", formationFamily: "Wide" },
+      { id: "f", formation: "Bunch", play: "Zone" },
+      { id: "g", formation: "Trips Left", play: "Outside scope" },
+    ];
+    if (!await storageManager.setPlaybook(plays)) throw new Error("Fixture save failed.");
+    filteredPlays = plays.slice(0, 6);
+    await openPlaybookSanitizeFiltered();
+  });
+  await page.locator("#playbookSanitizeField").selectOption("formationFamily");
+  const panel = page.locator("#pbFormationPicker");
+  await panel.getByText("Tag formations", { exact: true }).click();
+  await panel.getByLabel("Formation family", { exact: true }).fill("wide");
+  const check = (name) => panel.getByRole("checkbox", { name, exact: true });
+  await check("Trips Right").check();
+  await panel.getByLabel("Find formations").fill("Ace");
+  await check("Ace").check();
+  await panel.getByRole("button", { name: "Add opposites" }).click();
+  await expect(check("Trips Left")).toBeChecked();
+  await expect(check("Deuce")).toBeChecked();
+  await expect(panel.getByRole("status")).toHaveText("4 selected");
+  await expect(panel.getByRole("button", { name: "Add opposites" })).toBeDisabled();
+  await panel.getByRole("button", { name: "Review tags" }).click();
+  const confirm = page.getByRole("dialog", { name: "Tag Formations", exact: true });
+  await expect(confirm).toContainText("3 plays in the filtered set");
+  await confirm.getByRole("button", { name: "Cancel" }).click();
+  await expect(check("Ace")).toBeChecked();
+  expect(await page.evaluate(() => plays[1].formationFamily)).toBeUndefined();
+  await panel.getByRole("button", { name: "Review tags" }).click();
+  await confirm.getByRole("button", { name: "Apply tags" }).click();
+  await expect(page.locator('.pb-sanitize-bucket[aria-pressed="true"]')).toHaveAccessibleName("Wide 5");
+  expect(await page.evaluate(async () => (await storageManager.getPlaybook()).map((p) => p.formationFamily || "")))
+    .toEqual(["Spread,Wide", "Wide", "Wide", "Wide", "Wide", "", ""]);
+});
+
+test("tag formations rejects a changed playbook during confirmation", async ({ page }) => {
+  await page.locator("#playbookSanitizeField").selectOption("formationFamily");
+  await page.locator("#playbookSanitizeBucketViewToggle").uncheck();
+  const panel = page.locator("#pbFormationPicker");
+  await panel.locator("summary").click();
+  await panel.locator("#pbFormationFamily").fill("New family");
+  await panel.getByRole("checkbox", { name: "Trips" }).check();
+  await panel.getByRole("button", { name: "Review tags" }).click();
+  const confirm = page.getByRole("dialog", { name: "Tag Formations", exact: true });
+  await expect(confirm).toContainText("2 plays");
+  await page.evaluate(() => { plays[1].formation = "Empty"; });
+  await confirm.getByRole("button", { name: "Apply tags" }).click();
+  await expect(page.locator(".toast-warning").filter({ hasText: "selection changed" })).toBeVisible();
+  expect(await page.evaluate(() => plays.some((p) => p.formationFamily))).toBe(false);
+});

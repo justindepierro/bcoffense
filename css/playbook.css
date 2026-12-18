@@ -9474,3 +9474,61 @@ body.shell-phone:has(#playbook.pb-filter-open) :is(.quick-tools, .mobile-primary
 .pb-clip-groups input {
   width: auto;
 }
+
+.pb-formation-picker {
+  flex: none;
+  padding: 0 var(--space-sm);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+}
+.pb-formation-picker summary {
+  padding: var(--space-sm) 0;
+  font-weight: 700;
+  color: var(--color-primary);
+  cursor: pointer;
+}
+.pb-formation-picker > label,
+.pb-formation-options {
+  margin-top: var(--space-sm);
+}
+.pb-formation-options {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+  max-height: 32vh;
+  overflow-y: auto;
+  gap: var(--space-xs);
+}
+.pb-formation-choice {
+  display: flex;
+  align-items: center;
+  min-height: var(--tap-min);
+  gap: var(--space-sm);
+  padding: var(--space-xs) var(--space-sm);
+  border-radius: var(--radius-sm);
+  background: var(--color-bg-body);
+  cursor: pointer;
+}
+.pb-formation-choice[hidden] {
+  display: none;
+}
+.pb-formation-choice input {
+  width: auto;
+  flex: none;
+}
+.pb-formation-choice span {
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+.pb-formation-choice small {
+  display: block;
+  color: var(--color-text-secondary);
+}
+.pb-formation-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-sm);
+  padding: var(--space-sm) 0;
+}
