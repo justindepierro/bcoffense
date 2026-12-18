@@ -704,6 +704,8 @@ function showPrompt(message, defaultValue = "", opts = {}) {
     mount.appendChild(overlay);
 
     const input = overlay.querySelector(`#modalInput${mid}`);
+    if (opts.maxLength) input.maxLength = opts.maxLength;
+    if (opts.extraContent) input.after(opts.extraContent);
     const confirmBtn = overlay.querySelector(`#modalConfirmBtn${mid}`);
     const cancelBtn = overlay.querySelector(`#modalCancelBtn${mid}`);
     requestAnimationFrame(() => {
@@ -2243,6 +2245,10 @@ let _playbookRuntimeIndex = null;
 let _playbookRuntimeIndexSource = null;
 
 const PLAYBOOK_RUNTIME_SEARCH_FIELDS = [
+  "formationFamily",
+  "playFamily",
+  "playSubfamily",
+  "series",
   "type",
   "personnel",
   "formation",

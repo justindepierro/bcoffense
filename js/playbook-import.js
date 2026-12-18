@@ -1075,6 +1075,10 @@ const _CSV_COLUMN_MAP = {
   playtag1: "playTag1",
   playtag2: "playTag2",
   baseplay: "basePlay",
+  formationfamily: "formationFamily",
+  playfamily: "playFamily",
+  playsubfamily: "playSubfamily",
+  series: "series",
   oneword: "oneWord",
   preferredsituation: "preferredSituation",
   preferreddown: "preferredDown",
@@ -1164,6 +1168,10 @@ const _CSV_POS_KEYS = [
   "opponent",
   "notes",
   "playerNotes",
+  "formationFamily",
+  "playFamily",
+  "playSubfamily",
+  "series",
 ];
 
 function* _pbCsvRecords(text) {
@@ -1324,6 +1332,10 @@ const _MERGE_FIELDS = [
   "opponent",
   "notes",
   "playerNotes",
+  "formationFamily",
+  "playFamily",
+  "playSubfamily",
+  "series",
 ];
 
 const _MERGE_KEEP = new Set([

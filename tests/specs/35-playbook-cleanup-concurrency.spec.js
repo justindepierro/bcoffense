@@ -702,3 +702,32 @@ test("focused bulk merge checks for changes while confirmation is open", async (
   expect(await page.evaluate(() => plays.map((play) => play.formation))).toEqual(["Trips", "trips"]);
   expect(await page.evaluate(async () => (await storageManager.getPlaybook()).map((play) => play.formation))).toEqual(["Trips", "trips"]);
 });
+
+test("families and series persist, survive CSV and offer shared film across different calls", async ({ page }) => {
+  const cleanup = page.locator("#playbookSanitizeOverlay");
+  const fields = {
+    formationFamily: "Spread", playFamily: "Core calls", playSubfamily: "First install", series: "Opening drive",
+  };
+  for (const [field, value] of Object.entries(fields)) {
+    await cleanup.locator("#playbookSanitizeField").selectOption(field);
+    await cleanup.locator("#pbSanitizeBucketSelectShown").check();
+    await cleanup.locator("#pbSanitizeBucketDestination").fill(value);
+    await cleanup.getByRole("button", { name: "Assign selected" }).click();
+    await page.getByRole("dialog", { name: "Assign Plays" }).getByRole("button", { name: "Assign Plays" }).click();
+    await expect(cleanup.getByRole("button", { name: value + " 2" })).toBeVisible();
+  }
+  await cleanup.getByRole("button", { name: "Opening drive 2" }).click();
+  await cleanup.locator("#pbSanitizeSelect-0").check();
+  await cleanup.locator("#pbSanitizeBucketDestination").fill("Red zone");
+  await cleanup.getByRole("button", { name: "Add selected" }).click();
+  await page.getByRole("dialog", { name: "Add Plays" }).getByRole("button", { name: "Add Plays" }).click();
+  await expect(cleanup.getByRole("button", { name: "Red zone 1" })).toBeVisible();
+  const result = await page.evaluate(async () => {
+    const saved = await storageManager.getPlaybook();
+    const csv = [_CSV_HEADERS.join(","), ...saved.map((p) => _CSV_KEYS.map((key) => _csvEscape(p[key])).join(","))].join("\n");
+    return { parsed: parseCSV(csv).plays, groups: _playEditorClipGroups(saved[0], false) };
+  });
+  expect(result.parsed[0]).toMatchObject({ ...fields, series: "Opening drive,Red zone" });
+  expect(result.parsed[1]).toMatchObject(fields);
+  expect(result.groups.map((g) => g.targets)).toEqual(Array(4).fill(["play:p2"]));
+});

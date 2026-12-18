@@ -38,6 +38,10 @@ declare global {
     playTag1?: string;
     playTag2?: string;
     basePlay?: string;
+    formationFamily?: string;
+    playFamily?: string;
+    playSubfamily?: string;
+    series?: string;
     oneWord?: string;
     preferredSituation?: string; // "Short Yardage" | "2 Minute" | "4 Minute"
     preferredDown?: string; // "1" | "2" | "3" | "4"

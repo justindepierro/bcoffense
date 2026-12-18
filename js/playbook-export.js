@@ -42,6 +42,10 @@ const _CSV_HEADERS = [
   "Opponent",
   "Notes",
   "PlayerNotes",
+  "FormationFamily",
+  "PlayFamily",
+  "PlaySubfamily",
+  "Series",
 ];
 
 const _CSV_KEYS = [
@@ -88,6 +92,10 @@ const _CSV_KEYS = [
   "opponent",
   "notes",
   "playerNotes",
+  "formationFamily",
+  "playFamily",
+  "playSubfamily",
+  "series",
 ];
 
 function _csvEscape(val) {

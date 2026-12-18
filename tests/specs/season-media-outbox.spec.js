@@ -350,7 +350,7 @@ for (const action of ["diagram-upload", "diagram-delete", "clip-prepared", "clip
               }), { headers: { "Content-Type": "application/json" } }));
             });
           }
-          return new Response(JSON.stringify({ ok: true, published: true, version: "v1" }), {
+          return new Response(JSON.stringify({ ok: true, published: true, version: "v1", clips: [] }), {
             headers: { "Content-Type": "application/json" },
           });
         };
@@ -2549,6 +2549,8 @@ test("new play media failure asks the coach to keep the original file", async ({
 for (const kind of ["diagram", "clip"]) {
   test(`holds a queued ${kind} when origin changes after retry preflight`, async ({ page }) => {
     await page.evaluate(() => {
+      // Let the explicit flush below own the retry, without a racing startup flush.
+      window.appStartup = { queueTask: () => {} };
       const data = {
         cloud: { workspaceTeamId: "team", workspaceSeasonOrigin: { teamId: "team", seasonId: null } },
       };

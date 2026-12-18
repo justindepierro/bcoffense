@@ -592,6 +592,7 @@ function playbookCleanupSearchMatches(play, q) {
   const tokens = needle.split(/\s+/).filter(Boolean);
   const hay = [
     play.play, play.formation, play.type, play.personnel, play.basePlay, play.oneWord,
+    play.formationFamily, play.playFamily, play.playSubfamily, play.series,
     play.formTag1, play.formTag2, play.playTag1, play.playTag2,
     play.protection, play.lineCall, play.motion, play.shift, play.back,
     play.keyPlayerName1, play.keyPlayerName2, play.keyPlayerName3,

@@ -14,6 +14,7 @@ const SANITIZE_FIELDS = [
   { key: "personnel", label: "Personnel" },
   { key: "formation", label: "Formation" },
   { key: "play", label: "Play Name" },
+  ...PLAY_GROUP_FIELDS.map((field) => ({ ...field, group: true, bucketOptions: [] })),
   { key: "basePlay", label: "Base Play" },
   { key: "oneWord", label: "One Word" },
   { key: "formTag1", label: "Form Tag 1", vocabKeys: ["formTag1", "formTag2"] },
@@ -76,6 +77,7 @@ let _sanitizeNeedsReview = false;
 let _sanitizeOppositeFilter = "all";
 let _sanitizeSameAsFilter = "all";
 let _sanitizeBucketView = false;
+let _sanitizeGroupView = true;
 let _sanitizeBucketValue = "";
 let _sanitizeBucketSearch = "";
 let _sanitizeBucketRows = [];
@@ -391,13 +393,13 @@ function _sanitizeBucketViewAvailable(def = _sanitizeFieldDef(_sanitizeFieldKey)
   return Boolean(def.bucketOptions && !_sanitizeFocusAppliesTo(def));
 }
 
-function _sanitizeBucketViewActive(def) {
-  return _sanitizeBucketView && _sanitizeBucketViewAvailable(def);
+function _sanitizeBucketViewActive(def = _sanitizeFieldDef(_sanitizeFieldKey)) {
+  return (def.group ? _sanitizeGroupView : _sanitizeBucketView) && _sanitizeBucketViewAvailable(def);
 }
 
 function _sanitizeBucketValues(value) {
   // Match the separators accepted by call sheet criteria, retaining display case.
-  return String(value ?? "").split(/[,|;\/]+/).map((part) => part.trim()).filter(Boolean);
+  return playGroupNames(value);
 }
 
 function _sanitizeBuckets(def, entries) {
@@ -408,6 +410,10 @@ function _sanitizeBuckets(def, entries) {
     return buckets.get(key);
   };
   (def.options ?? def.bucketOptions).forEach(add);
+  // Filtered cleanup can reuse names from outside the selected plays.
+  if (def.group && _sanitizeUseFiltered) {
+    for (const play of plays) playGroupNames(play[def.key]).forEach(add);
+  }
   entries.forEach((entry) => {
     const values = _sanitizeBucketValues(entry.play[def.key]);
     const seen = new Set();
@@ -862,7 +868,8 @@ async function setPlaybookSanitizeBucketView(event) {
     toggle.checked = _sanitizeBucketViewActive();
     return;
   }
-  _sanitizeBucketView = checked;
+  if (_sanitizeFieldDef(_sanitizeFieldKey).group) _sanitizeGroupView = checked;
+  else _sanitizeBucketView = checked;
   _sanitizeBucketSelection.clear();
   if (!checked) _sanitizeBucketSearch = "";
   _renderSanitizePicker();
@@ -903,6 +910,7 @@ function _renderSanitizeBuckets(def, buckets, selectedKey) {
 }
 
 function _renderSanitizeBucketTools(buckets, source, destination) {
+  const def = _sanitizeFieldDef(_sanitizeFieldKey);
   const options = [...buckets].filter(([key]) => key && key !== source).map(([, { label }]) =>
     `<option value="${escapeHtml(label)}" ${label === destination ? "selected" : ""}>${escapeHtml(label)}</option>`,
   ).join("");
@@ -920,11 +928,15 @@ function _renderSanitizeBucketTools(buckets, source, destination) {
         <span id="pbSanitizeBucketSelectedCount" role="status"></span>
       </div>
       <div id="pbSanitizeBucketBulkActions" class="pb-sanitize-bulk-actions" hidden>
-        <label class="pb-sanitize-bucket-destination">Destination bucket
+        ${def.group ? `<label class="pb-sanitize-bucket-destination">Create or choose a ${escapeHtml(def.label)}
+          <input id="pbSanitizeBucketDestination" type="text" list="pbGroupNames" maxlength="80"
+            placeholder="Type a name" autocomplete="off" data-oninput="refreshSanitizeBucketSelection" />
+          <datalist id="pbGroupNames">${options}</datalist>
+        </label>` : `<label class="pb-sanitize-bucket-destination">Destination bucket
           <select id="pbSanitizeBucketDestination" data-onchange="refreshSanitizeBucketSelection">
             <option value="">Choose a bucket</option>${options}
           </select>
-        </label>
+        </label>`}
         <button id="pbSanitizeBucketMove" class="btn btn-primary" type="button" disabled
           data-action="applySanitizeBucketSelection" data-arg="move">${source ? "Move selected" : "Assign selected"}</button>
         ${source ? `<button id="pbSanitizeBucketAdd" class="btn btn-secondary" type="button" disabled
@@ -982,18 +994,23 @@ async function applySanitizeBucketSelection(action) {
   const source = _sanitizeBucketValue.toLowerCase();
   const scope = _sanitizeFilteredSnapshot;
   const search = _sanitizeBucketSearch;
-  const destination = document.getElementById("pbSanitizeBucketDestination")?.value;
+  const typed = document.getElementById("pbSanitizeBucketDestination")?.value;
   const sameView = () => _sanitizeBucketViewActive() && _sanitizeFieldKey === fieldKey &&
     _sanitizeBucketValue.toLowerCase() === source && _sanitizeFilteredSnapshot === scope &&
-    _sanitizeBucketSearch === search && document.getElementById("pbSanitizeBucketDestination")?.value === destination;
+    _sanitizeBucketSearch === search && document.getElementById("pbSanitizeBucketDestination")?.value === typed;
   const add = action === "add";
-  if (!destination || (add ? !source : action !== "move") || !_sanitizeBucketSelection.size ||
+  if (!typed?.trim() || (add ? !source : action !== "move") || !_sanitizeBucketSelection.size ||
       !await _sanitizeFlushBeforeAction() || !sameView()) return;
 
   const def = _sanitizeFieldDef(fieldKey);
   const buckets = _sanitizeBuckets(def, _sanitizeSourceEntries());
-  const targetKey = destination.toLowerCase();
-  if (!buckets.has(targetKey) || targetKey === source) return;
+  const targetKey = typed.trim().toLowerCase();
+  if (def.group && (/[,|;\/]/.test(typed) || targetKey === source)) {
+    showToast("Choose a different group name without commas, slashes, pipes or semicolons.", { type: "warning" });
+    return;
+  }
+  if ((!def.group && !buckets.has(targetKey)) || targetKey === source) return;
+  const destination = buckets.get(targetKey)?.label || typed.trim();
   const sourceBucket = buckets.get(source);
   const selection = new Set(_sanitizeBucketSelection);
   const changes = [];
@@ -1052,7 +1069,10 @@ function _renderSanitizeList() {
   const buckets = _sanitizeBucketViewActive(def) ? _sanitizeBuckets(def, entries) : null;
   const selectedKey = _sanitizeBucketValue.toLowerCase();
   const selectedBucket = buckets?.get(selectedKey);
-  const bucketPanel = buckets ? _renderSanitizeBuckets(def, buckets, selectedKey) : "";
+  const groupHint = def.group && buckets
+    ? `<p class="hint">Select plays to create or join a ${escapeHtml(def.label)}. Choose an existing group to move plays or add them to another group.</p>`
+    : "";
+  const bucketPanel = buckets ? groupHint + _renderSanitizeBuckets(def, buckets, selectedKey) : "";
   const bucketOptions = buckets ? [...buckets].map(([key, { label }]) => {
     const value = key ? label : "";
     const optionLabel = key ? label : selectedKey ? "Remove from this bucket" : "Choose a bucket";

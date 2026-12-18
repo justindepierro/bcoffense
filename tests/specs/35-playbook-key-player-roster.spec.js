@@ -1022,3 +1022,49 @@ test("a completed save does not overwrite in-memory changes made while it was pe
   await expect(page.locator("#playEditorOverlay")).toBeVisible();
   await expect(page.locator(".toast-warning")).toContainText("local playbook changes occurred during the save");
 });
+
+test("clip title and optional Lid and Trash groups work for new uploads and saved film", async ({ page }) => {
+  await page.route("**/clips/file?**", (route) => route.fulfill({ contentType: "video/mp4", body: "saved" }));
+  await page.evaluate(() => {
+    closePlayEditor();
+    plays = ["F-Lid", "LID", "Y-Lid", "Trash", "H-Trash", "Solid", "Lid Screen"].map((play, i) =>
+      ({ play, id: String(i + 1), mediaId: "film-" + i, formation: "Trips" }));
+    filteredPlays = plays.slice();
+    window.sentFilm = [];
+    window.encodedFilm = 0;
+    Object.assign(window.playClips, {
+      canManage: () => true,
+      list: async () => [{ id: "old", label: "Saved film" }],
+      listForSig: async (sig) => sig === "film-4" ? [{}, {}, {}] : [],
+      prepareSilentVideoUpload: async (file) => {
+        window.encodedFilm++;
+        return { uploadFile: file };
+      },
+      uploadPreparedWithRetryForSig: async (sig, prepared, label) => {
+        window.sentFilm.push([sig, label, await prepared.uploadFile.text()]);
+        return { ok: true };
+      },
+    });
+    openPlayEditor(0);
+  });
+  await expect(page.locator("[data-clip-copy]")).toBeVisible();
+  await page.locator("#peClipFile").setInputFiles({
+    name: "F-Lid vs. Bears.mp4", mimeType: "video/mp4", buffer: Buffer.from("new"),
+  });
+  const modal = page.locator(".custom-modal-overlay.visible");
+  await expect(modal.locator(".custom-modal-input")).toHaveValue("F-Lid vs. Bears");
+  await modal.locator(".custom-modal-input").fill("Week 2");
+  await expect(modal.getByRole("checkbox", { checked: true })).toHaveCount(0);
+  await modal.getByLabel(/All Lid/).check();
+  await modal.getByLabel(/All Trash/).check();
+  await modal.getByRole("button", { name: "Upload" }).click();
+  await expect.poll(() => page.evaluate(() => window.sentFilm.slice().sort())).toEqual(
+    [0, 1, 2, 3].map((i) => ["film-" + i, "Week 2", "new"]),
+  );
+  await page.locator("[data-clip-copy]").click();
+  await expect(modal.locator(".custom-modal-input")).toHaveValue("Saved film");
+  await modal.getByLabel(/All Trash/).check();
+  await modal.getByRole("button", { name: "Copy", exact: true }).click();
+  await expect.poll(() => page.evaluate(() => window.sentFilm.slice(4))).toEqual([["film-3", "Saved film", "saved"]]);
+  expect(await page.evaluate(() => window.encodedFilm)).toBe(1);
+});
