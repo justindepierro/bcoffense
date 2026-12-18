@@ -1412,7 +1412,7 @@ body.shell-tablet.is-mobile-screen.is-player-mobile-shell[data-auth-role="player
   .pport-header-btn,
 body.shell-tablet.is-mobile-screen.is-player-mobile-shell[data-auth-role="player"]
   .app-header-actions
-  .header-notif-btn {
+  :is(.header-notif-btn, .header-refresh-btn) {
   border-inline-end: 1px solid var(--color-white-alpha-20);
 }
 
@@ -1449,8 +1449,6 @@ body.shell-tablet.is-mobile-screen.is-player-mobile-shell[data-auth-role="player
   .header-action-label,
 body.shell-tablet.is-mobile-screen.is-player-mobile-shell[data-auth-role="player"]
   .auth-user-badge,
-body.shell-tablet.is-mobile-screen.is-player-mobile-shell[data-auth-role="player"]
-  .header-refresh-btn,
 body.shell-tablet.is-mobile-screen.is-player-mobile-shell[data-auth-role="player"]
   .header-theme-btn {
   display: none !important;
@@ -2294,6 +2292,29 @@ body.shell-phone .staged-restore-modal .custom-modal-btn {
 }
 body.shell-phone .staged-restore-modal .custom-modal-cancel {
   flex: 0 1 auto;
+}
+
+/* Safari has a reload button of its own. Installed iPads need it directly
+   in the header, including the compact player toolbar. */
+body[data-auth-role="player"]:not(.shell-ipados.display-mode-standalone) .header-refresh-btn {
+  display: none;
+}
+
+@media screen {
+  body.shell-ipados.display-mode-standalone .app-header-actions .header-refresh-btn:not([hidden]) {
+    display: inline-flex;
+    flex: 0 0 44px;
+    width: 44px;
+    min-width: 44px;
+    height: 44px;
+    justify-content: center;
+    padding: 0;
+  }
+
+  body.shell-ipados.display-mode-standalone .header-refresh-btn .communication-icon {
+    width: 19px;
+    height: 19px;
+  }
 }
 
 /* Give the system edge a single opaque surface across the rail and header.

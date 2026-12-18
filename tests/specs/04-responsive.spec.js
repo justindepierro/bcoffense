@@ -223,3 +223,41 @@ test.describe("Home Screen app", () => {
     });
   }
 });
+
+test.describe("Installed iPad refresh", () => {
+  test.use({ serviceWorkers: "block" });
+
+  for (const role of ["coach", "player"]) {
+    test(`${role} can refresh directly from the Home Screen app header`, async ({ page }, info) => {
+      test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1" || !info.project.name.startsWith("ipad-"));
+      await page.addInitScript(() => Object.defineProperty(navigator, "standalone", { value: true }));
+      await login(page, { role });
+      await dismissFirstUse(page);
+      const refresh = page.locator(".app-header .header-refresh-btn");
+      await expect(refresh).toBeVisible();
+      await expect(refresh).toHaveAccessibleName("Refresh data");
+      await expect.poll(() => refresh.evaluate((el) => {
+        const box = el.getBoundingClientRect();
+        return box.width >= 44 && box.height >= 44 && box.top >= 68 &&
+          box.right <= innerWidth && el.contains(document.elementFromPoint(box.x + 22, box.y + 22));
+      })).toBe(true);
+
+      if (role === "coach") {
+        await page.evaluate(() => { scriptDirty = true; });
+        await refresh.tap();
+        const cancel = page.getByRole("button", { name: "Keep editing" });
+        await cancel.click();
+        await expect(cancel).toBeHidden();
+        expect(await page.evaluate(() => scriptDirty)).toBe(true);
+        await page.evaluate(() => { scriptDirty = false; });
+      }
+
+      await Promise.all([
+        page.waitForEvent("framenavigated", (frame) => frame === page.mainFrame()),
+        refresh.tap(),
+      ]);
+      await expect(page.locator("body")).toHaveAttribute("data-auth-role", role);
+      await expect(refresh).toBeVisible();
+    });
+  }
+});
