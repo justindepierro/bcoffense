@@ -1075,6 +1075,7 @@ const _CSV_COLUMN_MAP = {
   playtag1: "playTag1",
   playtag2: "playTag2",
   baseplay: "basePlay",
+  formationtype: "formationFamily",
   formationfamily: "formationFamily",
   playfamily: "playFamily",
   playsubfamily: "playSubfamily",
@@ -1243,6 +1244,7 @@ function parseCSV(text) {
   const plays = [];
   const skippedRows = [];
   const presentFields = [];
+  const groupNames = new Map(PLAY_GROUP_FIELDS.map(({ key }) => [key, new Map()]));
 
   function readPlay({ values, line, reason }) {
     const requiredColumns = useHeaders ? Math.min(headers.length, 3) : 10;
@@ -1265,6 +1267,12 @@ function parseCSV(text) {
     if (![play.formation, play.play, play.type].some((value) => value.trim())) {
       skippedRows.push({ line, reason: "Missing formation, play, and type" });
       return;
+    }
+    for (const [key, vocabulary] of groupNames) {
+      if (!play[key]) continue;
+      const names = playGroupNames(play[key], key, vocabulary);
+      for (const name of names) vocabulary.set(name.toLowerCase(), name);
+      play[key] = names.join(",");
     }
     plays.push(play);
     presentFields.push([...loadedFields]);

@@ -42,7 +42,7 @@ const _CSV_HEADERS = [
   "Opponent",
   "Notes",
   "PlayerNotes",
-  "FormationFamily",
+  "FormationType",
   "PlayFamily",
   "PlaySubfamily",
   "Series",

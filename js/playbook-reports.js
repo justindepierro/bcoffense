@@ -61,6 +61,7 @@ function _pbBalanceHasActiveFilters() {
   ];
   return (
     (typeof activeTypeChips !== "undefined" && activeTypeChips.size > 0) ||
+    (typeof activePlayGroupChips !== "undefined" && activePlayGroupChips.size > 0) ||
     (typeof activePersonnelChips !== "undefined" && activePersonnelChips.size > 0) ||
     (typeof activePictureChips !== "undefined" && activePictureChips.size > 0 && isVisionMode()) ||
     playbookMediaFilters.size > 0 ||

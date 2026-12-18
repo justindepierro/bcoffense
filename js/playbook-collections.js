@@ -78,6 +78,7 @@ function _captureFilterState() {
   return {
     activeTypes: [...activeTypeChips],
     activePersonnel: [...activePersonnelChips],
+    playGroups: [...activePlayGroupChips.values()].map(({ field, name }) => field.key + ":" + name),
     activePictures: [...activePictureChips],
     mediaFilters: [...playbookMediaFilters],
     studyFilters: [...playerPlaybookStudyFilters],
@@ -98,6 +99,10 @@ function _captureFilterState() {
 }
 
 function _pbRestoreCollectionExtraFilters(state) {
+  activePlayGroupChips.clear();
+  if (Array.isArray(state.playGroups) && !_isPlayerPlaybookViewer()) {
+    state.playGroups.forEach((arg) => _setPlaybookGroupFilter(arg));
+  }
   playbookMediaFilters.clear();
   (state.mediaFilters || []).forEach((value) => playbookMediaFilters.add(value));
   playerPlaybookStudyFilters.clear();

@@ -14,7 +14,7 @@ const SANITIZE_FIELDS = [
   { key: "personnel", label: "Personnel" },
   { key: "formation", label: "Formation" },
   { key: "play", label: "Play Name" },
-  ...PLAY_GROUP_FIELDS.map((field) => ({ ...field, group: true, bucketOptions: [] })),
+  ...PLAY_GROUP_FIELDS.map((field) => ({ ...field, group: true, bucketOptions: field.defaults || [] })),
   { key: "basePlay", label: "Base Play" },
   { key: "oneWord", label: "One Word" },
   { key: "formTag1", label: "Form Tag 1", vocabKeys: ["formTag1", "formTag2"] },
@@ -399,7 +399,7 @@ function _sanitizeBucketViewActive(def = _sanitizeFieldDef(_sanitizeFieldKey)) {
 
 function _sanitizeBucketValues(value) {
   // Match the separators accepted by call sheet criteria, retaining display case.
-  if (_sanitizeFieldDef(_sanitizeFieldKey).group) return playGroupNames(value);
+  if (_sanitizeFieldDef(_sanitizeFieldKey).group) return playGroupNames(value, _sanitizeFieldKey);
   return String(value ?? "").split(/[,|;\/]+/).map((part) => part.trim()).filter(Boolean);
 }
 
@@ -413,7 +413,7 @@ function _sanitizeBuckets(def, entries) {
   (def.options ?? def.bucketOptions).forEach(add);
   // Filtered cleanup can reuse names from outside the selected plays.
   if (def.group && _sanitizeUseFiltered) {
-    for (const play of plays) playGroupNames(play[def.key]).forEach(add);
+    for (const play of plays) playGroupNames(play[def.key], def.key).forEach(add);
   }
   entries.forEach((entry) => {
     const values = _sanitizeBucketValues(entry.play[def.key]);
@@ -434,7 +434,7 @@ function _sanitizeInputValue(input, previous) {
   const value = input.value.trim();
   const source = input.dataset.sanitizeBucket;
   if (source !== undefined) return _sanitizeBucketEditValue(previous, source, value);
-  if (value !== previous && _sanitizeFieldDef(_sanitizeFieldKey).group) return playGroupNames(value).join(",");
+  if (value !== previous && _sanitizeFieldDef(_sanitizeFieldKey).group) return playGroupNames(value, _sanitizeFieldKey, playNameVocabulary(_sanitizeFieldDef(_sanitizeFieldKey))).join(",");
   return value;
 }
 
@@ -530,35 +530,6 @@ function _sanitizeEntryMatchesFocus(entry, def) {
 
 function _sanitizeClearFocus() {
   _sanitizeFocus = null;
-}
-
-/** Levenshtein distance with early-exit for large differences. */
-function _sanitizeLevenshtein(a, b, max) {
-  if (a === b) return 0;
-  const al = a.length;
-  const bl = b.length;
-  if (Math.abs(al - bl) > max) return max + 1;
-  if (al === 0) return bl;
-  if (bl === 0) return al;
-  let prev = new Array(bl + 1);
-  let curr = new Array(bl + 1);
-  for (let j = 0; j <= bl; j += 1) prev[j] = j;
-  for (let i = 1; i <= al; i += 1) {
-    curr[0] = i;
-    let rowMin = curr[0];
-    for (let j = 1; j <= bl; j += 1) {
-      const cost = a.charCodeAt(i - 1) === b.charCodeAt(j - 1) ? 0 : 1;
-      curr[j] = Math.min(
-        prev[j] + 1,
-        curr[j - 1] + 1,
-        prev[j - 1] + cost,
-      );
-      if (curr[j] < rowMin) rowMin = curr[j];
-    }
-    if (rowMin > max) return max + 1;
-    [prev, curr] = [curr, prev];
-  }
-  return prev[bl];
 }
 
 /**
@@ -947,10 +918,10 @@ function _renderSanitizeFormationPicker(entries, buckets, selectedKey) {
   const family = selectedKey ? buckets.get(selectedKey)?.label || "" : "";
   return `<details class="pb-formation-picker" id="pbFormationPicker">
     <summary>Tag formations</summary>
-    <p class="hint">Add a family to every matching play ${_sanitizeUseFiltered ? "in this filtered set" : "in the playbook"}, across all buckets. Existing tags stay in place.</p>
-    <label class="pb-sanitize-bucket-destination">Formation family
+    <p class="hint">Choose a broad type like Trips (3x1) or Doubles (2x2). Apply it to every matching play ${_sanitizeUseFiltered ? "in this filtered set" : "in the playbook"}, across all buckets. Existing tags stay in place.</p>
+    <label class="pb-sanitize-bucket-destination">Formation type
       <input id="pbFormationFamily" list="pbFormationNames" value="${escapeHtml(family)}" maxlength="80"
-        placeholder="Create or choose a family" autocomplete="off" data-oninput="refreshSanitizeFormationPicker">
+        placeholder="Create or choose a type" autocomplete="off" data-oninput="refreshSanitizeFormationPicker">
     </label>
     <datalist id="pbFormationNames">${families}</datalist>
     <label class="pb-sanitize-bucket-search">Find formations
@@ -971,7 +942,7 @@ function _sanitizeFormationSelection(panel) {
   const names = new Set(checked.map((box) => box.value));
   const opposites = new Set(checked.flatMap((box) => JSON.parse(box.dataset.opposites)));
   for (const name of names) opposites.delete(name);
-  const family = _sanitizeDisplayValue(panel.querySelector("#pbFormationFamily").value);
+  const family = playGroupName(panel.querySelector("#pbFormationFamily").value, "formationFamily");
   return { names, opposites, family };
 }
 
@@ -982,7 +953,7 @@ function refreshSanitizeFormationPicker() {
   const search = _sanitizeDisplayValue(panel.querySelector("#pbFormationSearch").value).toLowerCase();
   let matches = 0;
   for (const box of panel.querySelectorAll(".pb-formation-choice input")) {
-    const match = box.value.includes(search);
+    const match = box.value.includes(search) || Number.isFinite(playNameMatchScore(search, box.value));
     if (match) matches++;
     box.closest("label").hidden = !box.checked && !match;
   }
@@ -1009,7 +980,7 @@ async function applySanitizeFormationFamily() {
   const { names, family } = _sanitizeFormationSelection(panel);
   if (!names.size || !family) return;
   if (family.includes(",")) {
-    showToast("Enter one family name without commas.", { type: "warning" });
+    showToast("Enter one formation type without commas.", { type: "warning" });
     return;
   }
   const entries = _sanitizeSourceEntries();
@@ -1026,20 +997,20 @@ async function applySanitizeFormationFamily() {
     }
     labels.push(choice.label);
     for (const play of choice.members) {
-      const previous = playGroupNames(play.formationFamily);
+      const previous = playGroupNames(play.formationFamily, "formationFamily");
       if (previous.some((value) => value.toLowerCase() === destination.toLowerCase())) continue;
       changes.push({ play, value: [...previous, destination].join(",") });
     }
   }
   if (!changes.length) {
-    showToast("All selected plays already have this family.", { type: "info" });
+    showToast("All selected plays already have this formation type.", { type: "info" });
     return;
   }
   const snapshot = _sanitizeConfirmationSnapshot();
   if (!snapshot) return;
   const count = `${changes.length} ${changes.length === 1 ? "play" : "plays"}`;
   const ok = await showConfirm(
-    `Add <strong>${escapeHtml(destination)}</strong> to ${count}${_sanitizeUseFiltered ? " in the filtered set" : ""}?\n${escapeHtml(labels.join(" · "))}\nExisting family tags will be kept.`,
+    `Add <strong>${escapeHtml(destination)}</strong> to ${count}${_sanitizeUseFiltered ? " in the filtered set" : ""}?\n${escapeHtml(labels.join(" · "))}\nExisting tags will be kept.`,
     { title: "Tag Formations", confirmText: "Apply tags", iconName: "check" },
   );
   if (!ok) return;
@@ -1167,9 +1138,9 @@ async function applySanitizeBucketSelection(action) {
 
   const def = _sanitizeFieldDef(fieldKey);
   const buckets = _sanitizeBuckets(def, _sanitizeSourceEntries());
-  const normalized = def.group ? typed.trim().replace(/\s+/g, " ") : typed.trim();
+  const normalized = def.group ? playGroupName(typed, def.key) : typed.trim();
   const targetKey = normalized.toLowerCase();
-  if (def.group && (typed.includes(",") || targetKey === source)) {
+  if (def.group && (!normalized || typed.includes(",") || targetKey === source)) {
     showToast("Choose a different group name without commas.", { type: "warning" });
     return;
   }
@@ -1238,6 +1209,12 @@ function _renderSanitizeList() {
     : "";
   const formationPanel = def.key === "formationFamily" && !focusActive
     ? _renderSanitizeFormationPicker(entries, buckets || _sanitizeBuckets(def, entries), buckets ? selectedKey : "") : "";
+  const wireSuggestions = () => {
+    if (!def.group) return;
+    const vocabulary = playNameVocabulary(def);
+    wirePlayNameSuggestions(body.querySelector("#pbFormationFamily"), vocabulary);
+    wirePlayNameSuggestions(body.querySelector("input#pbSanitizeBucketDestination"), vocabulary);
+  };
   const bucketPanel = formationPanel + (buckets ? groupHint + _renderSanitizeBuckets(def, buckets, selectedKey) : "");
   const bucketOptions = buckets ? [...buckets].map(([key, { label }]) => {
     const value = key ? label : "";
@@ -1269,6 +1246,7 @@ function _renderSanitizeList() {
     _sanitizeBucketSelection.clear();
     const message = total === 0 && _sanitizeUseFiltered ? "No plays in the filtered review set." : "No plays in this bucket.";
     body.innerHTML = `${bucketPanel}<p class="pb-sanitize-empty">${message}</p>`;
+    wireSuggestions();
     _revealSanitizeActiveBucket(body);
     return;
   }
@@ -1283,6 +1261,7 @@ function _renderSanitizeList() {
         <div class="pb-sanitize-empty-title">${total === 0 && _sanitizeUseFiltered ? "No plays in the filtered review set." : focusActive ? "No matching variants found." : `All plays have ${escapeHtml(def.label)} filled in.`}</div>
         <div class="pb-sanitize-empty-sub">${total === 0 && _sanitizeUseFiltered ? "Change your playbook filters to review plays." : focusActive ? "The health issue may already be cleaned up." : "Pick another field above to keep going."}</div>
       </div>`;
+    wireSuggestions();
     _bindSanitizeStandardizeHandlers(body);
     return;
   }
@@ -1391,6 +1370,7 @@ function _renderSanitizeList() {
     standardizePanel +
     controlLabels +
     rowsHtml;
+  wireSuggestions();
   _bindSanitizeStandardizeHandlers(body);
   _bindSanitizeFocusHandlers();
   _bindSanitizeRowHandlers(body);

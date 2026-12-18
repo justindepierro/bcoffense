@@ -341,10 +341,30 @@ function _getPlaybookJvMatcher() {
   };
 }
 
+function _setPlaybookGroupFilter(arg, toggle = false) {
+  if (typeof arg !== "string") return;
+  const field = PLAY_GROUP_FIELDS.find(({ key }) => arg.startsWith(key + ":"));
+  if (!field) return;
+  const name = playGroupName(arg.slice(field.key.length + 1), field.key);
+  if (!name) return;
+  const id = field.key + ":" + name.toLowerCase();
+  if (toggle && activePlayGroupChips.has(id)) activePlayGroupChips.delete(id);
+  else activePlayGroupChips.set(id, { field, name });
+}
+
+function togglePlaybookGroupFilter(arg) {
+  if (_isPlayerPlaybookViewer()) return;
+  _setPlaybookGroupFilter(arg, true);
+  currentPage = 0;
+  filterPlays();
+}
+
 function filterPlays(options = {}) {
   const selectedPlay = filteredPlays[selectedRowIndex];
   const activeTypes = activeTypeChips;
   const activePersonnel = activePersonnelChips;
+  const groupFilters = typeof activePlayGroupChips !== "undefined" && !_isPlayerPlaybookViewer()
+    ? [...activePlayGroupChips.values()] : [];
 
   const formation = document.getElementById("filterFormation")?.value || "";
   const basePlay = document.getElementById("filterBasePlay")?.value || "";
@@ -354,6 +374,9 @@ function filterPlays(options = {}) {
   const tempo = document.getElementById("pbFilterTempo")?.value || "";
   const search =
     document.getElementById("searchPlay")?.value?.trim().toLowerCase() || "";
+  const tagSearch = search.startsWith("#") && !_isPlayerPlaybookViewer()
+    ? search.slice(1).split(/\s+#/).map((part) =>
+      playGroupName(part).replace(/([23])\s*[×x]\s*([12])/g, "$1x$2")) : null;
   const runtimeIndex =
     typeof getPlaybookRuntimeIndex === "function" ? getPlaybookRuntimeIndex() : null;
 
@@ -416,6 +439,14 @@ function filterPlays(options = {}) {
     ) {
       return false;
     }
+    // Intersect clicked tags by exact field and name. Typed hashtags search
+    // across all four fields and support spaces inside a tag.
+    if (groupFilters.some(({ field, name }) =>
+      !playGroupNames(play[field.key], field.key).some((tag) => tag.toLowerCase() === name.toLowerCase()))) return false;
+    if (tagSearch) {
+      const tags = PLAY_GROUP_FIELDS.flatMap(({ key }) => playGroupNames(play[key], key)).map((name) => name.toLowerCase());
+      if (!tagSearch.every((part) => tags.some((name) => name.includes(part)))) return false;
+    }
     const meta = runtimeIndex && runtimeIndex.byPlay ? runtimeIndex.byPlay.get(play) : null;
     if (gamePlanOnly) {
       if (!boardGamePlanMembership.signatures.size && !boardGamePlanMembership.sourceIds.size && !taggedForOpponent.size) return false;
@@ -476,7 +507,7 @@ function filterPlays(options = {}) {
       if (motion && candidate.motion !== motion) return false;
       if (protection && candidate.protection !== protection) return false;
       if (tempo && candidate.tempo !== tempo) return false;
-      if (search) {
+      if (search && !tagSearch) {
         const candidateSearchText = PLAYBOOK_RUNTIME_SEARCH_FIELDS
           .map((field) => candidate[field])
           .filter(Boolean)
@@ -527,6 +558,7 @@ function _updateGamePlanFilterBar() {
 function clearFilters() {
   activeTypeChips.clear();
   activePersonnelChips.clear();
+  activePlayGroupChips.clear();
   activePictureChips.clear();
   playbookMediaFilters.clear();
   document
@@ -872,6 +904,11 @@ function updateActiveFilterBar() {
     visibleTypes.add(key);
     parts.push({ label: facet?.label || value, layer: "type", value: key });
   });
+  if (!_isPlayerPlaybookViewer()) {
+    activePlayGroupChips.forEach(({ field, name }, value) => {
+      parts.push({ label: `${field.label} #${name}`, layer: "playGroup", value });
+    });
+  }
   activePersonnelChips.forEach((value) => {
     parts.push({ label: `Personnel: ${value}`, layer: "personnel", value });
   });
@@ -1010,6 +1047,8 @@ function removeFilter(layer, value) {
       activeTypeChips.delete(value);
     }
     _setPbChipActive("pbChipsType", value, false);
+  } else if (layer === "playGroup") {
+    activePlayGroupChips.delete(value);
   } else if (layer === "personnel") {
     activePersonnelChips.delete(value);
     _setPbChipActive("pbChipsPersonnel", value, false);

@@ -132,6 +132,9 @@ const transferContext = vm.createContext({
   activeTypeChips: new Set(),
   activePersonnelChips: new Set(),
   activePictureChips: new Set(),
+  activePlayGroupChips: new Map([["playFamily:lid", { field: { key: "playFamily" }, name: "Lid" }]]),
+  _isPlayerPlaybookViewer: () => false,
+  _setPlaybookGroupFilter(arg) { transferContext.restoredTag = arg; },
   playbookMediaFilters: new Set(["hasClips"]),
   playerPlaybookStudyFilters: new Set(["notes"]),
   document: {
@@ -183,6 +186,7 @@ fields.pbUnusedFilter.checked = false;
 transferContext.playbookMediaFilters.clear();
 transferContext.playerPlaybookStudyFilters.clear();
 transferContext.loadCollection(0);
+assert.equal(transferContext.restoredTag, "playFamily:Lid");
 assert.equal(fields.pbGamePlanFilter.checked, true);
 assert.equal(fields.pbUnusedFilter.checked, true);
 assert.equal(transferContext.playbookMediaFilters.has("hasClips"), true);

@@ -449,19 +449,178 @@ const _HIT_CHART_DEFAULTS = [
 ];
 
 const PLAY_GROUP_FIELDS = [
-  { key: "formationFamily", label: "Formation Family" },
+  { key: "formationFamily", label: "Formation Type", defaults: ["Trips (3x1)", "Doubles (2x2)"] },
   { key: "playFamily", label: "Play Family" },
   { key: "playSubfamily", label: "Play Subfamily" },
   { key: "series", label: "Series" },
 ];
 
-function playGroupNames(value) {
+// Keep the original storage key for saved playbooks. Only whole type aliases
+// are equivalent. A formation call like "Trips Right" has its own identity.
+function playGroupName(value, key) {
+  const name = String(value ?? "").trim().replace(/^#+\s*/, "").replace(/\s+/g, " ");
+  if (key === "formationFamily") {
+    const compact = name.toLowerCase().replace(/\s/g, "").replace(/×/g, "x");
+    if (/^(?:trips|(?:trips)?(?:3x1|\(3x1\)))$/.test(compact)) return "Trips (3x1)";
+    if (/^(?:doubles|(?:doubles)?(?:2x2|\(2x2\)))$/.test(compact)) return "Doubles (2x2)";
+  }
+  return name;
+}
+
+function playGroupNames(value, key, vocabulary) {
   const names = new Map();
   for (const part of String(value ?? "").split(",")) {
-    const name = part.trim().replace(/\s+/g, " ");
-    if (name && !names.has(name.toLowerCase())) names.set(name.toLowerCase(), name);
+    const name = playGroupName(part, key);
+    const id = name.toLowerCase();
+    if (name && !names.has(id)) names.set(id, vocabulary?.get(id) || name);
   }
   return [...names.values()];
+}
+
+function playNameVocabulary(field) {
+  const names = new Map();
+  const add = (name) => {
+    if (name && !names.has(name.toLowerCase())) names.set(name.toLowerCase(), name);
+  };
+  field.defaults?.forEach(add);
+  for (const play of plays) {
+    if (field.key === "formation") add(String(play.formation || "").trim().replace(/\s+/g, " "));
+    else playGroupNames(play[field.key], field.key).forEach(add);
+  }
+  return names;
+}
+
+/** Levenshtein distance with early-exit for large differences. */
+function _sanitizeLevenshtein(a, b, max) {
+  if (a === b) return 0;
+  const al = a.length;
+  const bl = b.length;
+  if (Math.abs(al - bl) > max) return max + 1;
+  if (al === 0) return bl;
+  if (bl === 0) return al;
+  let prev = new Array(bl + 1);
+  let curr = new Array(bl + 1);
+  for (let j = 0; j <= bl; j += 1) prev[j] = j;
+  for (let i = 1; i <= al; i += 1) {
+    curr[0] = i;
+    let rowMin = curr[0];
+    for (let j = 1; j <= bl; j += 1) {
+      const cost = a.charCodeAt(i - 1) === b.charCodeAt(j - 1) ? 0 : 1;
+      curr[j] = Math.min(
+        prev[j] + 1,
+        curr[j - 1] + 1,
+        prev[j - 1] + cost,
+      );
+      if (curr[j] < rowMin) rowMin = curr[j];
+    }
+    if (rowMin > max) return max + 1;
+    [prev, curr] = [curr, prev];
+  }
+  return prev[bl];
+}
+
+// Fuzzy matches only guide selection. Saving never applies edit distance.
+function playNameMatchScore(query, candidate) {
+  const term = normalizePlayCompareValue(query.replace(/×/g, "x"));
+  if (!term) return Infinity;
+  const spaced = normalizePlayCompareValue(candidate.replace(/×/g, "x"), { spaced: true });
+  const compact = spaced.replace(/ /g, "");
+  if (compact.startsWith(term)) return 0;
+  if (compact.includes(term)) return 1;
+  if (term.length < 3) return Infinity;
+  const limit = term.length >= 6 ? 2 : 1;
+  const distance = Math.min(_sanitizeLevenshtein(term, compact, limit),
+    _sanitizeLevenshtein(term, spaced.split(" ")[0], limit));
+  return distance <= limit ? 1 + distance : Infinity;
+}
+
+function wirePlayNameSuggestions(input, vocabulary, multi = false) {
+  if (!input || input.disabled) return;
+  const suggestions = document.createElement("div");
+  suggestions.className = "pb-group-chips pb-name-suggestions";
+  (input.closest("label") || input).after(suggestions);
+  const list = input.getAttribute("list");
+  input.addEventListener("input", () => {
+    const query = input.id === "pe-formation" ? input.value.trim() :
+      playGroupName(multi ? input.value.split(",").pop() : input.value);
+    const matches = !query || vocabulary.has(query.toLowerCase()) ? [] :
+      [...vocabulary.values()].map((name) => ({ name, score: playNameMatchScore(query, name) }))
+        .filter(({ score }) => Number.isFinite(score))
+        .sort((a, b) => a.score - b.score || a.name.localeCompare(b.name)).slice(0, 5);
+    if (list) {
+      if (matches.length) input.removeAttribute("list");
+      else input.setAttribute("list", list);
+    }
+    suggestions.innerHTML = matches.map(({ name }) =>
+      `<button type="button" class="pb-group-chip" data-action="choosePlayNameSuggestion"
+        data-arg="${escapeAttr(input.id + ":" + name)}">Use ${escapeHtml(name)}</button>`).join("");
+  });
+}
+
+function choosePlayNameSuggestion(arg) {
+  const id = arg.split(":")[0];
+  const input = document.getElementById(id);
+  if (!input || input.disabled) return;
+  const name = arg.slice(id.length + 1);
+  const field = PLAY_GROUP_FIELDS.find(({ key }) => id === "pe-" + key);
+  if (field) {
+    const prefix = input.value.slice(0, input.value.lastIndexOf(",") + 1);
+    input.value = playGroupNames(prefix + name, field.key).join(", ");
+  } else input.value = name;
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+  input.focus({ preventScroll: true });
+}
+
+function _playGroupChip(field, name, active, editing) {
+  const action = editing ? "togglePlayEditorGroup" : "togglePlaybookGroupFilter";
+  const label = `${field.label} #${name}`;
+  return `<button type="button" class="pb-group-chip" data-group-key="${field.key}"
+    data-action="${action}" data-arg="${escapeAttr(field.key + ":" + name)}"
+    aria-pressed="${active}" aria-label="${escapeAttr(label)}" title="${escapeAttr(label)}">#${escapeHtml(name)}</button>`;
+}
+
+function _wirePlayEditorGroups(body) {
+  wirePlayNameSuggestions(body.querySelector("#pe-formation"), playNameVocabulary({ key: "formation" }));
+  for (const field of PLAY_GROUP_FIELDS) {
+    const input = body.querySelector(`#pe-${field.key}`);
+    if (!input || input.disabled) continue;
+    const choices = playNameVocabulary(field);
+    const known = [...choices.values()].sort((a, b) => a.localeCompare(b));
+    const chips = document.createElement("div");
+    chips.className = "pb-group-chips pb-group-choices";
+    chips.setAttribute("role", "group");
+    chips.setAttribute("aria-label", field.label + " tags");
+    input.after(chips);
+    wirePlayNameSuggestions(input, choices, true);
+    const refresh = () => {
+      const selected = playGroupNames(input.value, field.key, choices);
+      const active = new Set(selected.map((name) => name.toLowerCase()));
+      chips.innerHTML = selected.map((name) => _playGroupChip(field, name, true, true)).join("") +
+        known.filter((name) => !active.has(name.toLowerCase()))
+          .map((name) => _playGroupChip(field, name, false, true)).join("");
+      chips.scrollTop = 0;
+    };
+    input.addEventListener("input", refresh);
+    refresh();
+  }
+}
+
+function togglePlayEditorGroup(button) {
+  const key = button.dataset.groupKey;
+  if (!PLAY_GROUP_FIELDS.some((field) => field.key === key)) return;
+  const input = document.getElementById(`pe-${key}`);
+  if (!input || input.disabled || _playEditorSaving) return;
+  const name = button.dataset.arg.slice(key.length + 1);
+  const names = playGroupNames(input.value, key);
+  const index = names.findIndex((part) => part.toLowerCase() === name.toLowerCase());
+  if (index < 0) names.push(name);
+  else names.splice(index, 1);
+  input.value = names.join(", ");
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+  // Keep keyboard focus on the rebuilt chip without opening the phone keyboard.
+  const replacement = [...input.parentElement.querySelectorAll(".pb-group-choices button")].find((item) =>
+    item.dataset.arg.toLowerCase() === button.dataset.arg.toLowerCase());
+  (replacement || input).focus({ preventScroll: true });
 }
 
 const _EDITOR_SECTIONS = [
@@ -1114,7 +1273,7 @@ function _populateEditorForm(play, isNew, options = {}) {
     html += `<div class="pb-editor-section-title pb-editor-section-toggle" data-action="toggleCollapsiblePanel" aria-expanded="${sectionOpen ? "true" : "false"}">${section.title}<span class="toggle-icon">${sectionOpen ? "▼" : "▶"}</span></div>`;
     html += `<div class="pb-editor-section-body${sectionOpen ? "" : " collapsed"}">`;
     if (section.fields === PLAY_GROUP_FIELDS) {
-      html += '<p class="pb-editor-hint">Separate multiple names with commas. Use Cleanup Data to group plays in bulk.</p>';
+      html += '<p class="pb-editor-hint">Tap tags to add or remove them. Type new names separated by commas. Use a broad Formation Type like Trips (3x1) or Doubles (2x2). Keep the call name in Formation.</p>';
     }
     if (section.title === "Key Players") {
       html += `<p class="pb-editor-hint">Choose each player from the roster and enter their play position. Existing unlinked names are preserved until changed.${editingVariant ? " Edit these fields on the base play." : ""}</p>`;
@@ -1172,6 +1331,7 @@ function _populateEditorForm(play, isNew, options = {}) {
       new Option(heading.textContent.replace(/[▼▶]/g, "").trim(), String(i))));
   }
   _wirePlayEditorFieldActions(body);
+  _wirePlayEditorGroups(body);
   body.querySelectorAll("[data-personnel-variant-id]").forEach((button) => {
     button.addEventListener("click", () => {
       const nextId = String(button.dataset.personnelVariantId || "base");
@@ -1243,6 +1403,7 @@ function _populateEditorForm(play, isNew, options = {}) {
 function _wirePlayEditorFieldActions(body) {
   if (body.dataset.fieldActionsWired === "true") return;
   const editorFieldActions = {
+    togglePlayEditorGroup,
     addPlayPersonnelVariant,
     renamePlayPersonnelVariant,
     resetPlayPersonnelVariantOverrides,
@@ -1441,9 +1602,14 @@ async function _savePlayEditor(opts = {}) {
   fields.forEach((el) => {
     data[el.dataset.field] = (el.value || "").trim();
   });
-  for (const { key } of PLAY_GROUP_FIELDS) {
+  if (data.formation && (wasNew || data.formation !== plays[_editingMasterIdx]?.formation)) {
+    const name = data.formation.replace(/\s+/g, " ");
+    data.formation = playNameVocabulary({ key: "formation" }).get(name.toLowerCase()) || name;
+  }
+  for (const field of PLAY_GROUP_FIELDS) {
+    const { key } = field;
     if (key in data && (wasNew || data[key] !== (plays[_editingMasterIdx]?.[key] || ""))) {
-      data[key] = playGroupNames(data[key]).join(",");
+      data[key] = playGroupNames(data[key], key, playNameVocabulary(field)).join(",");
     }
   }
   if (wasNew && _pendingPlayEditorClips.some((clip) => clip.review &&
@@ -2230,7 +2396,7 @@ function _wirePlayEditorImage(play, isNew) {
 function _playEditorClipIdentity(play) {
   return JSON.stringify([
     String(play?.play || "").trim().toLowerCase(),
-    ...PLAY_GROUP_FIELDS.map(({ key }) => playGroupNames(play?.[key]).map((v) => v.toLowerCase()).sort()),
+    ...PLAY_GROUP_FIELDS.map(({ key }) => playGroupNames(play?.[key], key).map((v) => v.toLowerCase()).sort()),
   ]);
 }
 
@@ -2294,11 +2460,11 @@ function _playEditorClipGroups(play, isNew) {
   })).filter((group) => group.targets.length);
   for (const { key, label } of PLAY_GROUP_FIELDS) {
     const value = isNew ? document.getElementById(`pe-${key}`)?.value : play[key];
-    const names = new Map(playGroupNames(value).map((v) => [v.toLowerCase(), v]));
+    const names = new Map(playGroupNames(value, key).map((v) => [v.toLowerCase(), v]));
     for (const [match, display] of names) {
       const targets = new Set();
       for (const [sig, candidate] of recipients) {
-        if (candidate && playGroupNames(candidate[key]).some((v) => v.toLowerCase() === match)) targets.add(sig);
+        if (candidate && playGroupNames(candidate[key], key).some((v) => v.toLowerCase() === match)) targets.add(sig);
       }
       if (targets.size) choices.push({ label: `${label} · ${display}`, targets: [...targets], custom: true });
     }

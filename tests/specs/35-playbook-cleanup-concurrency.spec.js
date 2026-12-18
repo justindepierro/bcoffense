@@ -751,7 +751,11 @@ test("tag formations adds mirrored and linked formations across buckets within t
   await page.locator("#playbookSanitizeField").selectOption("formationFamily");
   const panel = page.locator("#pbFormationPicker");
   await panel.getByText("Tag formations", { exact: true }).click();
-  await panel.getByLabel("Formation family", { exact: true }).fill("wide");
+  await panel.getByLabel("Formation type", { exact: true }).fill("Trps");
+  await panel.getByRole("button", { name: "Use Trips (3x1)" }).click();
+  await expect(panel.locator("#pbFormationFamily")).toHaveValue("Trips (3x1)");
+  await panel.getByLabel("Formation type", { exact: true }).fill("wide");
+  await panel.getByLabel("Find formations").fill("Trps");
   const check = (name) => panel.getByRole("checkbox", { name, exact: true });
   await check("Trips Right").check();
   await panel.getByLabel("Find formations").fill("Ace");

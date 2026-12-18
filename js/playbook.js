@@ -11,6 +11,8 @@ let selectedRowIndex = -1;
 let activeTypeChips = new Set();
 let activePersonnelChips = new Set();
 let activePictureChips = new Set();
+// Include the field in the key so a Series and Play Family can share a name.
+const activePlayGroupChips = new Map();
 const _pbTypeFacets = new Map();
 
 // ── More-filters collapsed state ──

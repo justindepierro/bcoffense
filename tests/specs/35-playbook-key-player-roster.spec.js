@@ -1176,3 +1176,101 @@ test("new play group clips upload to the saved ID and the reviewed play only", a
     expect(item.label).toBe("Install");
   }
 });
+
+test("family hashtags toggle multiple memberships and filter staff rows and cards by exact category", async ({ page }) => {
+  test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Requires isolated local storage.");
+  await page.evaluate(async () => {
+    closePlayEditor();
+    plays = [
+      { id: "p1", formation: "Trips Right", play: "F-Lid", playFamily: "Quick game", playSubfamily: "Fast", formationFamily: "Spread", series: "Opener" },
+      { id: "p2", formation: "Trips Left", play: "Y-Lid", playFamily: "Lid", playSubfamily: "Boundary" },
+      { id: "p3", formation: "Bunch", play: "Mesh", playFamily: "Lid Screen", series: "Lid" },
+    ];
+    await storageManager.setPlaybook(plays);
+    filteredPlays = plays.slice();
+    invalidateFilterCache();
+    openPlayEditor(0);
+  });
+  const editor = page.locator("#playEditorBody");
+  const tag = (label) => editor.getByRole("button", { name: label, exact: true });
+  await tag("Play Family #Lid").click();
+  await tag("Play Subfamily #Boundary").click();
+  await tag("Play Subfamily #Fast").click();
+  await expect(tag("Play Subfamily #Fast")).toHaveAttribute("aria-pressed", "false");
+  await editor.locator("#pe-playSubfamily").fill("Boundary, #Fast, #fast");
+  await expect(tag("Play Subfamily #Fast")).toHaveAttribute("aria-pressed", "true");
+  expect(await page.evaluate(() => savePlayEditor())).toBe(true);
+  expect(await page.evaluate(async () => (await storageManager.getPlaybook())[0])).toMatchObject({
+    playFamily: "Quick game,Lid", playSubfamily: "Boundary,Fast",
+  });
+  const first = page.locator("#playbookTable tbody tr[data-idx='0']:visible, #pbCards .pb-card[data-idx='0']:visible").first();
+  const chip = (label) => first.getByRole("button", { name: label, exact: true });
+  await expect(first.locator(".pb-group-chip")).toHaveCount(6);
+  await expect(first.locator(".pb-group-chip").first()).toBeVisible();
+  await chip("Play Family #Lid").click();
+  await expect(chip("Play Family #Lid")).toHaveAttribute("aria-pressed", "true");
+  expect(await page.evaluate(() => filteredPlays.map((p) => p.id))).toEqual(["p1", "p2"]);
+  await chip("Play Subfamily #Fast").click();
+  await expect(chip("Play Subfamily #Fast")).toHaveAttribute("aria-pressed", "true");
+  expect(await page.evaluate(() => filteredPlays.length)).toBe(1);
+  await expect(page.locator('#pbActivePills [data-layer="playGroup"].pb-pill')).toHaveCount(2);
+  await page.evaluate(() => {
+    const state = _captureFilterState();
+    clearFilters();
+    _pbRestoreCollectionExtraFilters(state);
+    filterPlays();
+  });
+  expect(await page.evaluate(() => filteredPlays.length)).toBe(1);
+  await chip("Play Subfamily #Fast").click();
+  await expect.poll(() => page.evaluate(() => filteredPlays.length)).toBe(2);
+  await page.evaluate(() => clearFilters());
+  await expect.poll(() => page.evaluate(() => filteredPlays.length)).toBe(3);
+  await page.locator("#searchPlay").fill("#Quick game #Fast");
+  await expect.poll(() => page.evaluate(() => filteredPlays.map((p) => p.id))).toEqual(["p1"]);
+});
+
+test("formation types normalize aliases and suggest existing calls and tags separately", async ({ page }) => {
+  test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Requires isolated local storage.");
+  await page.evaluate(async () => {
+    closePlayEditor();
+    plays = [
+      { id: "p1", formation: "Ace", play: "Power", formationFamily: "Spread" },
+      { id: "p2", formation: "Rocket Right", play: "Mesh", formationFamily: "3 X 1", playFamily: "Quick Game" },
+    ];
+    await storageManager.setPlaybook(plays);
+    filteredPlays = plays.slice();
+    invalidateFilterCache();
+    openPlayEditor(0);
+  });
+  const editor = page.locator("#playEditorBody");
+  const use = (name) => editor.getByRole("button", { name: "Use " + name, exact: true });
+  await editor.locator("#pe-formation").fill("Roket");
+  await use("Rocket Right").click();
+  await expect(editor.locator("#pe-formation")).toHaveValue("Rocket Right");
+  const type = editor.locator("#pe-formationFamily");
+  await type.fill("Roket");
+  await expect(use("Rocket Right")).toHaveCount(0);
+  await type.fill("Trps");
+  await use("Trips (3x1)").click();
+  await expect(type).toHaveValue("Trips (3x1)");
+  await type.fill("Trips, 3 × 1, #doubles, 2X2");
+  const family = editor.locator("#pe-playFamily");
+  await family.fill("Run, Quik Gam");
+  await use("Quick Game").click();
+  await expect(family).toHaveValue("Run, Quick Game");
+  await family.fill("Run, #quick  GAME, Quick Game, Trips");
+  expect(await page.evaluate(() => savePlayEditor())).toBe(true);
+  const result = await page.evaluate(async () => {
+    const saved = await storageManager.getPlaybook();
+    const parsed = ["Formation Family", "Formation Type"].map((header) =>
+      parseCSV("Formation,Play," + header + "\nTrips Right,Power,3x1").plays[0]);
+    return { saved, parsed, groups: _playEditorClipGroups(saved[0], false) };
+  });
+  expect(result.saved[0]).toMatchObject({
+    formation: "Rocket Right", formationFamily: "Trips (3x1),Doubles (2x2)", playFamily: "Run,Quick Game,Trips",
+  });
+  for (const play of result.parsed) expect(play).toMatchObject({ formation: "Trips Right", formationFamily: "Trips (3x1)" });
+  expect(result.groups.filter((g) => g.targets.length)).toHaveLength(2);
+  await page.locator("#searchPlay").fill("#3 × 1");
+  await expect.poll(() => page.evaluate(() => filteredPlays.length)).toBe(2);
+});

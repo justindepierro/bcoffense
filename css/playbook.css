@@ -9532,3 +9532,81 @@ body.shell-phone:has(#playbook.pb-filter-open) :is(.quick-tools, .mobile-primary
   gap: var(--space-sm);
   padding: var(--space-sm) 0;
 }
+
+/* Playbook tags use the same category colors in the editor and results. */
+.pb-group-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-xs);
+  margin-block: var(--space-xs);
+  max-width: 100%;
+  white-space: normal;
+}
+.pb-sanitize-bulk-actions .pb-name-suggestions {
+  grid-column: 1 / -1;
+  grid-row: 2;
+}
+.pb-group-chips:empty {
+  display: none;
+}
+#playbookTable .pb-group-chips {
+  max-width: 24rem;
+}
+.pb-group-chip {
+  --tag-color: var(--color-info);
+  --tag-bg: var(--color-info-light);
+  max-width: 100%;
+  min-height: 26px;
+  padding: 3px 9px;
+  border-radius: var(--radius-pill);
+  border: 1px solid transparent;
+  background: var(--tag-bg);
+  color: var(--tag-color);
+  font: inherit;
+  font-size: var(--font-size-xs);
+  line-height: 1.25;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  text-transform: none;
+  cursor: pointer;
+}
+.pb-group-chip[data-group-key="formationFamily"] {
+  --tag-color: var(--color-success);
+  --tag-bg: var(--color-success-light);
+}
+.pb-group-chip[data-group-key="playSubfamily"] {
+  --tag-color: var(--color-purple);
+  --tag-bg: var(--color-purple-light);
+}
+.pb-group-chip[data-group-key="series"] {
+  --tag-color: var(--color-warning);
+  --tag-bg: var(--color-warning-light);
+}
+.pb-group-chip[aria-pressed="true"],
+.pb-group-chip:focus-visible {
+  border-color: currentColor;
+}
+.pb-group-chip[aria-pressed="true"]::before {
+  content: "✓ ";
+}
+.pb-group-choices {
+  max-height: 9rem;
+  overflow-y: auto;
+  align-content: start;
+}
+.pb-group-choices [aria-pressed="false"] {
+  color: var(--color-text-secondary);
+  background: var(--color-surface);
+  border-color: var(--color-border);
+}
+@media (pointer: coarse) {
+  .pb-group-chip {
+    min-height: var(--tap-min);
+  }
+}
+@media print {
+  .pb-group-chips {
+    display: none;
+  }
+}

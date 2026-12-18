@@ -116,6 +116,18 @@ function ensurePlaybookRemoteImageBadgesReady(playList = []) {
     .finally(() => { _playbookRemoteImageBadgeRefreshPending = false; });
 }
 
+function _renderPlaybookGroupChips(play) {
+  const chips = [];
+  for (const field of PLAY_GROUP_FIELDS) {
+    if (!play[field.key]) continue;
+    for (const name of playGroupNames(play[field.key], field.key)) {
+      const active = activePlayGroupChips.has(field.key + ":" + name.toLowerCase());
+      chips.push(_playGroupChip(field, name, active, false));
+    }
+  }
+  return chips.length ? `<span class="pb-group-chips">${chips.join("")}</span>` : "";
+}
+
 function renderPlaybook() {
   // Guard against early renders (e.g. clip-index warm-up) firing before app.js
   // has declared the `plays` global; a proper render follows once it loads.
@@ -296,6 +308,7 @@ function renderPlaybook() {
         readinessSummary,
         readinessBadge,
         readinessCardBadge,
+        groupChips: isStudyPortal ? "" : _renderPlaybookGroupChips(play),
         relationBadge: _relationSummaries && typeof renderPlayRelationBadge === "function"
           ? renderPlayRelationBadge(_relationSummaries, play, start + localIdx)
           : "",
@@ -389,6 +402,7 @@ function renderPlaybook() {
                 ${renderOptionalCell("lineCall", play.lineCall)}
                 <td class="col-play play-cell" data-action="copyPlayName" data-play="${escapeHtml(play.play)}">
                   <strong>${highlight(play.play)}</strong> ${highlight([play.playTag1, play.playTag2].filter(Boolean).join(" "))}${item.relationBadge}${item.picturePill}${_renderPlayUsagePills(item.usage, usageIndex?.weekLabel)}${_renderWorkflowChips(play, idx, _wfScriptLookup, _wfScoutLookup)}${item.readinessBadge}
+                  ${item.groupChips}
                   <span class="pb-row-actions" role="group" aria-label="Actions for ${playLabel}">
                     <button type="button" class="pb-present-btn" data-action="openPlaybookPresentation" data-idx="${idx}" data-arg="${idx}" title="Present this play" aria-label="Present ${playLabel}">${communicationIcon("player-play")}</button>
                     ${editButton}${playerVisibilityButton}${readinessButton}
@@ -515,6 +529,7 @@ function renderPlaybook() {
             <div class="pb-card-icons">${gpCardToggle}${item.installBadge}${item.relationBadge}${cardJv}${cardWbFlag}${_renderPlaybookMediaBadges(item)}${item.picturePill}</div>
             ${isStudyPortal ? `<div class="pb-card-sub">${playerCardSub}</div>` : ""}
             <div class="pb-card-study-row">${studyBadges}${isStudyPortal ? "" : `<div class="pb-card-pills">${pills}</div>`}</div>
+            ${item.groupChips}
             ${playerCardNote}
             ${_renderPlayUsagePills(item.usage, usageIndex?.weekLabel)}
             ${!isStudyPortal ? item.readinessCardBadge : ""}
