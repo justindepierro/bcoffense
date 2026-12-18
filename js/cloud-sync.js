@@ -2164,51 +2164,19 @@
     });
   }
 
-  // Raw KV snapshots are admin-only recovery data. Keep their transport
-  // isolated so normal coach autosave can never accidentally fall back to it.
-  async function recoveryCloudSyncRequest(method, bodyText = "") {
-    const headers = {
-      Accept: "application/json",
-      "X-BC-Auth-Mode": "json",
-    };
-    if (bodyText) headers["Content-Type"] = "application/json";
-
-    const response = await fetch("/sync/backup", {
-      method,
-      credentials: "same-origin",
-      headers,
-      body: bodyText || undefined,
-    });
-    const data = await response.json().catch(() => ({}));
-    if (!response.ok) {
-      const err = new Error(data.error || `Workspace request failed with ${response.status}`);
-      err.status = response.status;
-      err.data = data;
-      throw err;
+  // Recovery must read the same published revision as startup. The legacy
+  // backup can predate the current season and carries no season identity.
+  async function fetchRecoveryWorkspace({ allowMissing = false } = {}) {
+    const authContext = getWorkspaceAuthContext();
+    assertWorkspaceAuthContext(authContext);
+    const remote = await fetchCanonicalWorkspace({ authContext, readOnly: true, allowMissing });
+    assertWorkspaceAuthContext(authContext);
+    if (!remote) return null;
+    if (!remote.revision || _cloudNeedsSeasonScope(remote) ||
+        (window.workspaceScope?.origin && !window.workspaceScope.matches(remote.seasonOrigin))) {
+      throw new Error("Could not verify the published workspace for this tab. Open the current season before recovering this device.");
     }
-    return data;
-  }
-
-  async function fetchCloudBackup(opts = {}) {
-    try {
-      const data = await recoveryCloudSyncRequest("GET");
-      if (!data.backup || typeof data.backup !== "object") {
-        throw new Error("Cloud workspace did not include restorable data.");
-      }
-      const summary = getCloudBackupSummary(data.backup);
-      if (!summary.valid) {
-        throw new Error(summary.errors.join(" "));
-      }
-      return {
-        backup: data.backup,
-        summary,
-        updatedAt: data.updatedAt || "",
-        size: Number(data.size || 0) || 0,
-      };
-    } catch (err) {
-      if (opts.allowMissing && err.status === 404) return null;
-      throw err;
-    }
+    return remote;
   }
 
   async function repairCanonicalWorkspace(remote, opts = {}) {
@@ -3229,7 +3197,7 @@
     try {
       setCloudSyncBusy(true);
       updateCloudSyncModalStatus("Checking recovery status...", "info");
-      const remote = await fetchCloudBackup({ allowMissing: true });
+      const remote = await fetchRecoveryWorkspace({ allowMissing: true });
       if (!remote) {
         updateCloudSyncModalStatus("Recovery connection is ready. No team workspace has been published yet.", "ok");
         renderCloudSyncStatus();
@@ -4738,7 +4706,7 @@
         }
         return result;
       }
-      const remote = await fetchCloudBackup();
+      const remote = await fetchRecoveryWorkspace();
       updateCloudSyncModalStatus("Cloud workspace is available for recovery.", "info");
       await restoreCloudBackup(remote, {
         returnFocus: trigger,

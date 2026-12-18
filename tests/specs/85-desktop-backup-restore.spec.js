@@ -28,8 +28,8 @@ async function openWorkspace(page) {
     const method = route.request().method();
     const { pathname } = new URL(route.request().url());
     requests.push({ pathname, method });
-    if (pathname === "/sync/backup" && method === "GET" && cloudCopy) {
-      return route.fulfill({ json: { backup: cloudCopy, updatedAt: cloudCopy.exportDate, size: JSON.stringify(cloudCopy).length } });
+    if (pathname === "/workspace/revision" && method === "GET" && cloudCopy) {
+      return route.fulfill({ json: { workspace: cloudCopy, revision: "a".repeat(64), updatedAt: cloudCopy.exportDate, size: JSON.stringify(cloudCopy).length } });
     }
     return route.fulfill({ status: method === "GET" ? 404 : 409, json: { error: "Disposable backup fixture has no remote writer." } });
   });
@@ -96,7 +96,8 @@ async function chooseBackup(page, buffer) {
 }
 
 test.beforeEach(async ({ baseURL }, testInfo) => {
-  test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1" || !["chromium-desktop", "desktop-webkit"].includes(testInfo.project.name), "Requires a disposable desktop workspace and local backup fixtures.");
+  const projects = testInfo.title.startsWith("Phone recovery") ? ["webkit-iphone"] : ["chromium-desktop", "desktop-webkit"];
+  test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1" || !projects.includes(testInfo.project.name), "Requires a disposable local recovery fixture.");
   expect(new URL(baseURL).hostname).toBe("127.0.0.1");
 });
 
@@ -259,4 +260,45 @@ test("Cloud recovery preview traps focus and can return or undo without leaving 
   await expect(undoAction).toBeFocused();
   expect(await stored(page)).toMatchObject(expectedWorkspace(remote));
   expect(fixture.requests.filter(({ method }) => method !== "GET")).toEqual([]);
+  expect(fixture.requests.some(({ pathname }) => pathname === "/sync/backup")).toBe(false);
+});
+
+test("Cloud recovery refuses a different season before preview or snapshot", async ({ page }) => {
+  const fixture = await openWorkspace(page);
+  await seed(page, current);
+  const before = await stored(page);
+  await page.route("**/workspace/revision", (route) => route.fulfill({
+    headers: { "X-BC-Workspace-Storage-Scope": "season-v1", "X-BC-Workspace-Season": encodeURIComponent(JSON.stringify("new-season")) },
+    json: { workspace: portableData(remote), revision: "b".repeat(64) },
+  }));
+  await (await dataAction(page, "Recovery Tools")).click();
+  await recovery(page).getByRole("button", { name: "Recover this device", exact: true }).click();
+  await expect(recovery(page)).toContainText("Open the current season");
+  await expect(page.getByRole("dialog", { name: "Review team workspace recovery" })).toHaveCount(0);
+  expect(await stored(page)).toEqual(before);
+  expect(fixture.requests.some(({ pathname }) => pathname === "/sync/backup")).toBe(false);
+});
+
+test.describe("Phone recovery", () => {
+  test.use({ viewport: { width: 393, height: 852 } });
+  test("Phone recovery previews the 181-play revision instead of the 529-play legacy backup", async ({ page }) => {
+    const fixture = await openWorkspace(page);
+    const plays = Array.from({ length: 529 }, (_, i) => play(String(i), "Call " + i));
+    await page.evaluate(async (local) => {
+      await storageManager.setPlaybook(local, { skipCloudAutoPush: true });
+      openCloudSyncModal();
+    }, plays.slice(0, 177));
+    let legacyReads = 0;
+    await page.route("**/sync/backup", (route) => {
+      legacyReads++;
+      return route.fulfill({ json: { backup: { ...portableData(exported), playbook: JSON.stringify(plays) } } });
+    });
+    fixture.publishFixture({ ...portableData(remote), playbook: JSON.stringify(plays.slice(0, 181)) });
+    await recovery(page).getByRole("button", { name: "Recover this device", exact: true }).click();
+    const preview = page.getByRole("dialog", { name: "Review team workspace recovery" });
+    await expect(preview).toContainText("177 → 181");
+    expect(legacyReads).toBe(0);
+    await preview.getByRole("button", { name: "Cancel" }).click();
+    expect((await stored(page)).playbook).toHaveLength(177);
+  });
 });

@@ -187,7 +187,7 @@ test("Admin recovery exposes an empty history and disables retrieval while a req
   let release;
   const hold = new Promise((resolve) => { release = resolve; });
   const requests = [];
-  await page.route("**/sync/backup", async (route) => {
+  await page.route("**/workspace/revision", async (route) => {
     requests.push(route.request().method());
     await hold;
     await route.fulfill({ status: 503, json: { error: "Audit recovery service unavailable" } });
