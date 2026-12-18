@@ -91,7 +91,7 @@ h1 {
   flex: 0 0 auto;
   align-items: center;
   justify-content: space-between;
-  padding: 12px 24px;
+  padding: max(12px, var(--safe-area-top)) 24px 12px;
   background: var(--gradient-dark);
   color: var(--color-text-inverse);
   /* On desktop the body is a fixed-height flex column (overflow:hidden).
@@ -106,16 +106,6 @@ h1 {
   border-bottom: 3px solid var(--color-accent);
 }
 
-/* Installed (standalone) app: keep the header + app rail clear of the iOS
-   status bar (clock/battery). iPad reports no safe-area inset, so fall back to
-   a sensible minimum. */
-body.display-mode-installed .app-header {
-  padding-top: max(env(safe-area-inset-top, 0px), 22px);
-}
-body.display-mode-installed.shell-tablet.is-landscape-screen.is-staff-mobile-shell
-  .ipad-rail {
-  padding-top: calc(max(env(safe-area-inset-top, 0px), 22px) + 8px);
-}
 .app-header-brand {
   display: flex;
   align-items: center;
@@ -158,7 +148,7 @@ body.display-mode-installed.shell-tablet.is-landscape-screen.is-staff-mobile-she
 }
 
 body[data-auth-role="player"] .app-header {
-  padding: 10px 18px;
+  padding: max(10px, var(--safe-area-top)) 18px 10px;
   border-bottom: 1px solid var(--color-white-alpha-20);
   box-shadow: 0 10px 24px rgb(10 18 42 / 22%);
 }
@@ -1041,7 +1031,7 @@ body[data-scroll-owner="panel"] #bulletinboard.panel {
     top: 0;
     bottom: 0;
     width: 78px;
-    padding: 8px 6px calc(8px + env(safe-area-inset-bottom, 0px));
+    padding: calc(8px + var(--safe-area-top)) 6px calc(8px + env(safe-area-inset-bottom, 0px));
     background: var(--color-surface);
     border-right: 1px solid var(--color-border);
     box-shadow: 2px 0 10px rgb(10 18 42 / 6%);

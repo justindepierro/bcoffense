@@ -58,18 +58,12 @@ body.play-presentation-open .quick-tools {
   align-items: center;
   gap: var(--space-md);
   min-height: 62px;
-  padding: max(var(--space-sm), env(safe-area-inset-top))
+  padding: max(var(--space-sm), var(--safe-area-top))
     max(var(--space-md), env(safe-area-inset-right)) var(--space-sm)
     max(var(--space-md), env(safe-area-inset-left));
   color: var(--color-text-inverse);
   background: var(--color-primary-dark);
   box-shadow: var(--shadow-md);
-}
-
-/* Installed app: iPad reports no safe-area inset, so force the presentation
-   header below the iOS status bar (clock/battery) with a minimum. */
-body.display-mode-installed .pp-header {
-  padding-top: max(env(safe-area-inset-top, 0px), 22px);
 }
 
 .pp-header-context,
@@ -2693,7 +2687,7 @@ body.play-presentation-mobile.is-portrait-screen.is-phone-screen
     gap: var(--space-xs);
     min-height: 54px;
     /* Preserve the standalone iPhone status-area inset in compact view. */
-    padding: max(var(--space-xs), env(safe-area-inset-top, 0px))
+    padding: max(var(--space-xs), var(--safe-area-top))
       max(var(--space-xs), env(safe-area-inset-right, 0px))
       var(--space-xs)
       max(var(--space-xs), env(safe-area-inset-left, 0px));
@@ -2925,7 +2919,7 @@ body.play-presentation-mobile.is-landscape-screen .pp-header {
   grid-template-columns: minmax(130px, 0.65fr) auto minmax(170px, 0.8fr);
   gap: var(--space-xs);
   min-height: 52px;
-  padding: 6px 8px;
+  padding: max(6px, var(--safe-area-top)) 8px 6px;
 }
 
 body.play-presentation-mobile.is-landscape-screen .pp-mode-switcher {
@@ -3140,7 +3134,7 @@ body.play-presentation-mobile.is-landscape-screen.is-phone-screen .pp-header {
       0.55fr
     );
   min-height: 42px;
-  padding: 4px 6px;
+  padding: max(4px, var(--safe-area-top)) 6px 4px;
 }
 
 body.play-presentation-mobile.is-landscape-screen.is-phone-screen .pp-source {

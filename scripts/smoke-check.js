@@ -2452,6 +2452,11 @@ function checkPlayerPortalContracts() {
   ) {
     fail("player portal markup is incomplete");
   }
+  // A translucent iOS status bar overlays every fixed layer, including the
+  // presenter. Let the OS reserve its height even when the CSS inset is zero.
+  if (!/<meta name="apple-mobile-web-app-status-bar-style" content="default"/.test(html)) {
+    fail("installed app must place the viewport below the iOS status bar");
+  }
   if (
     !/function renderPlayerDashboardHome\(\)/.test(dashboardRender) ||
     !/function getPlayerHomePracticeStatus\(featuredScript, loadedScript, todayValue\)/.test(

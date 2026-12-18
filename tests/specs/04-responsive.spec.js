@@ -147,3 +147,69 @@ test.describe("Viewport and responsive layout (#205 #206 #223 #253)", () => {
     expect(files.length).toBeGreaterThan(0);
   });
 });
+
+test.describe("Home Screen app", () => {
+  test.use({ serviceWorkers: "block" });
+
+  for (const role of ["coach", "player"]) {
+    test(`installed ${role} shell and presenter honor the top inset after rotation`, async ({ page }, info) => {
+      test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1" || !info.project.use.hasTouch, "Local touch projects");
+      await page.addInitScript(() => Object.defineProperty(navigator, "standalone", { value: true }));
+      await login(page, { role });
+      await dismissFirstUse(page);
+      await expect(page.locator("body")).toHaveClass(/display-mode-installed/);
+      await expect(page.locator('meta[name="apple-mobile-web-app-status-bar-style"]')).toHaveAttribute("content", "default");
+
+      const { width, height } = page.viewportSize();
+      const setInset = (px) => page.evaluate((value) => {
+        document.documentElement.style.setProperty("--safe-area-top", value + "px");
+      }, px);
+      const checkTop = async (selector, inset) => {
+        const control = page.locator(selector);
+        await expect(control).toBeVisible();
+        await expect.poll(() => control.evaluate((el) => {
+          const r = el.getBoundingClientRect();
+          return r.top;
+        })).toBeGreaterThanOrEqual(inset);
+      };
+
+      await setInset(32);
+      const tabs = await page.evaluate(() =>
+        [...document.querySelectorAll(".panel[role=tabpanel]")].map((el) => el.id).filter((id) => canAccessTab(id)),
+      );
+      expect(tabs).toEqual(expect.arrayContaining(["dashboard", "playbook", "script"]));
+      for (const tab of tabs) {
+        await page.evaluate((id) => showTab(id), tab);
+        await expect(page.locator("body")).toHaveAttribute("data-active-tab", tab);
+        await checkTop(".app-header-brand", 32);
+        if (await page.locator("#ipadRail").isVisible()) {
+          await checkTop("#ipadRail button:first-child", 32);
+        }
+      }
+      await page.evaluate(() => {
+        showTab("script");
+        plays = [{ id: "outside", mediaId: "play:outside", formation: "Trips", play: "Sweep" }];
+        filteredPlays = plays.slice();
+        script = [{ ...plays[0], originalPlayId: plays[0].id, id: 1 }];
+        storageManager.set(STORAGE_KEYS.PRESENTATION_IPAD_HELP_DISMISSED, true);
+        openScriptPresentation();
+        dismissPlayPresentationProjectorPrompt();
+      });
+      for (const [w, h] of [[width, height], [height, width]]) {
+        await page.setViewportSize({ width: w, height: h });
+        await expect(page.locator("body")).toHaveClass(w > h ? /is-landscape-screen/ : /is-portrait-screen/);
+        await checkTop("#playPresentationClose", 32);
+        await page.locator("#playPresentationMore").tap();
+        await expect(page.locator("#playPresentationTools")).toBeInViewport();
+        await page.keyboard.press("Escape");
+      }
+      // With the system bar outside the viewport, don't reserve a second bar.
+      await setInset(0);
+      await expect.poll(() => page.locator(".pp-header").evaluate(
+        (el) => parseFloat(getComputedStyle(el).paddingTop),
+      )).toBeLessThan(20);
+      await page.locator("#playPresentationClose").tap();
+      await expect(page.locator("#playPresentationOverlay")).toBeHidden();
+    });
+  }
+});

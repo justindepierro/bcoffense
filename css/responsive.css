@@ -643,7 +643,7 @@ body[data-auth-role="player"] .player-study-state strong {
 
   body.is-mobile-screen .app-header {
     gap: var(--space-sm);
-    padding-top: max(8px, env(safe-area-inset-top));
+    padding-top: max(8px, var(--safe-area-top));
     padding-right: max(10px, env(safe-area-inset-right));
     padding-bottom: 8px;
     padding-left: max(10px, env(safe-area-inset-left));
@@ -814,7 +814,7 @@ body[data-auth-role="player"] .player-study-state strong {
   }
 
   body.is-mobile-screen[data-auth-role="player"] .app-header {
-    min-height: calc(58px + env(safe-area-inset-top));
+    min-height: calc(58px + var(--safe-area-top));
   }
 
   body.is-mobile-screen[data-auth-role="player"] .app-logo {
@@ -1324,7 +1324,7 @@ body.shell-tablet.is-mobile-screen.is-player-mobile-shell[data-auth-role="player
   .app-header {
   gap: 12px;
   min-height: 60px;
-  padding: max(8px, env(safe-area-inset-top, 0px))
+  padding: max(8px, var(--safe-area-top))
     max(14px, env(safe-area-inset-right, 0px)) 8px
     max(14px, env(safe-area-inset-left, 0px));
 }
