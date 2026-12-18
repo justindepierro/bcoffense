@@ -906,6 +906,7 @@ function createScriptRenderContext(opts, showPrintPreview) {
   const hashOptionsCache = new Map();
   const wristbandNumberCache = new Map();
   const scriptPlayerRenderCache = {
+    deferLineups: script.length >= 32 && !opts.printStyle && !showPrintPreview,
     playerOptionMarkupBySelectedId: new Map(),
     playerDisplayById: new Map(),
   };

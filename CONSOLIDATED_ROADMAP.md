@@ -142,14 +142,20 @@ checklist records deployment and live verification separately.
     together. Tests cover transaction abort and retry, account changes,
     reload, competing tabs, the journal upgrade, and an announcement changed
     after a restore preview.
-- [ ] Give unnamed Scripts and Wristbands a local recovery checkpoint with
+  - [x] Save a playbook retry marker in the same IndexedDB transaction as
+    eligible playbook edits. Rebuild the pending journal on startup and
+    flag a changed account or revision for review. Other records remain open.
+- [x] Give unnamed Scripts and Wristbands a local recovery checkpoint with
   explicit resume. Keep those checkpoints out of the Library and player release.
 - [x] Require verified workspace reads for portable exports. Report the actual
   record count and disclose diagrams that could not be included.
 - [x] Verify a staged device restore against the signed-in account, team and
   season scope, and the reviewed local snapshot before applying it.
   [Staged restore tests](tests/staged-restore-contract.test.mjs)
-- [ ] Add an explicit backup manifest. Drill recovery in an isolated
+- [x] Verify portable export records with a SHA-256 manifest before restore.
+- [x] Rehearse recovery against a frozen SQLite fixture and 11 object copies.
+  See [mobile audit](MOBILE_AUDIT.md#verification-log) for scope and timing.
+- [ ] Drill recovery in an isolated
   environment from a matched D1 point in time, workspace and release objects,
   and referenced media. Record the recovery time and data-loss window.
 
@@ -207,8 +213,10 @@ checklist records deployment and live verification separately.
   WebKit covered the cold-load path, and the sign-in contract covers the
   season redirect and fallback when the lookup fails.
   [Sign-in tests](tests/auth-login-workspace-contract.test.mjs)
-- [ ] Verify an app update during queued and active work. Profile other inactive
+- [x] Test a waiting service worker with queued work and simulated active sync.
+- [ ] Profile other inactive
   tools before moving them out of the startup shell.
+- [x] Profile 96-row synthetic practices and defer closed assignment grids.
 - [ ] Profile real Script workloads and reduce row rendering and synchronous
   storage work. Re-run the same scenarios after each change.
 
@@ -304,8 +312,9 @@ checklist records deployment and live verification separately.
   Playwright WebKit iPad-emulation smoke now runs alongside it; a manual
   physical Safari/iPad installed-PWA release-candidate check remains required
   before treating that emulation as real-device proof.
-- [ ] Complete a unified coach/admin notification inbox for player comments,
-  questions, quiz completions, rewards, and moderation work.
+- [x] Bring verified quiz completions and approved awards into the staff
+  notification drawer alongside messages, questions and moderation. Activity
+  is read-only history and does not affect unread counts.
 
 ### Coaching workflow polish
 
@@ -314,13 +323,13 @@ checklist records deployment and live verification separately.
   [Relationship workflow tests](tests/specs/38-play-relations.spec.js)
 - [x] Add reviewed batch diagram attachments to Data → Media Cleanup.
   [Media rollout details](MEDIA_CLOUD_CANONICAL_ROADMAP.md#phase-3--automatic-save-retry-and-status)
-- [ ] Media Cleanup QA: validate file content, readability, dimensions, and
+- [x] Media Cleanup QA: validate file content, readability, dimensions, and
   oversized sources before approval; show a pre-upload summary of ready,
   duplicate, existing, unknown, and blocked files without weakening save guards.
-- [ ] Media Cleanup QA: add file-review filters for unmatched, conflicting,
+- [x] Media Cleanup QA: add file-review filters for unmatched, conflicting,
   failed, and completed files; offer retry of only recoverable failures and a
   downloadable outcome report.
-- [ ] Media Cleanup QA: detect visually similar diagrams separately from
+- [x] Media Cleanup QA: detect visually similar diagrams within a batch separately from
   byte-identical copies, with side-by-side coach review and no automatic
   deletion or replacement.
 - [ ] Call Sheet: decide and ship only the print improvements coaches need for

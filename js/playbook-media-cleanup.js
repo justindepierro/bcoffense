@@ -100,7 +100,7 @@ function _pbMediaConflicts(state) {
   const targets = new Map();
   state.entries.forEach((entry) => {
     const target = _pbMediaTarget(state, entry);
-    if (!target || entry.done || entry.skipReason === "identical") return;
+    if (!target || entry.blocked || entry.done || entry.skipReason === "identical") return;
     if (!targets.has(target)) targets.set(target, []);
     targets.get(target).push(entry);
   });
@@ -251,6 +251,19 @@ async function openPlaybookMediaCleanup() {
         </div>
         <p>Identical copies for the same target are skipped, not deleted.
           Different files targeting one play need a choose-one review.</p>
+        <div class="pb-media-controls">
+          <label>Review files <select id="pbMediaReviewFilter" data-onchange="renderPlaybookMediaCleanup">
+            <option value="all">All files</option><option value="ready">Ready</option>
+            <option value="unmatched">Unmatched</option><option value="conflict">Conflicting</option>
+            <option value="duplicate">Duplicates</option><option value="similar">Similar images</option>
+            <option value="existing">Existing</option><option value="unknown">Unknown</option>
+            <option value="blocked">Blocked</option><option value="failed">Failed</option>
+            <option value="completed">Completed</option>
+          </select></label>
+          <button class="btn btn-sm" data-action="applyPlaybookMediaBatch" data-arg="retry" id="pbMediaRetry">Retry failed attachments</button>
+          <button class="btn btn-sm" data-action="downloadPlaybookMediaReport">Download report</button>
+        </div>
+        <p id="pbMediaPreflight" role="status"></p>
         <div id="pbMediaDuplicates"></div>
         <div id="pbMediaMatches"></div>
       </div>
@@ -349,16 +362,32 @@ function renderPlaybookMediaCleanup() {
         </label>`).join("")}
       </fieldset>`;
     }).join("") : "";
+  const filter = state.overlay.querySelector("#pbMediaReviewFilter").value;
+  const conflicting = new Set(conflicts.flat());
+  const counts = {};
+  const statuses = state.entries.map(entry => {
+    const status = _pbMediaFileStatus(state, entry, conflicting);
+    counts[status] = (counts[status] || 0) + 1;
+    return status;
+  });
+  state.overlay.querySelector("#pbMediaPreflight").textContent = state.entries.length
+    ? ["ready", "duplicate", "existing", "unknown", "blocked", "conflict", "unmatched", "failed", "completed"]
+      .map(key => (counts[key] || 0) + " " + key).join(" · ") : "";
   state.overlay.querySelector("#pbMediaMatches").innerHTML = state.entries.length
     ? state.entries.map((entry, index) => {
+        if (filter !== "all" && (filter === "similar" ? !entry.similar : filter !== statuses[index])) return "";
         const selectedPlay = state.plays.find((play) => play.id === entry.playId);
         const choices = entry.candidates.map((candidate) => candidate.play).filter((play) => visible.includes(play));
         if (selectedPlay && !choices.includes(selectedPlay)) choices.push(selectedPlay);
         const existing = selectedPlay && state.availability.get(selectedPlay.id)?.image === "has";
         const label = _pbMediaEntryLabel(entry, existing);
         return `<div class="pb-media-match pb-media-match-${entry.resultKind || "review"}" data-media-entry="${index}">
-          <img src="${escapeHtml(entry.url)}" loading="lazy" alt="Preview of ${escapeHtml(entry.file.name)}">
+          ${entry.url ? `<img src="${escapeHtml(entry.url)}" loading="lazy" alt="Preview of ${escapeHtml(entry.file.name)}">` : "<span>Unavailable</span>"}
           <div><strong>${escapeHtml(entry.file.webkitRelativePath || entry.file.name)}</strong>
+            <small>${escapeHtml(entry.sizeLabel || "")}</small>
+            ${entry.similar ? `<details><summary>Compare similar images</summary>
+              <div class="pb-media-compare">${[entry.similar, entry].map(item => `<figure><img loading="lazy" src="${escapeHtml(item.url)}" alt=""><figcaption>${escapeHtml(item.file.name)}</figcaption></figure>`).join("")}</div>
+              <small>Possible visual match. Review both files before approving.</small></details>` : ""}
             <span class="pb-media-file-status">${label}</span>
             <p>${escapeHtml(entry.result || (entry.candidates.filter((candidate) => candidate.exact).length > 1 ?
               "Multiple exact matches; choose a play" : entry.candidates[0]?.exact ? "Exact filename match" :
@@ -380,9 +409,10 @@ function renderPlaybookMediaCleanup() {
   state.overlay.querySelectorAll("button, select, input").forEach((control) => {
     const row = control.closest("[data-media-entry]");
     const entry = row && state.entries[Number(row.dataset.mediaEntry)];
-    control.disabled = state.busy || Boolean(entry && (entry.done ||
+    control.disabled = state.busy || Boolean(entry && (entry.done || entry.blocked ||
       (control.type === "checkbox" && entry.skipReason === "identical")));
   });
+  state.overlay.querySelector("#pbMediaRetry").disabled = state.busy || !state.entries.some(e => e.retryable && !e.done);
   _pbMediaUpdateSummary(state);
   if (state.busy) state.overlay.querySelector("#pbMediaSummary").textContent =
     `${state.progress || "Checking availability…"} Keep this tab open.`;
@@ -405,11 +435,12 @@ async function selectPlaybookMediaFiles(event) {
   const images = files.filter((file) => /\.(png|jpe?g|webp)$/i.test(file.name));
   const eligible = _pbMediaVisiblePlays(state);
   state.entries.forEach((entry) => URL.revokeObjectURL(entry.url));
+  state.overlay.querySelector("#pbMediaReviewFilter").value = "all";
   state.entries = images.map((file) => {
     const candidates = _pbMediaRankFile(file.name, eligible);
     const exact = candidates.filter((candidate) => candidate.exact);
     return {
-      file, url: URL.createObjectURL(file), candidates, playId: exact.length === 1 ? exact[0].play.id : "",
+      file, url: "", candidates, playId: exact.length === 1 ? exact[0].play.id : "",
       approved: false, done: false, result: "", resultKind: "", hash: "", skipReason: "",
     };
   });
@@ -422,17 +453,21 @@ async function selectPlaybookMediaFiles(event) {
     for (const entry of state.entries) {
       _pbMediaAssertCurrent(state);
       try {
+        await _pbMediaInspect(entry);
         const digest = await crypto.subtle.digest("SHA-256", await entry.file.arrayBuffer());
         entry.hash = [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
       } catch (error) {
-        console.error("Media Cleanup file comparison failed:", error);
-        entry.result = `Could not compare this file: ${error.message}`;
+        entry.blocked = true;
+        if (entry.url) URL.revokeObjectURL(entry.url);
+        entry.url = "";
+        entry.result = `Blocked image: ${error.message}`;
         entry.resultKind = "error";
         errors.push(`${entry.file.name}: ${entry.result}`);
       }
     }
     _pbMediaAssertCurrent(state);
     _pbMediaReconcileDuplicates(state);
+    _pbMediaFindSimilar(state.entries);
     const skipped = state.entries.filter((entry) => entry.skipReason === "identical").length;
     const conflicts = _pbMediaConflicts(state).length;
     state.notice = `${images.length} images ready for review; ${files.length - images.length} non-image files ignored; ${skipped} identical copies skipped.`;
@@ -453,7 +488,8 @@ async function choosePlaybookMediaMatch(event) {
   const state = _pbMediaCleanup;
   const row = event.target.closest("[data-media-entry]");
   const entry = state?.entries[Number(row.dataset.mediaEntry)];
-  if (entry) {
+  if (entry && !entry.blocked && !state.busy) {
+    entry.retryable = false;
     let id = event.target.value;
     if (id === "__browse__") {
       const visible = _pbMediaVisiblePlays(state);
@@ -476,13 +512,14 @@ async function choosePlaybookMediaMatch(event) {
     _pbMediaReconcileDuplicates(state);
     _pbMediaSetFeedback(state, "");
     renderPlaybookMediaCleanup();
-    state.overlay.querySelector(`[data-media-entry="${row.dataset.mediaEntry}"] select`).focus({ preventScroll: true });
+    state.overlay.querySelector(`[data-media-entry="${row.dataset.mediaEntry}"] select`)?.focus({ preventScroll: true });
   }
 }
 
 function approvePlaybookMediaMatch(event) {
   const entry = _pbMediaCleanup?.entries[Number(event.target.closest("[data-media-entry]").dataset.mediaEntry)];
-  if (entry) {
+  if (entry && !entry.blocked && !_pbMediaCleanup.busy) {
+    entry.retryable = false;
     entry.approved = event.target.checked;
     entry.skipReason = "";
     entry.result = "";
@@ -490,7 +527,7 @@ function approvePlaybookMediaMatch(event) {
     _pbMediaSetFeedback(_pbMediaCleanup, "");
     _pbMediaReconcileDuplicates(_pbMediaCleanup);
     renderPlaybookMediaCleanup();
-    _pbMediaCleanup.overlay.querySelector(`[data-media-entry="${_pbMediaCleanup.entries.indexOf(entry)}"] input`).focus({ preventScroll: true });
+    _pbMediaCleanup.overlay.querySelector(`[data-media-entry="${_pbMediaCleanup.entries.indexOf(entry)}"] input`)?.focus({ preventScroll: true });
   }
 }
 
@@ -532,10 +569,12 @@ function approvePlaybookMediaExactMatches() {
   renderPlaybookMediaCleanup();
 }
 
-async function applyPlaybookMediaBatch() {
+async function applyPlaybookMediaBatch(mode) {
   const state = _pbMediaCleanup;
   if (!state || state.busy) return;
-  const approved = state.entries.filter((entry) => entry.approved && !entry.done);
+  const eligible = entry => !entry.done && !entry.blocked && entry.hash && !entry.skipReason &&
+    (mode === "retry" ? entry.retryable : entry.approved);
+  const approved = state.entries.filter(eligible);
   if (!approved.length) {
     _pbMediaSetFeedback(state, "Nothing is approved yet. Choose a play, then check Approve attachment, or use Approve exact matches without images.", "warning");
     return;
@@ -560,12 +599,13 @@ async function applyPlaybookMediaBatch() {
   const batch = approved.slice(0, _pbMediaBatchSize);
   const reviewedTargets = new Map(batch.map((entry) => [entry, entry.playId]));
   if (!await showConfirm(`Attach ${batch.length} reviewed ${batch.length === 1 ? "image" : "images"}? Existing diagrams will be skipped.`, { title: "Attach batch" })) return;
+  if (state.busy || state !== _pbMediaCleanup) return;
   _pbMediaSetFeedback(state, "");
   state.busy = true;
   renderPlaybookMediaCleanup();
   try {
     _pbMediaAssertCurrent(state);
-    if (batch.some((entry) => !entry.approved || entry.done || entry.playId !== reviewedTargets.get(entry))) {
+    if (batch.some((entry) => !state.entries.includes(entry) || !eligible(entry) || entry.playId !== reviewedTargets.get(entry))) {
       throw new Error("The file selections changed during confirmation. Review and confirm this batch again.");
     }
     let cursor = 0;
@@ -608,6 +648,8 @@ async function applyPlaybookMediaBatch() {
 
 async function _pbMediaAttachEntry(state, entry) {
   _pbMediaAssertCurrent(state);
+  entry.retryable = false;
+  let compressing = false;
   const original = state.plays.find((play) => play.id === entry.playId);
   const play = plays.find((item) => item.id === entry.playId);
   try {
@@ -627,7 +669,9 @@ async function _pbMediaAttachEntry(state, entry) {
       if (remote.status !== "unpublished") throw new Error("Could not verify that this play has no cloud image. Retry when online.");
       const evidence = mediaUploadOutbox.captureDiagramContextEvidence();
       if (!evidence?.originEvidence) throw new Error("The workspace season is not verified. Save or refresh the team workspace before attaching images.");
+      compressing = true;
       const blob = await playImages.compress(entry.file, { maxDim: 2400, quality: 0.92 });
+      compressing = false;
       assertReady();
       _pbMediaAssertCurrent(state);
       if (plays.find((item) => item.id === play.id) !== play ||
@@ -664,6 +708,8 @@ async function _pbMediaAttachEntry(state, entry) {
       state.availability.set(play.id, { ...state.availability.get(play.id), image: "has" });
     });
   } catch (error) {
+    entry.retryable = !compressing && !entry.done && !entry.blocked && !!entry.hash && original === play && !!play &&
+      _pbMediaFingerprint(play) === state.fingerprints.get(play.id) && !String(error.code || "").startsWith("BC_TAB_");
     console.error("Media Cleanup attachment failed:", error);
     entry.result = `${entry.done ? "Saved locally; cloud upload not confirmed" : "Not confirmed"}: ${error.message}`;
     entry.resultKind = "error";
@@ -672,4 +718,83 @@ async function _pbMediaAttachEntry(state, entry) {
     _pbMediaAssertCurrent(state);
     if (String(error.code || "").startsWith("BC_TAB_")) throw error;
   }
+}
+
+// Decode one file at a time. A small grayscale sample is only a review hint.
+// Only the full SHA-256 digest can suppress a byte-identical duplicate.
+async function _pbMediaInspect(entry) {
+  if (!entry.file.size || entry.file.size > 20 * 1024 * 1024) throw new Error("Choose a nonempty image up to 20 MB.");
+  const header = new Uint8Array(await entry.file.slice(0, 12).arrayBuffer());
+  const prefix = String.fromCharCode(...header);
+  const valid = /\.png$/i.test(entry.file.name) ? prefix.startsWith("\x89PNG\r\n\x1a\n") :
+    /\.jpe?g$/i.test(entry.file.name) ? prefix.startsWith("\xff\xd8\xff") :
+    prefix.startsWith("RIFF") && prefix.slice(8) === "WEBP";
+  if (!valid) throw new Error("Image content does not match the filename.");
+  entry.url = URL.createObjectURL(entry.file);
+  const image = new Image();
+  image.src = entry.url;
+  await image.decode();
+  const { naturalWidth: w, naturalHeight: h } = image;
+  if (!w || !h || w > 8192 || h > 8192 || w * h > 32000000) {
+    throw new Error("Resize to 8192 px per side or less and at most 32 megapixels.");
+  }
+  entry.sizeLabel = w + " × " + h + (Math.max(w, h) > 2400 ? " · will be resized" : "");
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = 16;
+  const ctx = canvas.getContext("2d", { willReadFrequently: true });
+  ctx.fillStyle = "white";
+  ctx.fillRect(0, 0, 16, 16);
+  ctx.drawImage(image, 0, 0, 16, 16);
+  const pixels = ctx.getImageData(0, 0, 16, 16).data;
+  entry.sample = Uint8Array.from({ length: 256 }, (_, i) =>
+    (pixels[4*i] + 2*pixels[4*i+1] + pixels[4*i+2]) / 4);
+  entry.aspect = w / h;
+}
+
+function _pbMediaFindSimilar(entries) {
+  const representatives = new Map();
+  for (const entry of entries) {
+    if (!entry.sample || !entry.hash || representatives.has(entry.hash)) continue;
+    for (const other of representatives.values()) {
+      if (Math.abs(entry.aspect / other.aspect - 1) > 0.05) continue;
+      let delta = 0;
+      for (let i = 0; i < entry.sample.length && delta <= 2048; i++) {
+        delta += Math.abs(entry.sample[i] - other.sample[i]);
+      }
+      if (delta <= 2048) {
+        entry.similar = other;
+        break;
+      }
+    }
+    representatives.set(entry.hash, entry);
+  }
+}
+
+function _pbMediaFileStatus(state, entry, conflicts) {
+  if (entry.blocked) return "blocked";
+  if (entry.resultKind === "error") return "failed";
+  if (entry.done) return "completed";
+  if (entry.skipReason) return "duplicate";
+  if (!entry.playId) return "unmatched";
+  if (conflicts.has(entry)) return "conflict";
+  const image = state.availability.get(entry.playId)?.image;
+  return image === "has" ? "existing" : image === "missing" ? "ready" : "unknown";
+}
+
+function downloadPlaybookMediaReport() {
+  const state = _pbMediaCleanup;
+  if (!state || state.busy) return;
+  _pbMediaAssertCurrent(state);
+  const conflicts = new Set(_pbMediaConflicts(state).flat());
+  const rows = state.entries.map(entry => ({
+    filename: entry.file.webkitRelativePath || entry.file.name, playId: entry.playId,
+    status: _pbMediaFileStatus(state, entry, conflicts), outcome: entry.resultKind,
+    details: entry.result, dimensions: entry.sizeLabel, sha256: entry.hash,
+    similarTo: entry.similar?.file.name,
+  }));
+  const link = document.createElement("a");
+  link.download = "diagram-review.json";
+  link.href = URL.createObjectURL(new Blob([JSON.stringify(rows, null, 2)], { type: "application/json" }));
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
 }

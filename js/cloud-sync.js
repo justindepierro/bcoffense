@@ -691,6 +691,41 @@
     return next;
   }
 
+  // Only the normal editor path creates these markers. Hydration, player
+  // releases and restore writes never create a new coach publish.
+  storageManager.preparePlaybookRetry = () => {
+    const context = getWorkspaceAuthContext();
+    if (!context || !canAutoPushCloudBackup() || cloudAutoPushSuppress ||
+        window.appStartup?.shouldSuppressCloudAutoPush?.(STORAGE_KEYS.PLAYBOOK, "set")) return null;
+    const settings = getCloudSyncSettings();
+    return { id: _cloudCreateWorkspaceIntentId(), teamId: context.teamId, subject: context.subject,
+      lastWorkspaceRevision: settings.lastWorkspaceRevision || "",
+      workspaceSeasonOrigin: normalizeWorkspaceSeasonOrigin(settings.workspaceSeasonOrigin) };
+  };
+
+  async function recoverPlaybookRetry(teamId) {
+    const context = getWorkspaceAuthContext();
+    if (!context || context.teamId !== teamId || !canAutoPushCloudBackup() || !storageManager.playbookOutbox) return;
+    const marker = await storageManager.playbookOutbox();
+    if (!marker) return;
+    assertWorkspaceAuthContext(context);
+    if (marker.teamId !== teamId || !marker.id || !marker.subject) {
+      throw new Error("This device has a pending playbook from another workspace. Review it before syncing.");
+    }
+    await queuePendingWorkspaceSyncLedgerMutation(teamId, (current) => {
+      assertWorkspaceAuthContext(context);
+      const settings = getCloudSyncSettings();
+      const next = buildNextPendingWorkspaceSyncIntent(current, teamId, STORAGE_KEYS.PLAYBOOK, marker);
+      if (marker.subject !== context.subject ||
+          marker.lastWorkspaceRevision !== (settings.lastWorkspaceRevision || "") ||
+          JSON.stringify(marker.workspaceSeasonOrigin) !== JSON.stringify(normalizeWorkspaceSeasonOrigin(settings.workspaceSeasonOrigin))) {
+        next.reviewRequired = true;
+      }
+      return next;
+    });
+    await storageManager.playbookOutbox(marker.id);
+  }
+
   async function loadPendingWorkspaceSyncIntentForTeam(teamId) {
     const normalizedTeamId = normalizeWorkspaceTeamId(teamId);
     if (!normalizedTeamId) return null;
@@ -699,6 +734,7 @@
       await ensurePendingWorkspaceSyncLedgerMigrated();
       const tail = getPendingWorkspaceSyncLedgerTail(normalizedTeamId);
       if (tail) await tail;
+      if (storageManager.playbookOutbox) await recoverPlaybookRetry(normalizedTeamId);
       const stored = await storageManager.getPendingWorkspaceSyncLedger(normalizedTeamId);
       assertNoUnjournaledWorkspaceEdit(normalizedTeamId);
       let intent = validateStoredPendingWorkspaceSyncIntent(stored, normalizedTeamId);
@@ -766,7 +802,7 @@
   // a team publish before the transaction resolves, and a rejection stays an
   // explicit local-only warning rather than a false synced state. The record
   // is per-team and serializes cross-tab increment/clear operations.
-  function persistPendingWorkspaceSyncIntent(key, user = null) {
+  function persistPendingWorkspaceSyncIntent(key, user = null, markerId = "") {
     const normalizedKey = String(key || "").trim();
     const context = getWorkspaceAuthContext(user);
     const teamId = context?.teamId || "";
@@ -809,6 +845,7 @@
           assertReady();
           return buildEdit(current, settings);
         });
+        if (markerId) await storageManager.playbookOutbox(markerId);
         assertReady();
       } catch (err) {
         await reportUnjournaledEdit(err);
@@ -4991,7 +5028,7 @@
     return Math.min(60 * 1000, hintedDelay * (2 ** exponent));
   }
 
-  function queueCloudAutoPush(key, reason = "change") {
+  function queueCloudAutoPush(key, reason = "change", markerId = "") {
     if (cloudAutoPushSuppress) return false;
     if (
       window.appStartup &&
@@ -5004,7 +5041,7 @@
     const context = getWorkspaceAuthContext();
     if (!context || !activateCloudAutoPushContext(context) || !canAutoPushCloudBackup()) return false;
 
-    return scheduleQueuedCloudAutoPush(key, context, persistPendingWorkspaceSyncIntent(key, context.user));
+    return scheduleQueuedCloudAutoPush(key, context, persistPendingWorkspaceSyncIntent(key, context.user, markerId));
   }
 
   function scheduleQueuedCloudAutoPush(key, context, pendingIntent) {

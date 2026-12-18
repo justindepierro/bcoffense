@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
 import { readdir, readFile } from "node:fs/promises";
-import { DatabaseSync } from "node:sqlite";
+import { backup, DatabaseSync } from "node:sqlite";
 import { createSessionCookie } from "../functions/_lib/auth.js";
-import { commitWorkspaceAndPlayerRelease, readCurrentWorkspacePointer } from "../functions/_lib/workspace-revisions.js";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { commitWorkspaceAndPlayerRelease, readCurrentWorkspacePointer, readCurrentWorkspaceRevision, readCurrentPlayerReleaseRevision, sha256Hex } from "../functions/_lib/workspace-revisions.js";
 import { buildPlayerRelease, serializePlayerRelease } from "../functions/_lib/player-release.js";
 import { teamClipManifestKey } from "../functions/_lib/team-context.js";
 import { createSeasonTransition, onRequestPost as createPublicSeason } from "../functions/workspace/seasons.js";
@@ -174,6 +177,53 @@ assert.equal((await uploadClip({ env, request: request("/clips/manifest?sig=play
 const diagram = await uploadDiagram({ env, request: request("/images/file?sig=play:new", "PUT", png, { "Content-Type": "image/png" }) });
 assert.equal(diagram.status, 200, await diagram.clone().text());
 const uploadedDiagram = await diagram.json();
+// Restore a matched point-in-time database and object snapshot into an
+// isolated target. No reads from the source bucket are available to it.
+{
+  const folder = await mkdtemp(join(tmpdir(), "bc-drill-"));
+  const databasePath = join(folder, "snapshot.sqlite");
+  let target;
+  try {
+    await backup(db, databasePath);
+    const snapshot = new Map();
+    for (const [key, object] of objects) {
+      const bytes = object.body.slice();
+      snapshot.set(key, { bytes, digest: await sha256Hex(bytes), version: object.customMetadata?.version });
+    }
+    const start = performance.now();
+    target = new DatabaseSync(databasePath);
+    assert.equal(target.prepare("PRAGMA integrity_check").get().integrity_check, "ok");
+    assert.deepEqual(target.prepare("PRAGMA foreign_key_check").all(), []);
+    const isolated = { DB: { batch() { throw new Error("Read only"); }, prepare(sql) {
+      return { bind: (...args) => ({ first: async () => target.prepare(sql).get(...args) || null }) };
+    } } };
+    const recovered = new Map();
+    async function restoreObject(key, record) {
+      if (await sha256Hex(record.bytes) !== record.digest) throw new Error("Object checksum mismatch");
+      recovered.set(key, record.bytes.slice());
+    }
+    const bucket = { get: async key => recovered.get(key) || null };
+    assert.equal((await readCurrentWorkspaceRevision(isolated, bucket, "team")).payload, null);
+    const diagramKey = [...snapshot].find(([, item]) => item.version === uploadedDiagram.version)[0];
+    await assert.rejects(restoreObject(diagramKey, { ...snapshot.get(diagramKey), bytes: new Uint8Array() }), /checksum/);
+    for (const [key, record] of snapshot) await restoreObject(key, record);
+    const current = await readCurrentWorkspaceRevision(isolated, bucket, "team");
+    const release = await readCurrentPlayerReleaseRevision(isolated, bucket, "team");
+    assert.equal(current.pointer.seasonId, transition.nextSeasonId);
+    assert.equal(current.pointer.workspaceRevision, saved.workspace.revision);
+    assert.equal(release.pointer.playerReleaseRevision, saved.playerRelease.revision);
+    for (const result of [current, release]) {
+      assert.equal(await sha256Hex(result.payload), result.metadata.checksum);
+      assert.match(new TextDecoder().decode(result.payload), /Counter/);
+    }
+    assert.deepEqual(recovered.get(diagramKey), png);
+    assert.deepEqual(recovered.get("media/teams/team/clips/" + uploadedClip.id), clipBody);
+    console.log("Isolated restore", recovered.size, "objects in", (performance.now() - start).toFixed(1), "ms");
+  } finally {
+    target?.close();
+    await rm(folder, { recursive: true, force: true });
+  }
+}
 const diagramReplay = await uploadDiagram({ env, request: request("/images/file?sig=play:new", "PUT", png, { "Content-Type": "image/png" }) });
 assert.equal(diagramReplay.status, 200, await diagramReplay.clone().text());
 assert.equal((await diagramReplay.json()).idempotent, true);

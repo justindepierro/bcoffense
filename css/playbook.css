@@ -9376,3 +9376,11 @@ body.shell-phone:has(#playbook.pb-filter-open) :is(.quick-tools, .mobile-primary
     width: calc(100% + 16px);
   }
 }
+
+.pb-media-compare {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.pb-media-compare figure { margin: 0; overflow-wrap: anywhere; }
+.pb-media-match .pb-media-compare img { width: 100%; height: auto; object-fit: contain; }

@@ -299,9 +299,28 @@ function buildScriptSubPackagePicker(play, index, playLabel) {
   `;
 }
 
+// Create a long practice's closed roster controls only when the coach
+// expands that row. Keep the summary node in place for keyboard focus.
+document.addEventListener("toggle", event => {
+  const details = event.target;
+  if (!details.open || !details.matches?.("#scriptPlays details[data-lineup-row]")) return;
+  const index = Number(details.dataset.lineupRow);
+  const play = script[index];
+  if (!play || play.isSeparator) return;
+  const grid = document.createElement("div");
+  grid.innerHTML = buildScriptPlayerAssignmentGrid(play, index, getScriptPlaySummaryText(play), getScriptDisplayOptions());
+  const body = grid.querySelector(".script-player-assignment-body");
+  if (body) {
+    details.appendChild(body);
+    details.removeAttribute("data-lineup-row");
+  }
+}, true);
+
 function buildScriptPlayerAssignmentGrid(play, index, playLabel, opts = {}, renderCache = null) {
   if ((opts && opts.hidePersonnel) || play?.scriptHidePersonnel) return "";
   const assignments = getScriptPlayerAssignments(play);
+  const baseAssignments = getBasePlayerAssignments(play);
+  const promotedSlot = key => (assignments[key] || "") !== (baseAssignments[key] || "");
   const depthChart = getScriptPlayerDepthChart(play);
   const hasOverrides = hasScriptPlayerOverrides(play);
   const statusLabel = getScriptPlayerStatusLabel(play);
@@ -354,10 +373,10 @@ function buildScriptPlayerAssignmentGrid(play, index, playLabel, opts = {}, rend
     return `
       <div class="script-player-row script-player-row--${slots.length} ${rowTypeClass}">
         ${slots.map((slot) => `
-          <div class="script-player-slot ${isScriptPlayerSlotPromoted(play, slot.key) ? "script-player-slot--promoted" : ""}">
+          <div class="script-player-slot ${promotedSlot(slot.key) ? "script-player-slot--promoted" : ""}">
             <div class="script-player-slot-head">
               <span class="script-player-slot-label">${escapeHtml(slot.label)}</span>
-              ${isScriptPlayerSlotPromoted(play, slot.key) ? '<span class="script-player-slot-role">Promoted</span>' : ""}
+              ${promotedSlot(slot.key) ? '<span class="script-player-slot-role">Promoted</span>' : ""}
             </div>
             <select class="script-player-slot-select" data-field="playerAssignment" data-slot="${slot.key}" data-idx="${index}" aria-label="${escapeAttr(playLabel)} ${escapeAttr(slot.label)} player">
               ${getPlayerOptionMarkup(assignments[slot.key] || "")}
@@ -365,7 +384,7 @@ function buildScriptPlayerAssignmentGrid(play, index, playLabel, opts = {}, rend
             ${(() => {
         const slotDepth = getTeamDepthChartForSlot(depthChart, slot.key);
         const starterId = String(assignments[slot.key] || "").trim();
-        const promoted = isScriptPlayerSlotPromoted(play, slot.key);
+        const promoted = promotedSlot(slot.key);
         const backupIds = slotDepth.filter((playerId) => playerId && playerId !== starterId);
         const currentStarterMarkup = promoted
           ? `<div class="script-player-current-pill"><span class="script-player-current-pill-label">Live</span><span class="script-player-current-pill-name">${escapeHtml(getPlayerDisplay(starterId))}</span></div>`
@@ -404,10 +423,11 @@ function buildScriptPlayerAssignmentGrid(play, index, playLabel, opts = {}, rend
     `;
   };
 
-  const skillSection = buildSection("Skill", "script-player-group--skill", [
+  const deferred = renderCache?.deferLineups;
+  const skillSection = deferred ? "" : buildSection("Skill", "script-player-group--skill", [
     buildRow(["qb", "rb", "h", "x", "y", "z"]),
   ]);
-  const lineSection = opts.hideLinemen
+  const lineSection = deferred || opts.hideLinemen
     ? ""
     : buildSection("Offensive Line", "script-player-group--line", [
       buildRow(["lt", "lg", "c", "rg", "rt"]),
@@ -415,7 +435,7 @@ function buildScriptPlayerAssignmentGrid(play, index, playLabel, opts = {}, rend
 
   return `
     <div class="script-player-grid ${opts.layoutMode === "compact" ? "script-player-grid--compact" : "script-player-grid--detail"}">
-      <details class="script-player-assignment-details">
+      <details class="script-player-assignment-details"${deferred ? ` data-lineup-row="${index}"` : ""}>
         <summary class="script-player-assignment-summary">
           <span class="script-player-assignment-summary-main">
             <span class="script-player-grid-title">Lineup</span>
@@ -427,7 +447,7 @@ function buildScriptPlayerAssignmentGrid(play, index, playLabel, opts = {}, rend
             <span class="script-player-assignment-summary-action">Adjust</span>
           </span>
         </summary>
-        <div class="script-player-assignment-body">
+        ${deferred ? "" : `<div class="script-player-assignment-body">
           <div class="script-player-grid-head">
             <div class="script-player-grid-meta">
               <span class="script-player-grid-title">Lineup assignment</span>
@@ -439,7 +459,7 @@ function buildScriptPlayerAssignmentGrid(play, index, playLabel, opts = {}, rend
           </div>
           ${skillSection}
           ${lineSection}
-        </div>
+        </div>`}
       </details>
       ${personnelOverrideControl}
     </div>

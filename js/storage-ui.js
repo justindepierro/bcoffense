@@ -29,6 +29,28 @@ function chooseBackupFile(inputId, trigger) {
   input.click();
 }
 
+// Portable backup checksums detect file damage. They do not authenticate
+// the author. Validate the normal restore schema and permissions separately.
+async function portableBackupManifest(backup) {
+  const records = [];
+  for (const key of Object.keys(backup).sort()) {
+    if (key === "backupManifest" || backup[key] === undefined) continue;
+    const bytes = new TextEncoder().encode(JSON.stringify(backup[key]));
+    const digest = await crypto.subtle.digest("SHA-256", bytes);
+    const sha256 = Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, "0")).join("");
+    records.push({ key, bytes: bytes.length, sha256 });
+  }
+  return { version: 1, diagrams: Object.hasOwn(backup, "playImages") ? "included" : "excluded", records };
+}
+
+async function verifyPortableBackupManifest(backup) {
+  if (!Object.hasOwn(backup, "backupManifest")) return; // Legacy exports
+  const expected = await portableBackupManifest(backup);
+  if (JSON.stringify(expected) !== JSON.stringify(backup.backupManifest)) {
+    throw new Error("Backup integrity check failed. No changes were made. Use the original export or another verified copy.");
+  }
+}
+
 async function exportCompleteBackup(trigger) {
   const user = getCurrentAuthUser();
   if (user?.role !== "admin") return false;
@@ -60,6 +82,8 @@ async function exportCompleteBackup(trigger) {
     const validation = storageManager.validateBackup(backup);
     if (!validation.valid) throw new Error(validation.errors.join(" "));
     ({ itemCount, imageCount } = validation);
+    backup.backupManifest = await portableBackupManifest(backup);
+    if (getCurrentAuthUser() !== user || window.workspaceScope?.navigating) throw new Error("The workspace changed during verification.");
   } catch (err) {
     console.error("Workspace backup export stopped:", err);
     showModal("The workspace backup could not be verified. Check this device and try again.", {
@@ -163,7 +187,10 @@ async function importCompleteBackup(event) {
         throw new Error(validation.errors.join(" "));
       }
 
+      await verifyPortableBackupManifest(backup);
+      assertContext();
       const portableBackup = { ...backup };
+      delete portableBackup.backupManifest;
       const excludedFields = [...TEAM_BACKUP_EXCLUDED_KEYS].filter((key) =>
         Object.prototype.hasOwnProperty.call(portableBackup, key) && portableBackup[key] !== undefined,
       );

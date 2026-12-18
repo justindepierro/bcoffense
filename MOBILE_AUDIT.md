@@ -51,6 +51,33 @@ Use these IDs in changes and verification notes. Check a box when the behavior p
 
 ### Verification log
 
+#### Sync, recovery and practice performance • SW v2206
+
+- Desktop Chromium, phone WebKit and landscape iPad WebKit reproduced the
+  177-play starting point in a fixture. A second coach added four plays as
+  the first saved a Call Sheet change. The retry included all 181 plays and
+  kept the edit. This exercises a known revision conflict. It does not
+  establish why the original phone stayed at 177.
+- Device recovery tests interrupt the playbook write after commit and before
+  journal handoff. Unnamed Script and Wristband recovery requires explicit
+  review and keeps one copy per editor, account and workspace on the device.
+- The isolated recovery drill copied a frozen SQLite database and 11 objects,
+  checked the restored workspace, release and media, and rejected damaged
+  diagram bytes. One local run took about 11 ms. No writes occurred after
+  the snapshot. Production recovery time and potential data loss remain
+  unmeasured.
+- With 500 plays and 25 synthetic practices of 96 rows each, ten renders
+  averaged 1,754 ms before and 234 ms after at 390 × 844. At 1280 × 800
+  the mean fell from 1,709 ms to 236 ms. These timings cover rendering
+  only. The desktop audit still flagged 31 small tap targets.
+
+For the physical pilot, use a test workspace and two accounts. Verify the
+four new plays by name and check the local Call Sheet edit after reconnect,
+Safari suspension, an installed app update and a cold reopen. Cancel any
+whole-workspace restore that would remove wanted edits. Confirm the player
+can sign in, open practice, load diagrams, complete a quiz, refresh, sign out
+and sign back in. Record the device, build and any discrepancies here.
+
 #### PH-21 and PH-22 • SW v2205
 
 Local phone emulation, synthetic calls, one browser worker. Median of seven Game Plan renders including layout, measured in milliseconds before and after batching.

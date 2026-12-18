@@ -408,7 +408,7 @@ function toggleNotifDrawer(trigger) {
 // ── Load notifications ─────────────────────────────────────────────────────────
 
 function _restoreNotificationFilter() {
-  const cached = _notifFilterCache.get(_notifFilter);
+  const cached = _notifFilter === "activity" ? null : _notifFilterCache.get(_notifFilter);
   _notifItems = cached?.items || [];
   _notifNextCursor = cached?.nextCursor || null;
   _notifHasMore = Boolean(cached?.hasMore);
@@ -523,7 +523,11 @@ async function _loadNotifications(append = false, { keepList = false } = {}) {
     if (!isCurrent() || readVersion !== _notifReadVersion) return;
     if (!res.ok || data?.ok !== true || !Array.isArray(data.notifications)) throw new Error(`HTTP ${res.status}`);
 
-    const page = _mergeNotificationPage(data, append, keepList);
+    if (activeFilter === "activity") {
+      if (!canViewStaffActivity()) return;
+      if (!canAccessTab("quiz")) data.notifications.forEach(item => { item.deepLink = ""; });
+    }
+    const page = _mergeNotificationPage(data, append, keepList && activeFilter !== "activity");
     _notifHasMore = page.hasMore;
     _notifNextCursor = page.nextCursor;
     const updatedItems = page.items;
@@ -599,6 +603,7 @@ function _showNotificationMore(label = "Load more", action = "loadMoreNotifs") {
 // ── HTML helpers ──────────────────────────────────────────────────────────────
 
 const _NOTIF_ICONS = {
+  quiz_completed: "circle-check", reward_awarded: "star", sticker_awarded: "star",
   player_comment: "message-circle",
   player_question: "message-question",
   player_reply: "arrow-back-up",
@@ -621,6 +626,7 @@ const _NOTIF_ICONS = {
 };
 
 const _NOTIF_LABELS = {
+  quiz_completed: "Quiz completed", reward_awarded: "Points awarded", sticker_awarded: "Sticker awarded",
   player_comment: "Player message",
   player_question: "Player question",
   player_reply: "Player reply",
@@ -669,6 +675,12 @@ function _syncNotifFilterButtons() {
   });
 }
 
+function canViewStaffActivity() {
+  const user = getCurrentAuthUser();
+  return user?.role === "admin" || (user?.role === "coach" &&
+    (!user.managedCoach || user.permissions?.includes("tab:leaderboard")));
+}
+
 function _syncNotifDrawerRoleLabels() {
   const player = _isPlayerNotificationUser();
   const drawer = document.getElementById("notifDrawer");
@@ -677,9 +689,9 @@ function _syncNotifDrawerRoleLabels() {
   drawer?.setAttribute("aria-label", player ? "Updates" : "Notifications");
   const labels = player
     ? [["inbox", "Questions", "questions"], ["conversation", "Quiz", "quiz"], ["practice", "Practice", "practice"]]
-    : [["conversation", "Messages", "conversation"], ["practice", "Practice", "practice"]];
+    : [["inbox", "Quiz & awards", "activity"], ["conversation", "Messages", "conversation"], ["practice", "Practice", "practice"]];
   const questionFilter = document.querySelector('.notif-filter-btn[data-slot="inbox"]');
-  if (questionFilter) questionFilter.hidden = !player;
+  if (questionFilter) questionFilter.hidden = !player && !canViewStaffActivity();
   labels.forEach(([slot, label, filter]) => {
     const button = document.querySelector(`.notif-filter-btn[data-slot="${slot}"]`);
     if (!button) return;
@@ -722,6 +734,7 @@ function _notifDestination(item) {
   if (deepLink.startsWith("bulletin:")) return deepLink.includes("?message=") ? "Open thread" : "Open Bulletin Board post";
   if (item?.type === "team_announcement" || deepLink.startsWith("announcement:")) return "Read announcement";
   if (deepLink.startsWith("script") || item?.type === "script_published") return "Open practice";
+  if (["quiz_completed", "reward_awarded", "sticker_awarded"].includes(item?.type)) return "Open quiz results";
   if (deepLink.startsWith("quiz-assignment:")) return "View assignment";
   if (deepLink.startsWith("quiz") || item?.type === "new_quiz" || item?.type === "quiz_homework") return "Open quiz";
   if (deepLink.startsWith("moderation:")) return "Review flagged message";
@@ -749,7 +762,7 @@ function _renderNotificationList(listEl = document.getElementById("notifList"), 
   }
   const category = {
     questions: "question updates", conversation: "messages", practice: "practice updates",
-    quiz: "quiz updates", announcements: "announcements",
+    activity: "quiz completions or awards", quiz: "quiz updates", announcements: "announcements",
   }[_notifFilter];
   listEl.innerHTML = _notifStateHtml({
     icon: "circle-check",
@@ -1063,7 +1076,7 @@ function retryNotifs() {
 function setNotifFilter(filter = "all") {
   const allowed = _isPlayerNotificationUser()
     ? ["all", "questions", "quiz", "practice", "announcements"]
-    : ["all", "conversation", "practice", "announcements"];
+    : ["all", "conversation", "practice", "announcements", ...(canViewStaffActivity() ? ["activity"] : [])];
   const nextFilter = allowed.includes(filter) ? filter : "all";
   if (_notifFilter === nextFilter) return;
   _notifFilter = nextFilter;

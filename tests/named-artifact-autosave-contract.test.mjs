@@ -468,6 +468,8 @@ function runSharedLocalStatus(actions) {
   const workspaceCalls = [];
   const sandbox = {
     _sessionScheduleBlockedEditorCapture() {},
+    scheduleLocalEditorCopy() {},
+    finishLocalEditorCopy() {},
     document: {
       getElementById(id) {
         return id === "saveStatus" ? saveStatus : null;

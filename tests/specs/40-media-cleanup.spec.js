@@ -375,3 +375,47 @@ test("a season change stops new work and waits for in-flight files before unlock
   expect(await page.evaluate(() => window.mediaRelease.length)).toBe(3);
   expect(await page.evaluate(() => window.mediaCleanupSaved)).toEqual([]);
 });
+
+test("preflight blocks unreadable images, compares similar pictures and reports outcomes", async ({ page }) => {
+  await page.locator("#pbMediaFiles").setInputFiles([
+    imageFile("rip-halo.png"), imageFile("open-droid.png"),
+    { ...imageFile("fake.png"), buffer: Buffer.from("not an image") },
+    { ...imageFile("broken.png"), buffer: PNG.subarray(0, 12) },
+  ]);
+  await expect(page.locator("#pbMediaPreflight")).toContainText("2 blocked");
+  const filter = page.locator("#pbMediaReviewFilter");
+  await filter.selectOption("blocked");
+  await expect(page.locator(".pb-media-match")).toHaveCount(2);
+  await expect(page.locator(".pb-media-match input").first()).toBeDisabled();
+  await filter.selectOption("similar");
+  await page.getByText("Compare similar images").click();
+  await expect(page.locator(".pb-media-compare img")).toHaveCount(2);
+  await expect(page.locator(".pb-media-match input:checked")).toHaveCount(0);
+  const [file] = await Promise.all([page.waitForEvent("download"), page.getByText("Download report").click()]);
+  const rows = JSON.parse(await require("node:fs/promises").readFile(await file.path(), "utf8"));
+  expect(rows.map(row => row.status)).toEqual(["ready", "ready", "blocked", "blocked"]);
+  expect(await page.evaluate(() => window.mediaCleanupSaved)).toEqual([]);
+});
+
+test("retry only attaches a failed local save once", async ({ page }) => {
+  await page.locator("#pbMediaFiles").setInputFiles([imageFile("rip-halo.png"), imageFile("open-droid.png")]);
+  await page.locator("#pbMediaApproveExact").click();
+  await page.evaluate(() => {
+    const save = playImages.set;
+    let failed = false;
+    playImages.set = async (sig, file) => {
+      if (!failed && sig === "media-rip") { failed = true; return false; }
+      return save(sig, file);
+    };
+  });
+  await page.locator("#pbMediaApply").click();
+  await page.locator('[id^="modalConfirmBtn"]').click();
+  await expect(page.locator("#pbMediaRetry")).toBeEnabled();
+  await page.locator("#pbMediaReviewFilter").selectOption("failed");
+  await expect(page.locator(".pb-media-match")).toHaveCount(1);
+  await expect(page.locator('[id^="modalConfirmBtn"]')).toHaveCount(0);
+  await page.locator("#pbMediaRetry").click();
+  await page.locator('[id^="modalConfirmBtn"]').click();
+  await expect(page.locator("#pbMediaPreflight")).toContainText("2 completed");
+  expect(await page.evaluate(() => window.mediaCleanupSaved.sort())).toEqual(["media-rip", "media-tutorial"]);
+});

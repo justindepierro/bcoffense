@@ -2379,13 +2379,33 @@ function _idbGetPlaybook() {
   );
 }
 
-function _idbSetPlaybook(data, assertReady) {
+// Keep a small outbox in the playbook database. Safari can suspend the page
+// after this transaction commits but before the shared retry ledger opens.
+const _PB_OUTBOX_KEY = "current:pending-sync-v1";
+async function _playbookOutbox(ackId = "") {
+  const db = await _openPlaybookDB();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(_PB_STORE, ackId ? "readwrite" : "readonly");
+    const store = tx.objectStore(_PB_STORE);
+    const read = store.get(_PB_OUTBOX_KEY);
+    read.onsuccess = () => {
+      if (ackId && read.result?.id === ackId) store.delete(_PB_OUTBOX_KEY);
+    };
+    tx.oncomplete = () => resolve(read.result || null);
+    tx.onabort = () => reject(tx.error || new Error("Could not verify the playbook retry record."));
+  });
+}
+
+function _idbSetPlaybook(data, assertReady, marker = null) {
   return _openPlaybookDB().then(
     (db) => {
       if (assertReady) assertReady();
       return new Promise((resolve, reject) => {
         const tx = db.transaction(_PB_STORE, "readwrite");
-        const req = tx.objectStore(_PB_STORE).put(data, _PB_KEY);
+        if (marker) tx.objectStore(_PB_STORE).put(marker, _PB_OUTBOX_KEY);
+        let req;
+        try { req = tx.objectStore(_PB_STORE).put(data, _PB_KEY); }
+        catch (error) { tx.abort(); reject(error); return; }
         tx.oncomplete = () => resolve();
         tx.onabort = () => reject(tx.error || req.error || new Error("Playbook transaction aborted"));
       });
@@ -2393,7 +2413,7 @@ function _idbSetPlaybook(data, assertReady) {
   );
 }
 
-function _idbSetPlaybookIfUnchanged(data, expectedJson, assertReady) {
+function _idbSetPlaybookIfUnchanged(data, expectedJson, assertReady, marker = null) {
   return _openPlaybookDB().then(
     (db) => {
       if (assertReady) assertReady();
@@ -2413,6 +2433,7 @@ function _idbSetPlaybookIfUnchanged(data, expectedJson, assertReady) {
               tx.abort();
               return;
             }
+            if (marker) store.put(marker, _PB_OUTBOX_KEY);
             store.put(data, _PB_KEY);
           } catch (error) {
             failure = error;
@@ -2471,6 +2492,7 @@ function _idbClearPlaybook(assertReady) {
       if (assertReady) assertReady();
       return new Promise((resolve, reject) => {
         const tx = db.transaction(_PB_STORE, "readwrite");
+        tx.objectStore(_PB_STORE).delete(_PB_OUTBOX_KEY);
         const req = tx.objectStore(_PB_STORE).delete(_PB_KEY);
         tx.oncomplete = () => resolve();
         tx.onabort = () => reject(tx.error || req.error || new Error("Playbook clear transaction aborted"));
@@ -2644,6 +2666,8 @@ const storageManager = {
   // compare-and-swap-like transaction semantics localStorage lacks across
   // two open tabs. Cloud sync owns the intent schema and passes a synchronous
   // mutation function so the read/mutate/write stays inside one transaction.
+  playbookOutbox: _playbookOutbox,
+
   getPendingWorkspaceSyncLedger(teamId) {
     return _getWorkspaceSyncLedgerRecord(teamId);
   },
@@ -3013,9 +3037,14 @@ const storageManager = {
     }
     if (!guardedWrite) _pbEstimatedBytes = new Blob([JSON.stringify(data)]).size;
     const assertCommitReady = opts.assertFirstSeason ? () => { assertReady(); opts.assertFirstSeason(); } : assertReady;
+    const marker = opts.skipCloudAutoPush === true ? null : this.preparePlaybookRetry?.();
+    const verifyOwner = () => {
+      assertCommitReady();
+      if (marker && authUser !== window.getCurrentAuthUser()) throw new Error("The playbook account changed.");
+    };
     const write = guardedWrite
-      ? _idbSetPlaybookIfUnchanged(data, opts.expectedPlaybookJson, assertCommitReady)
-      : _idbSetPlaybook(data, assertReady);
+      ? _idbSetPlaybookIfUnchanged(data, opts.expectedPlaybookJson, verifyOwner, marker)
+      : _idbSetPlaybook(data, verifyOwner, marker);
     let committed = false;
     return write
       .then(async () => {
@@ -3023,11 +3052,11 @@ const storageManager = {
         const queuePublish = () => {
           if (!opts.assertFirstSeason && opts.skipCloudAutoPush !== true &&
               typeof window.queueCloudAutoPush === "function") {
-            window.queueCloudAutoPush(STORAGE_KEYS.PLAYBOOK, "set");
+            window.queueCloudAutoPush(STORAGE_KEYS.PLAYBOOK, "set", marker?.id);
           }
         };
         try {
-          assertCommitReady();
+          verifyOwner();
         } catch (lockError) {
           // The edit is on disk. An iOS resume pauses writes while the tab lock
           // revalidates (BC_TAB_LOCK_BUSY); still record the publish intent or
@@ -3042,7 +3071,7 @@ const storageManager = {
           _pbEstimatedBytes = new Blob([JSON.stringify(data)]).size;
         }
         if (opts.assertFirstSeason) {
-          if (!window.queueCloudAutoPush(STORAGE_KEYS.PLAYBOOK, "first-season-play")) {
+          if (!window.queueCloudAutoPush(STORAGE_KEYS.PLAYBOOK, "first-season-play", marker?.id)) {
             throw new Error("The new-season play could not be queued for team sync.");
           }
         }
@@ -3070,7 +3099,7 @@ const storageManager = {
       })
       .catch((err) => {
         assertReady();
-        if (guardedWrite) {
+        if (guardedWrite || marker) {
           if (err?.code === "BC_PLAYBOOK_WRITE_CONFLICT") throw err;
           if (committed) {
             const failure = new Error("The playbook was saved, but post-save processing failed.");

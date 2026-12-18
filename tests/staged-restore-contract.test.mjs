@@ -106,6 +106,7 @@ let diagramReads = 0;
 const portableModals = [];
 const portableSource = { app: "BCOffense", version: 3, exportDate: "2026-12-06", playbook: "[]" };
 const portableRuntime = vm.createContext({
+  crypto, TextEncoder,
   Blob,
   console: { error() {}, warn() {} },
   getCurrentAuthUser: () => activePortableUser,
@@ -148,7 +149,11 @@ assert.equal(portableModals.at(-1).title, "Backup Export Stopped");
 portableRuntime.storageManager.getAllData = async () => ({ ...portableSource });
 assert.equal(await exportPortable(), true, "an explicitly scoped workspace backup can still be downloaded");
 assert.match(portableFile.name, /^bcoffense-workspace-backup-/);
-assert.deepEqual(JSON.parse(await portableFile.blob.text()), portableSource);
+const { backupManifest, ...portableData } = JSON.parse(await portableFile.blob.text());
+assert.deepEqual(portableData, portableSource);
+assert.equal(backupManifest.diagrams, "excluded");
+assert.deepEqual(backupManifest.records.map(r => r.key), Object.keys(portableSource).sort());
+assert.ok(backupManifest.records.every(r => r.sha256.length === 64));
 assert.match(portableModals.at(-1).message, /Local diagrams could not be read and are excluded/);
 assert.match(portableModals.at(-1).message, /Cloud video, accounts, drafts, and pending uploads are outside this export/);
 

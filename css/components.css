@@ -8142,3 +8142,15 @@ body > .header-overflow-menu {
   margin: 0 auto;
   object-fit: contain;
 }
+
+.local-editor-copy:not([hidden]) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  background: var(--color-surface);
+  border-bottom: 1px solid var(--color-border);
+}
+.local-editor-copy span { flex: 1 1 180px; }
+.local-editor-copy button { min-height: 44px; }

@@ -128,6 +128,11 @@ test("a real waiting app update stays available until the unsaved practice is sa
     await page.screenshot({ path: testInfo.outputPath("waiting-app-update.png"), animations: "disabled" });
 
     await savePractice(page, name);
+    await page.evaluate(() => setWorkspaceSyncStatus("cloud", "syncing"));
+    await update.click();
+    await expect(notice(page)).toContainText(/let team sync finish/i);
+    await assertWorkerWaiting(page);
+    await expect(shellVersion(page)).toHaveAttribute("content", String(fixture.originalVersion));
     // A durable queued write allows worker activation but can still trigger
     // the browser's leave-page prompt. Cancel and retry after it settles.
     await page.evaluate(() => setWorkspaceSyncStatus("cloud", "queued"));

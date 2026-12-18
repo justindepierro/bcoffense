@@ -184,12 +184,14 @@ function markScriptDirty() {
   scriptDirty = true;
   updateSaveStatus("unsaved", "script");
   if (typeof updateScriptArtifactStatus === "function") updateScriptArtifactStatus();
+  scheduleLocalEditorCopy("script");
   _sessionScheduleBlockedEditorCapture("script");
 }
 
 function markScriptClean() {
   scriptEditorRevision += 1;
   scriptDirty = false;
+  finishLocalEditorCopy("script");
   updateSaveStatus("saved", "script");
   if (typeof updateScriptArtifactStatus === "function") updateScriptArtifactStatus();
 }
@@ -200,11 +202,13 @@ function markWristbandDirty() {
   if (typeof updateWristbandSaveChrome === "function") {
     updateWristbandSaveChrome();
   }
+  scheduleLocalEditorCopy("wristband");
   _sessionScheduleBlockedEditorCapture("wristband");
 }
 
 function markWristbandClean() {
   wristbandDirty = false;
+  finishLocalEditorCopy("wristband");
   updateSaveStatus("saved", "wristband");
   if (typeof updateWristbandSaveChrome === "function") {
     updateWristbandSaveChrome();
@@ -658,6 +662,9 @@ function flushActiveArtifactAutosavesForLifecycle() {
 // not drift among the coach workspaces.
 function completeArtifactSaveLifecycle(type, opts = {}) {
   const artifact = String(type || "");
+  if (opts.markClean !== false && (artifact === "script" || artifact === "wristband")) {
+    finishLocalEditorCopy(artifact, true);
+  }
   if (artifact === "script" && opts.markClean !== false) markScriptClean();
   if (artifact === "wristband" && opts.markClean !== false) markWristbandClean();
   if (opts.discardDraftKey && typeof discardDraftData === "function") discardDraftData(opts.discardDraftKey);
@@ -700,3 +707,158 @@ document.addEventListener("visibilitychange", () => {
 window.addEventListener("pagehide", () => {
   flushActiveArtifactAutosavesForLifecycle();
 }, { passive: true });
+
+// Unnamed work has no team destination. Keep it outside the library, exports
+// and the retired automatic draft restore. A different tab cannot silently
+// replace a checkpoint it did not create or explicitly resume.
+const localEditorCopies = new Map();
+function localEditorCopyKey(kind) {
+  const user = window.getCurrentAuthUser?.();
+  const actor = user?.d1UserId || user?.username;
+  if (!["script", "wristband"].includes(kind) || !user?.teamId || !actor ||
+      !["coach", "admin", "assistant_coach"].includes(user.role) ||
+      (user.managedCoach && !user.permissions?.includes("feature:edit_workspace")) ||
+      !window.canAccessTab?.(kind)) return "";
+  const season = window.workspaceScope?.origin;
+  if (season && season.teamId !== user.teamId) return "";
+  return window.workspaceScope?.key("bc-editor-v1:" + JSON.stringify([user.teamId, actor, kind])) || "";
+}
+
+function localEditorHasDestination(kind) {
+  return kind === "script" ? activeScriptSaveId != null : activeWristbandSaveId != null;
+}
+
+function refreshLocalEditorCopy(kind) {
+  const bar = document.getElementById(kind + "LocalCopy");
+  if (!bar) return;
+  bar.hidden = true;
+  try {
+    const key = localEditorCopyKey(kind);
+    const copy = key && JSON.parse(localStorage.getItem(key));
+    if (!copy || copy.key !== key || localEditorCopies.get(kind)?.id === copy.id) return;
+    bar.querySelector("span").textContent = "Unsaved " + kind + " on this device · " + new Date(copy.time).toLocaleString();
+    bar.hidden = false;
+  } catch (error) { console.warn("Could not read a local editor copy.", error); }
+}
+
+function writeLocalEditorCopy(kind) {
+  const state = localEditorCopies.get(kind);
+  if (!state?.timer) return;
+  clearTimeout(state.timer);
+  state.timer = null;
+  try {
+    if (state.key !== localEditorCopyKey(kind) || localEditorHasDestination(kind) ||
+        !(kind === "script" ? scriptDirty : wristbandDirty)) return;
+    window.workspaceTabCoordinator.assertWorkspaceMutationReady();
+    // Blocked writers use the separate recovery journal.
+    if (window.workspaceTabCoordinator.hasBlockedWorkspaceWrites()) return;
+    const previous = JSON.parse(localStorage.getItem(state.key));
+    if (previous && previous.id !== state.id) {
+      refreshLocalEditorCopy(kind);
+      throw new Error("A previous local copy is still waiting for review.");
+    }
+    const data = kind === "script" ? {
+      name: document.getElementById("scriptName").value, date: document.getElementById("scriptDate").value,
+      plays: storageManager.cloneBlockedEditorData(script),
+      workspace: storageManager.cloneBlockedEditorData(getScriptWorkspaceState()),
+    } : buildWristbandSaveRecord(activeWristbandTitle, { clone: storageManager.cloneBlockedEditorData });
+    localStorage.setItem(state.key, JSON.stringify({ key: state.key, id: state.id, time: Date.now(), data }));
+    state.warned = false;
+  } catch (error) {
+    if (!state.warned) showToast("Local recovery copy unavailable. Save this " + kind + " before leaving.", { type: "warning" });
+    state.warned = true;
+    console.warn("Local editor checkpoint was not written.", error);
+  }
+}
+
+function scheduleLocalEditorCopy(kind) {
+  const key = localEditorCopyKey(kind);
+  if (!key || localEditorHasDestination(kind)) return;
+  let state = localEditorCopies.get(kind);
+  if (state?.key !== key) {
+    state = { key, id: crypto.randomUUID?.() || Date.now() + "-" + Math.random() };
+    localEditorCopies.set(kind, state);
+    // Some callers mark dirty before mutating the row. Capture the first
+    // edit once that call stack has finished.
+    queueMicrotask(() => {
+      if (localEditorCopies.get(kind) === state) writeLocalEditorCopy(kind);
+    });
+  }
+  // Bound the unsaved interval even while a coach keeps typing.
+  if (!state.timer) state.timer = setTimeout(() => writeLocalEditorCopy(kind), 400);
+}
+
+function finishLocalEditorCopy(kind, saved = false) {
+  const state = localEditorCopies.get(kind);
+  if (!state) return;
+  clearTimeout(state.timer);
+  localEditorCopies.delete(kind);
+  try {
+    if (saved && state.key === localEditorCopyKey(kind) && localEditorHasDestination(kind) &&
+        JSON.parse(localStorage.getItem(state.key))?.id === state.id) localStorage.removeItem(state.key);
+  } catch (error) { console.warn("Could not retire the editor copy.", error); }
+  refreshLocalEditorCopy(kind);
+}
+
+async function reviewLocalEditorCopy(arg) {
+  const [kind, action] = arg.split("/");
+  const key = localEditorCopyKey(kind);
+  if (!key || !["resume", "discard"].includes(action)) return;
+  const resume = action === "resume";
+  const dirty = () => kind === "script" ? scriptDirty : wristbandDirty;
+  try {
+    const raw = localStorage.getItem(key);
+    const copy = JSON.parse(raw);
+    const data = copy?.data;
+    if (copy?.key !== key || !copy.id || !Array.isArray(kind === "script" ? data?.plays : data?.cards)) {
+      throw new Error("The local copy is unavailable.");
+    }
+    if (resume && dirty()) throw new Error("Save the open " + kind + " before resuming another copy.");
+    const generation = blockedArtifactReviewAuthGeneration;
+    const label = kind === "script" ? (data.name || "Practice") + " · " + data.plays.length + " rows" :
+      data.cards.length + " wristband cards";
+    if (!await showConfirm(label + "\n" + (resume ? "Open as new unsaved work? The saved library stays unchanged." :
+        "Permanently remove this local copy?"), {
+      title: resume ? "Resume local copy" : "Discard local copy", confirmText: resume ? "Resume" : "Discard", danger: !resume,
+    })) return;
+    window.workspaceTabCoordinator.assertWorkspaceMutationReady();
+    if (generation !== blockedArtifactReviewAuthGeneration || key !== localEditorCopyKey(kind) ||
+        raw !== localStorage.getItem(key) || (resume && dirty())) throw new Error("The workspace changed. Review the copy again.");
+    if (!resume) {
+      localStorage.removeItem(key);
+      if (dirty()) scheduleLocalEditorCopy(kind);
+    } else {
+      localEditorCopies.set(kind, { key, id: copy.id });
+      if (kind === "script") {
+        resetActiveScriptIdentity();
+        historyManager.clear("script");
+        bulkSelectedRows.clear();
+        selectedAvailablePlays.clear();
+        script = data.plays;
+        document.getElementById("scriptName").value = data.name;
+        document.getElementById("scriptDate").value = data.date;
+        restoreSavedScriptWorkspace(data.workspace);
+        renderScript();
+        markScriptDirty();
+      } else {
+        historyManager.clear("wristband");
+        hydrateWristbandState(data, { asNew: true, markDirty: true, preserveFavorites: true });
+      }
+    }
+  } catch (error) { showToast(error.message, { type: "warning" }); }
+  refreshLocalEditorCopy(kind);
+}
+
+document.addEventListener("bc:tabchange", event => refreshLocalEditorCopy(event.detail.tabName));
+function flushLocalEditorCopies() {
+  localEditorCopies.forEach((_, kind) => writeLocalEditorCopy(kind));
+}
+window.addEventListener("pagehide", flushLocalEditorCopies);
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) flushLocalEditorCopies();
+});
+window.addEventListener("bc-auth-context-changed", () => {
+  localEditorCopies.forEach(state => clearTimeout(state.timer));
+  localEditorCopies.clear();
+  for (const kind of ["script", "wristband"]) refreshLocalEditorCopy(kind);
+});

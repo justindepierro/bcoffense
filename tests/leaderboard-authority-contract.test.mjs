@@ -10,7 +10,7 @@ const { createSessionCookie } = await import("../functions/_lib/auth.js");
 const { onRequestPost: syncLeaderboard } = await import("../functions/api/leaderboard/sync.js");
 const { onRequestPost: mutateAward } = await import("../functions/api/leaderboard/awards.js");
 const { onRequestPost: recordAssignment } = await import("../functions/api/quiz-assignments/index.js");
-const { getLeaderboardSummary } = await import("../functions/_lib/d1-leaderboard.js");
+const { getLeaderboardSummary, getStaffActivity } = await import("../functions/_lib/d1-leaderboard.js");
 const { getPlayerQuizAssignments } = await import("../functions/_lib/d1-quiz-assignments.js");
 
 const root = fileURLToPath(new URL("..", import.meta.url));
@@ -489,6 +489,21 @@ for (const period of ["week", "season"]) {
   assert.equal(seasonSummary[period].totals.rewardPoints, 15, `${period} leaderboard excludes previous-season rewards`);
   assert.equal(seasonSummary[period].totals.stickers, 1, `${period} leaderboard shows only current-season stickers`);
 }
+const { onRequestGet: getNotifications } = await import("../functions/api/notifications/index.js");
+const readActivity = (cookie, headers = {}) => getNotifications({ env,
+  request: new Request("https://bcoffense.test/api/notifications?filter=activity", { headers: { Cookie: cookie, ...headers } }),
+});
+assert.equal((await readActivity(playerCookie)).status, 403);
+assert.equal((await readActivity(coachCookie, { "X-BC-Expected-Team": "team-b", "X-BC-Expected-Actor": "coach-one" })).status, 409);
+const staffResponse = await readActivity(coachCookie);
+assert.equal(staffResponse.status, 200);
+const feed = await getStaffActivity(db, "team-a", 25, 0);
+assert.deepEqual((await staffResponse.json()).notifications, feed.notifications);
+assert.deepEqual(feed.notifications.map(item => item.type).sort(), ["quiz_completed", "reward_awarded", "sticker_awarded"]);
+assert.equal(feed.notifications.some(item => item.id.includes("legacy") || item.id.includes("late-old")), false);
+assert.equal((await getStaffActivity(db, "team-a", 2, 0)).hasMore, true);
+assert.deepEqual((await getStaffActivity(db, "team-a", 2, 2)).notifications, feed.notifications.slice(2));
+assert.deepEqual((await getStaffActivity(db, "unrelated", 25, 0)).notifications, []);
 const oldRevoke = await mutateAward({
   request: request("/api/leaderboard/awards", coachCookie, {
     kind: "reward", action: "revoke", record: { id: "reward-00000001" },

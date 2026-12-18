@@ -2237,3 +2237,10 @@ body.shell-tablet .player-notify-btn {
     content: "✓ ";
   }
 }
+
+/* Phone dialogs put their confirmation buttons at the bottom. A new warning
+   must stay readable without blocking those actions. */
+body.shell-phone.is-mobile-screen .custom-modal-overlay.visible ~ .toast.toast-persistent {
+  top: calc(var(--safe-area-top, 0px) + 12px);
+  bottom: auto;
+}

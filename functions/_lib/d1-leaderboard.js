@@ -601,6 +601,34 @@ function summarizeTotals(rows) {
   });
 }
 
+// Read the same authorized records as the standings. A single statement
+// keeps season selection consistent and reflects revoked awards immediately.
+export async function getStaffActivity(db, teamId, limit, offset) {
+  const attempts = currentSeasonClause("player_quiz_attempts", "team_season_quiz_attempts", "attempt_id");
+  const { results } = await db.prepare(`
+    SELECT 'attempt-' || id AS id, 'quiz_completed' AS type, player_name AS player,
+      title AS label, correct || '/' || answered AS detail, updated_at AS stamp
+      FROM player_quiz_attempts
+      WHERE team_id = ? AND completed = 1 AND score_origin = 'server' AND ${attempts}
+    UNION ALL
+    SELECT 'reward-' || id, 'reward_awarded', player_name, label, points || ' points', updated_at
+      FROM player_reward_events
+      WHERE team_id = ? AND reward_origin = 'staff' AND ${activeRewardClause()} AND ${REWARD_CURRENT_SEASON}
+    UNION ALL
+    SELECT 'sticker-' || id, 'sticker_awarded', player_name, label, 'Helmet sticker', updated_at
+      FROM player_helmet_stickers
+      WHERE team_id = ? AND sticker_origin = 'staff' AND ${STICKER_CURRENT_SEASON}
+    ORDER BY stamp DESC, id DESC LIMIT ? OFFSET ?`)
+    .bind(teamId, teamId, teamId, limit + 1, offset).all();
+  return {
+    hasMore: results.length > limit,
+    notifications: results.slice(0, limit).map(row => ({
+      id: row.id, type: row.type, title: row.player, body: [row.label, row.detail].filter(Boolean).join(" · "),
+      createdAt: row.stamp, read: true, deepLink: "quiz",
+    })),
+  };
+}
+
 export async function getLeaderboardSummary(db, teamId, options = {}) {
   const weekKey = cleanText(options.weekKey, 20) || currentWeekKey();
   const currentSeason = async () => (await db.prepare(

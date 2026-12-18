@@ -89,9 +89,11 @@ test.describe("pending workspace sync ledger", () => {
       const power = { id: "power", formation: "Trips", play: "Power", type: "Run" };
       const counter = { id: "counter", formation: "Trips", play: "Counter", type: "Run" };
       const wristband = { id: "saved-wristband", title: "Game Wristband", cards: [{ data: [power] }] };
+      const original = [power, counter, ...Array.from({ length: 175 }, (_, i) =>
+        ({ ...power, id: "call-" + i, play: "Call " + i }))];
       let revision = initialRevision;
       let workspace = {
-        app: "BCOffense", version: 3, playbook: JSON.stringify([power, counter]),
+        app: "BCOffense", version: 3, playbook: JSON.stringify(race ? original : [power, counter]),
         teamName: JSON.stringify("Initial team name"),
         callSheet: JSON.stringify({ "1st-down": { left: [power], right: [] } }),
         savedWristbands: JSON.stringify([wristband]),
@@ -143,6 +145,8 @@ test.describe("pending workspace sync ledger", () => {
         attempts.push({ revision: request.headers["x-bc-expected-workspace-revision"], firstDown, payload });
         if (race && attempts.length === 1) {
           revision = concurrentRevision;
+          workspace.playbook = JSON.stringify([...original, ...Array.from({ length: 4 }, (_, i) =>
+            ({ ...counter, id: "added-" + i, play: "Added " + i }))]);
           workspace.teamName = JSON.stringify("Another coach's team name");
           json({
             ok: false, error: "This workspace changed on another device. Refresh before saving.", current: status(),
@@ -258,6 +262,10 @@ test.describe("pending workspace sync ledger", () => {
 
       await expect.poll(pending).toBeNull();
       expect(attempts).toHaveLength(2);
+      expect(JSON.parse(attempts[0].payload.playbook)).toHaveLength(177);
+      const merged = JSON.parse(attempts[1].payload.playbook);
+      expect(merged).toHaveLength(181);
+      expect(merged.slice(-4).map(row => row.play)).toEqual(["Added 0", "Added 1", "Added 2", "Added 3"]);
       expect(attempts[1]).toMatchObject({
         revision: concurrentRevision, firstDown: ["Power", "Counter"],
         payload: { teamName: JSON.stringify("Another coach's team name") },

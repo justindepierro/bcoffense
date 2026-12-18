@@ -75,7 +75,7 @@ const context = vm.createContext({
   Date,
 });
 vm.runInContext(
-  `${section("function _idbSetPlaybook(data,", "function _idbClearPlaybook(")}
+  `${section("const _PB_OUTBOX_KEY =", "function _idbClearPlaybook(")}
    ${section("function _idbClearPlaybook(", "function _openPlayerReleaseDB()")}
    ${section("function _idbSetPlayerReleasePlaybook(recordKey, release,", "function _idbClearPlayerReleasePlaybooks(")}
    const manager = {
