@@ -12,6 +12,12 @@ function showWristbandCardActions(event, index, opener) {
       action: () => reorderWristbandCards(opener, card) },
   ];
 
+  if (opener?.closest(".wb-preview-fullscreen") && index === currentCardIndex) {
+    items.push(
+      { icon: "copy", label: "Duplicate Card", disabled: wristbandCards.length >= MAX_CARDS, action: duplicateCard },
+      { icon: "trash", label: "Remove Card", disabled: wristbandCards.length < 2, action: removeCurrentCard },
+    );
+  }
   items.forEach((item) => {
     const button = document.createElement("button");
     button.type = "button";

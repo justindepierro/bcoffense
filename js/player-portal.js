@@ -362,9 +362,8 @@ function pportOpenDiscussion(arg) {
   closePlayerPortal();
   if (typeof openDiscussionForPlayId === "function") {
     openDiscussionForPlayId(playId, action === "reply" ? { postId, replyTo: postId } : { postId });
-  } else if (typeof openPlayPresentation === "function") {
-    // fallback: open the presentation for the play and show discussion
-    openPlayPresentation(playId);
+  } else {
+    showToast("Play discussion is unavailable. Reopen My Questions to try again.", { type: "warning" });
   }
 }
 

@@ -1574,6 +1574,7 @@ const MOBILE_COACH_LOCK_ALLOWED_ACTIONS = new Set([
   "setPlayPresentationMode",
   "setPlayPresentationPosition",
   "togglePlayPresentationPositionLock",
+  "togglePlayPresentationMore",
   "movePlayPresentation",
   "quickPlayReadinessScriptScore",
   "quickPlayReadinessPlaybookScore",

@@ -6685,3 +6685,10 @@ body[data-active-tab="callsheet"] .gp-drawer-tab.gp-drawer-toggle-active {
     font-size: 16px;
   }
 }
+
+/* Sideline hides collapse and edit actions. Only title and count remain. */
+#callsheet.cs-sideline-mode .cs-mobile-card-header {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+#callsheet.cs-sideline-mode .cs-mobile-card-actions { display: none; }
+#callsheet.cs-sideline-mode #csSidelineModeBtn { min-height: var(--tap-min); }

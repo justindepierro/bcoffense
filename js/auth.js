@@ -275,6 +275,7 @@ const STUDY_PORTAL_TABS = [...AUTH_CORE_PLAYER_TABS.player, "quiz"];
     "setPlayPresentationMode",
     "setPlayPresentationPosition",
     "togglePlayPresentationPositionLock",
+    "togglePlayPresentationMore",
     "movePlayPresentation",
     "togglePresentationDiscussion",
     "openPresentationDiscussion",

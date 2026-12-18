@@ -50,25 +50,6 @@ body.play-presentation-open .quick-tools {
   display: none !important;
 }
 
-/* Portrait mode hint banner shown in portrait. */
-.pp-portrait-hint {
-  display: none;
-  align-items: center;
-  justify-content: center;
-  gap: var(--space-xs);
-  font-size: var(--font-size-xs);
-  color: rgb(255 255 255 / 70%);
-  background: rgb(0 0 0 / 30%);
-  padding: 4px var(--space-md);
-  text-align: center;
-  flex-shrink: 0;
-}
-@media (orientation: portrait) {
-  .pp-portrait-hint {
-    display: flex;
-  }
-}
-
 .pp-header {
   position: relative;
   z-index: 4;
@@ -3832,4 +3813,210 @@ body.play-presentation-mobile.is-portrait-screen:not(.is-phone-screen)
     min-height: var(--tap-min);
     flex-shrink: 0;
   }
+}
+
+/* Keep the original desktop actions inline. Touch layouts use a disclosure
+   so late-arriving video and signal indexes never resize navigation. */
+.pp-tools, .pp-watch { display: contents; }
+#playPresentationMore, .pp-watch > strong, .pp-split { display: none; }
+
+#playPresentationOverlay.pp-touch-layout {
+  touch-action: auto;
+  min-height: 0;
+}
+#playPresentationOverlay.pp-touch-layout .pp-header {
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  gap: var(--space-xs);
+  padding-inline: max(6px, env(safe-area-inset-left)) max(6px, env(safe-area-inset-right));
+}
+#playPresentationOverlay.pp-touch-layout .pp-header button:not([hidden]),
+#playPresentationOverlay.pp-touch-layout :is(.pp-position-btn, .pp-position-lock-btn, .pp-zoom-btn) {
+  flex: none;
+  min-height: var(--tap-min);
+  min-width: var(--tap-min);
+  padding-inline: 6px;
+}
+#playPresentationOverlay.pp-touch-layout .pp-header > .pp-mode-switcher {
+  grid-column: auto;
+  grid-row: auto;
+}
+#playPresentationOverlay.pp-touch-layout .pp-header-actions {
+  grid-column: -2;
+}
+.pp-touch-layout #playPresentationMore {
+  display: inline-flex;
+}
+.pp-touch-layout .pp-tools {
+  display: none;
+  position: absolute;
+  inset-inline-end: max(6px, env(safe-area-inset-right));
+  top: 100%;
+  width: min(360px, 96%);
+  max-height: calc(100dvh - var(--pp-header-offset, 100px) - env(safe-area-inset-bottom) - 10px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  background: var(--color-primary-dark);
+  color: var(--color-text-inverse);
+  box-shadow: var(--shadow-lg);
+  border-radius: 0 0 var(--radius-lg) var(--radius-lg);
+  padding: var(--space-sm);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-sm);
+}
+.pp-touch-layout #playPresentationMore[aria-expanded="true"] + .pp-tools { display: grid; }
+.pp-touch-layout .pp-tools :is(.pp-mode-switcher, .pp-watch, .pp-split) { grid-column: 1 / -1; }
+.pp-touch-layout .pp-watch { display: none; }
+.pp-touch-layout .pp-watch:has(button:not([hidden])) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-xs);
+}
+.pp-touch-layout .pp-watch > strong { display: block; width: 100%; }
+.pp-touch-layout .pp-tools .pp-icon-btn::after {
+  content: attr(aria-label);
+  margin-left: var(--space-xs);
+  font-size: var(--font-size-xs);
+  white-space: normal;
+}
+.pp-touch-layout .pp-tools .pp-signals-btn::after { content: none; }
+.pp-touch-layout .pp-tools .pp-mode-btn { font-size: var(--font-size-sm); }
+.pp-touch-layout.pp-single .pp-nav,
+.pp-touch-layout .pp-player-navigation-actions,
+.pp-touch-layout .pp-footer,
+.pp-touch-layout[data-pp-clean="1"] .pp-coach-notes-fold,
+.pp-touch-layout .pp-coach-notes-fold .pp-coach-section-head { display: none; }
+.pp-touch-layout .pp-coach-notes-fold summary {
+  min-height: var(--tap-min);
+  padding: var(--space-sm);
+  font-weight: 700;
+  cursor: pointer;
+}
+.pp-touch-layout .pp-player-call { order: -3; }
+.pp-touch-layout .pp-player-rule { order: -2; }
+.pp-touch-layout .pp-player-navigation { order: -1; padding: var(--space-xs) var(--space-sm); }
+.pp-touch-layout .pp-player-progress-track { min-width: 0; }
+.pp-touch-layout .pp-detail-panel-close {
+  flex: none;
+  width: var(--tap-min);
+  height: var(--tap-min);
+}
+@media (min-width: 850px) {
+  .pp-touch-layout[data-pp-mode="minimum"] .pp-header-actions:not(:has(.pp-tools button:not([hidden]))) #playPresentationMore { display: none; }
+}
+.pp-touch-layout .pp-diagram-frame:not(.pp-telestrator-on, .pp-diagram-zoomed) { touch-action: pan-y; }
+.pp-touch-layout .pp-player-panel { grid-template-columns: minmax(0, 1fr); }
+.pp-touch-layout .pp-rotate-hint {
+  position: static;
+  transform: none;
+  flex: none;
+  width: 100%;
+  max-width: none;
+  justify-content: center;
+  padding: 0 var(--space-sm);
+  border-radius: 0;
+  z-index: auto;
+}
+#playPresentationOverlay.pp-touch-layout .pp-rotate-hint-dismiss { flex: none; min-width: var(--tap-min); min-height: var(--tap-min); }
+.pp-touch-layout:has(.pp-sheet.is-open, #ppDiscDrawer:not([hidden]), .pp-detail-panel:not([hidden]),
+  #playPresentationMore[aria-expanded="true"], .pp-telestrator-bar:not([hidden])) .pp-rotate-hint {
+  display: none;
+}
+.pp-touch-layout .pp-telestrator-bar {
+  position: static;
+  transform: none;
+  flex: none;
+  max-width: 100%;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  justify-content: safe center;
+  border-radius: 0;
+  padding-bottom: max(4px, env(safe-area-inset-bottom));
+  touch-action: pan-x;
+}
+.pp-touch-layout .pp-tele-group { flex: none; }
+.pp-touch-layout .pp-tele-group button { min-width: var(--tap-min); min-height: var(--tap-min); }
+.pp-touch-layout:has(.pp-telestrator-bar:not([hidden])) .pp-zoom-controls { display: none; }
+/* Zoom and drawing share a reserved tool row, never the call or the diagram. */
+.pp-touch-layout .pp-zoom-controls {
+  position: static;
+  flex: none;
+  align-self: center;
+  margin-block: 2px max(2px, env(safe-area-inset-bottom));
+}
+.pp-touch-layout .pp-zoom-btn { color: var(--color-text-inverse); }
+.pp-touch-layout .pp-zoom-btn:disabled { opacity: 0.65; }
+.pp-touch-layout[data-pp-clean="1"] .pp-rotate-hint { display: none; }
+.pp-touch-layout .pp-header:has(#playPresentationMore[aria-expanded="true"]) { z-index: var(--z-dropdown); }
+
+@media (max-width: 849px) {
+  #playPresentationOverlay.pp-touch-layout .pp-header { grid-template-columns: minmax(0, 1fr) auto; }
+}
+@media (max-width: 550px) {
+  #playPresentationOverlay.pp-touch-layout .pp-header { grid-template-columns: minmax(0, 1fr); }
+  #playPresentationOverlay.pp-touch-layout .pp-header-context {
+    grid-template-areas: "title counter";
+    align-items: center;
+  }
+  .pp-touch-layout .pp-source { display: none; }
+  #playPresentationOverlay.pp-touch-layout .pp-header-actions { justify-content: space-between; gap: 2px; }
+  #playPresentationOverlay.pp-touch-layout .pp-header-actions .pp-nav { gap: 2px; }
+  #playPresentationOverlay.pp-touch-layout .pp-header-play-title { display: block; font-size: var(--font-size-base); }
+  #playPresentationOverlay.pp-touch-layout .pp-player-rule { gap: 4px; padding: var(--space-sm); }
+  #playPresentationOverlay.pp-touch-layout .pp-player-rule-title { flex-direction: row; align-items: center; }
+  #playPresentationOverlay.pp-touch-layout .pp-player-position { font-size: var(--font-size-lg); }
+  #playPresentationOverlay.pp-touch-layout .pp-player-rule-text { font-size: var(--font-size-lg); }
+}
+@media (orientation: portrait) {
+  #playPresentationOverlay.pp-touch-layout .pp-body { overflow-y: auto; }
+  #playPresentationOverlay.pp-touch-layout .pp-layout-coaches,
+  #playPresentationOverlay.pp-touch-layout .pp-layout-player {
+    height: auto;
+    min-height: 0;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto auto;
+    overflow: visible;
+    padding-bottom: calc(84px + env(safe-area-inset-bottom));
+  }
+  #playPresentationOverlay.pp-touch-layout :is(.pp-diagram-panel, .pp-coach-visual) .pp-diagram-frame {
+    height: min(58vw, 41dvh);
+    min-height: 0;
+  }
+  #playPresentationOverlay.pp-touch-layout :is(.pp-player-panel, .pp-coach-info) { overflow: visible; }
+}
+@media (orientation: portrait) and (min-width: 700px) {
+  #playPresentationOverlay.pp-touch-layout :is(.pp-player-panel, .pp-coach-info) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .pp-touch-layout :is(.pp-player-call, .pp-player-controls-card, .pp-player-chat-row) { grid-column: 1 / -1; }
+  .pp-touch-layout .pp-player-panel .pp-player-notes { order: -2; }
+  .pp-touch-layout .pp-player-panel:not(:has(.pp-player-notes)) .pp-resp-notes { order: -2; }
+  .pp-touch-layout .pp-player-navigation { align-self: start; }
+}
+@media (orientation: landscape) and (min-width: 850px) {
+  #playPresentationOverlay.pp-touch-layout :is(.pp-layout-player, .pp-layout-coaches) {
+    grid-template-columns: minmax(0, var(--pp-split, 55%)) minmax(0, 1fr);
+  }
+  .pp-touch-layout:not([data-pp-mode="minimum"]) .pp-split {
+    display: grid;
+    align-items: center;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: var(--space-md);
+  }
+  .pp-split input { min-height: var(--tap-min); }
+}
+
+/* Let long calls wrap without squeezing the drawing off short screens. */
+.pp-touch-layout :is(.pp-coach-call, .pp-player-call) {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+@media (orientation: landscape) and (max-height: 500px) {
+  #playPresentationOverlay.pp-touch-layout .pp-coach-call {
+    max-height: 18dvh;
+    overflow-y: auto;
+    font-size: var(--font-size-lg);
+  }
+  .pp-touch-layout .pp-coach-section-head > span { display: none; }
 }

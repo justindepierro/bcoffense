@@ -146,7 +146,7 @@ test("The real service worker reopens the saved staff Playbook and Script offlin
     await openStaffApp(first, origin);
     await seedPlaybook(first, { withScript: true });
     await expect.poll(() => first.evaluate(async () => {
-      const cachesReady = await Promise.all(["/", "/index.html", "/js/offensebuilder.js", "/css/offense-builder.css"].map(async (path) =>
+      const cachesReady = await Promise.all(["/", "/index.html", "/js/offensebuilder.js", "/css/offense-builder.css", "/js/play-presentation.js", "/css/play-presentation.css"].map(async (path) =>
         (await caches.match(path, { ignoreSearch: true }))?.ok === true,
       ));
       return cachesReady.every(Boolean);

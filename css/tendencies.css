@@ -2236,3 +2236,10 @@ body[data-scroll-owner="document"] .td-rapid-nav {
     grid-column: 1 / -1;
   }
 }
+
+.scout-present-body .td-stats-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); }
+.scout-present-body .td-stats-card { min-width: 0; overflow-x: auto; }
+.scout-present-header button { flex: none; min-height: var(--tap-min); min-width: var(--tap-min); }
+@media (max-width: 480px) {
+  .scout-present-body, .scout-present-header { padding: var(--space-sm); }
+}

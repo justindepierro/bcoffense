@@ -33,9 +33,19 @@ let playPresentationResumeRestorePromise = null;
 function getPlayPresentationResumeOwner() {
   const user = typeof getCurrentAuthUser === "function" ? getCurrentAuthUser() : null;
   return {
+    seasonId: window.workspaceScope?.origin?.seasonId ??
+      storageManager.get(STORAGE_KEYS.CLOUD_SYNC_SETTINGS, null)?.workspaceSeasonOrigin?.seasonId ?? null,
     username: String(user?.username || "").trim(),
     teamId: String(user?.teamId || "").trim(),
   };
+}
+
+// Row IDs distinguish repeated calls in a script. Never store call text or
+// infer identity from a mutable list position.
+function playPresentationResumeId(play) {
+  const id = play?.id ?? play?.mediaId ?? play?.originalPlayId;
+  if (id == null || id === "") return "";
+  return JSON.stringify([String(id), String(play.originalPlayId ?? ""), play.personnelVariantId || "base"]);
 }
 
 // A phone can suspend the browser while the swipe viewer is open, then learn
@@ -50,6 +60,17 @@ function capturePlayPresentationResume() {
   const owner = getPlayPresentationResumeOwner();
   if (!owner.username) return false;
   try {
+    const current = playPresentationState.items[playPresentationState.index];
+    const itemId = playPresentationResumeId(current.play);
+    if (!itemId) {
+      clearPlayPresentationResume();
+      return false;
+    }
+    // Published scripts can repeat the same canonical play ID. Only use
+    // its occurrence number within the same saved revision.
+    const repetitions = playPresentationState.items
+      .filter((item) => playPresentationResumeId(item.play) === itemId)
+      .sort((a, b) => a.sourceIndex - b.sourceIndex);
     const snapshot = {
       ...owner,
       tab: String(currentActiveTab || ""),
@@ -60,7 +81,12 @@ function capturePlayPresentationResume() {
       scriptId: playPresentationState.source === "script"
         ? String(typeof activeScriptSaveId !== "undefined" ? activeScriptSaveId || "" : "")
         : "",
-      index: Math.max(0, Number(playPresentationState.index) || 0),
+      itemId,
+      repetitions: repetitions.length,
+      occurrence: repetitions.indexOf(current),
+      scriptRevision: playPresentationState.source === "script" ? String(activeScriptSavedAt || "") : "",
+      single: playPresentationState.source === "playbook" && playPresentationState.items.length === 1,
+      order: playPresentationOptions.order,
       mode: String(playPresentationState.mode || "minimum"),
       savedAt: Date.now(),
     };
@@ -94,7 +120,7 @@ function restorePlayPresentationResume() {
 
   const owner = getPlayPresentationResumeOwner();
   const matchesOwner = owner.username && owner.username === String(snapshot.username || "") &&
-    owner.teamId === String(snapshot.teamId || "");
+    owner.teamId === String(snapshot.teamId || "") && owner.seasonId === snapshot.seasonId;
   const isFresh = Date.now() - Number(snapshot.savedAt || 0) < 30 * 60 * 1000;
   if (!matchesOwner || !isFresh) {
     clearPlayPresentationResume();
@@ -102,13 +128,27 @@ function restorePlayPresentationResume() {
   }
 
   const source = snapshot.source === "script" ? "script" : "playbook";
-  let items = source === "script"
-    ? getPlayPresentationItemsFromScript()
-    : getPlayPresentationItemsFromPlaybook();
-  if (!items.length && source === "script" && snapshot.scriptId && typeof loadPublishedPlayerScript === "function") {
-    const restoredScript = loadPublishedPlayerScript(String(snapshot.scriptId), { skipToast: true });
-    if (restoredScript) items = getPlayPresentationItemsFromScript();
+  let items;
+  if (source === "script") {
+    const loadedId = String(activeScriptSaveId ?? "");
+    const restored = snapshot.scriptId && isPlayerPresentationRole()
+      ? loadPublishedPlayerScript(String(snapshot.scriptId), { skipToast: true })
+      : loadedId === snapshot.scriptId;
+    items = restored ? getPlayPresentationItemsFromScript() : [];
+  } else if (snapshot.single) {
+    items = plays.filter((play) => play && playPresentationResumeId(play) === snapshot.itemId)
+      .map((play) => ({ play, number: 1 }));
+  } else {
+    items = getPlayPresentationItemsFromPlaybook();
   }
+  const matches = items.filter((item) => playPresentationResumeId(item.play) === snapshot.itemId);
+  const sameRevision = source === "script" && snapshot.scriptId && snapshot.scriptRevision &&
+    snapshot.scriptRevision === String(activeScriptSavedAt || "");
+  const match = matches.length === 1 && snapshot.repetitions === 1
+    ? matches[0]
+    : sameRevision && matches.length === snapshot.repetitions && Number.isInteger(snapshot.occurrence)
+      ? matches[snapshot.occurrence] : null;
+  if (!snapshot.itemId || !match) items = [];
   if (!items.length) {
     clearPlayPresentationResume();
     const returnedToPractice = source === "script" && typeof showPlayerPracticeLanding === "function"
@@ -120,9 +160,7 @@ function restorePlayPresentationResume() {
         : "playbook";
       if (typeof showTab === "function") showTab(fallbackTab);
     }
-    showToast(returnedToPractice
-      ? "That practice is no longer available. Choose another published practice."
-      : "That swipe packet is no longer available. You are back at your workspace home.", { type: "warning" });
+    showToast("That play could not be restored. Choose a play to continue.", { type: "warning" });
     return false;
   }
   const tab = String(snapshot.tab || "");
@@ -130,9 +168,10 @@ function restorePlayPresentationResume() {
     showTab(tab);
   }
   if (PLAY_PRESENTATION_MODES.has(snapshot.mode)) playPresentationState.mode = snapshot.mode;
+  if (["listed", "reverse"].includes(snapshot.order)) playPresentationOptions.order = snapshot.order;
   const opened = openPlayPresentation(
     items,
-    Math.min(Math.max(0, Number(snapshot.index) || 0), items.length - 1),
+    items.indexOf(match),
     source,
     { returnContext: tab ? { tab, scrollY: Number(window.scrollY || 0) } : null },
   );
@@ -268,7 +307,19 @@ function applyPlayPresentationTheme() {
 }
 
 // ---- Auto-advance -----------------------------------------------------------
+let playPresentationTimerObserver = null;
+
+function playPresentationBusy(overlay) {
+  return document.hidden || getActiveLayerState()?.element !== overlay ||
+    playPresentationTeleEnabled || playPresentationDetailOpen ||
+    document.getElementById("ppDiscDrawer")?.hidden === false ||
+    document.getElementById("playPresentationMore")?.getAttribute("aria-expanded") === "true";
+}
+
 function stopPlayPresentationAutoAdvance() {
+  playPresentationTimerObserver?.disconnect();
+  playPresentationTimerObserver = null;
+  document.removeEventListener("visibilitychange", startPlayPresentationAutoAdvance);
   if (playPresentationAutoAdvanceTimer) {
     clearInterval(playPresentationAutoAdvanceTimer);
     playPresentationAutoAdvanceTimer = 0;
@@ -278,10 +329,19 @@ function stopPlayPresentationAutoAdvance() {
 function startPlayPresentationAutoAdvance() {
   stopPlayPresentationAutoAdvance();
   const seconds = Number(playPresentationOptions.autoAdvanceSeconds) || 0;
-  if (seconds <= 0) return;
+  if (seconds <= 0 || playPresentationState.source === "team-stream") return;
   const overlay = document.getElementById("playPresentationOverlay");
   if (!overlay?.classList.contains("is-open")) return;
+  // Re-arm for a full interval after drawers and child layers close.
+  playPresentationTimerObserver = new MutationObserver(startPlayPresentationAutoAdvance);
+  playPresentationTimerObserver.observe(document.body, { subtree: true, attributes: true, attributeFilter: ["data-layer-open"] });
+  for (const id of ["ppDiscDrawer", "playPresentationTeleBar", "playPresentationDetailPanel", "playPresentationMore"]) {
+    playPresentationTimerObserver.observe(document.getElementById(id), { attributes: true, attributeFilter: ["hidden", "aria-expanded"] });
+  }
+  document.addEventListener("visibilitychange", startPlayPresentationAutoAdvance);
+  if (playPresentationBusy(overlay)) return;
   playPresentationAutoAdvanceTimer = setInterval(() => {
+    if (playPresentationBusy(overlay)) return;
     if (
       playPresentationState.index >=
       playPresentationState.items.length - 1
@@ -309,7 +369,7 @@ function schedulePlayPresentationHudHide() {
   if (!playPresentationCleanView) return;
   playPresentationHudTimer = setTimeout(() => {
     const overlay = document.getElementById("playPresentationOverlay");
-    if (overlay && playPresentationCleanView) {
+    if (overlay && playPresentationCleanView && !playPresentationBusy(overlay)) {
       overlay.dataset.ppHudHidden = "1";
     }
   }, PLAY_PRESENTATION_HUD_IDLE_MS);
@@ -611,7 +671,13 @@ function updatePlayPresentationClipsButton() {
   btn.hidden = !hasClips;
 }
 
+function playPresentationReturnControl(trigger) {
+  return trigger?.closest?.(".pp-touch-layout .pp-tools")
+    ? document.getElementById("playPresentationMore") : trigger;
+}
+
 function openPlayPresentationClips(trigger) {
+  trigger = playPresentationReturnControl(trigger);
   const item = playPresentationState.items[playPresentationState.index];
   if (!item || typeof window.openPlayClipViewer !== "function") return;
   window.openPlayClipViewer(item.play, getPlayPresentationSlideLabel(item), trigger);
@@ -643,7 +709,7 @@ function openPlayPresentationTutorials(uidOrTrigger, trigger) {
   window.openPlayTutorialViewer(
     item.play,
     getPlayPresentationSlideLabel(item),
-    { uid, returnFocus: uid ? trigger : uidOrTrigger },
+    { uid, returnFocus: playPresentationReturnControl(uid ? trigger : uidOrTrigger) },
   );
 }
 
@@ -669,6 +735,7 @@ function updatePlayPresentationSignalsButton() {
 }
 
 function openPlayPresentationSignals(trigger) {
+  trigger = playPresentationReturnControl(trigger);
   const item = playPresentationState.items[playPresentationState.index];
   if (!item || typeof openSignalSelectorForPlay !== "function") return;
   openSignalSelectorForPlay(item.play, { sourceLabel: "Swipe View Signals", trigger });
@@ -701,7 +768,7 @@ function togglePlayPresentationDetailPanel() {
 function closePlayPresentationDetailPanel() {
   if (!playPresentationDetailOpen) return;
   setPlayPresentationDetailPanel(false);
-  focusLayerElement(document.getElementById("playPresentationDetailBtn"));
+  focusLayerElement(playPresentationReturnControl(document.getElementById("playPresentationDetailBtn")));
 }
 
 function isPlayPresentationDetailPanelTopmost() {
@@ -709,6 +776,7 @@ function isPlayPresentationDetailPanelTopmost() {
 }
 
 function handlePlayPresentationEscape() {
+  if (closePlayPresentationMore()) return;
   if (isPlayPresentationDetailPanelTopmost()) closePlayPresentationDetailPanel();
   else closePlayPresentation();
 }
@@ -901,7 +969,7 @@ function attachPlayPresentationPan(frame) {
   if (frame._ppPanBound) return;
   frame._ppPanBound = true;
   frame.addEventListener("pointerdown", (event) => {
-    if (playPresentationZoom.scale <= 1.001) return;
+    if (playPresentationTeleEnabled || playPresentationZoom.scale <= 1.001) return;
     if (event.button && event.button !== 0) return;
     playPresentationPan = {
       pointerId: event.pointerId,
@@ -940,7 +1008,9 @@ function attachPlayPresentationPan(frame) {
   // ── Pinch-to-zoom ──────────────────────────────────────────────────────────
   let _pinchStart = null;
   frame.addEventListener("touchstart", (e) => {
+    if (playPresentationTeleEnabled) return;
     if (e.touches.length === 2) {
+      _lastTapTime = 0;
       const dx = e.touches[1].clientX - e.touches[0].clientX;
       const dy = e.touches[1].clientY - e.touches[0].clientY;
       _pinchStart = { dist: Math.hypot(dx, dy), scale: playPresentationZoom.scale };
@@ -967,8 +1037,11 @@ function attachPlayPresentationPan(frame) {
   // ── Double-tap to zoom in / reset ─────────────────────────────────────────
   let _lastTapTime = 0;
   frame.addEventListener("touchend", (e) => {
-    if (_pinchStart) return; // Ignore during pinch
-    if (e.changedTouches.length !== 1 || e.touches.length > 0) return;
+    if (playPresentationTeleEnabled || _pinchStart || e.touches.length) {
+      _lastTapTime = 0;
+      return;
+    }
+    if (e.changedTouches.length !== 1) return;
     const now = Date.now();
     const elapsed = now - _lastTapTime;
     _lastTapTime = now;
@@ -1147,7 +1220,7 @@ function resizePlayPresentationTeleCanvas() {
 
 function attachPlayPresentationTelePointer(canvas) {
   canvas.addEventListener("pointerdown", (event) => {
-    if (!playPresentationTeleEnabled) return;
+    if (!playPresentationTeleEnabled || !event.isPrimary) return;
     if (event.button && event.button !== 0) return;
     canvas.setPointerCapture?.(event.pointerId);
     playPresentationTeleActive = {
@@ -1385,7 +1458,9 @@ function announcePlayPresentationTele(message) {
 }
 
 function setPlayPresentationTelestrator(on) {
+  playPresentationSwipeStart = null;
   playPresentationTeleEnabled = !!on;
+  updatePlayPresentationRotateHint();
   const bar = document.getElementById("playPresentationTeleBar");
   if (bar) bar.hidden = !playPresentationTeleEnabled;
   ensurePlayPresentationTeleCanvas();
@@ -1724,6 +1799,39 @@ function isPlayPresentationMobileViewport() {
   return Boolean(coarsePointer || Math.min(width, height) <= 760);
 }
 
+function resizePlayPresentationDiagram(value) {
+  const width = Math.min(65, Math.max(35, Number(value) || 55));
+  document.getElementById("playPresentationOverlay").style.setProperty("--pp-split", width + "%");
+}
+
+function closePlayPresentationMore() {
+  const button = document.getElementById("playPresentationMore");
+  if (button?.getAttribute("aria-expanded") !== "true") return false;
+  const tools = document.getElementById("playPresentationTools");
+  revealPlayPresentationHud();
+  if (tools.contains(document.activeElement)) button.focus({ preventScroll: true });
+  button.setAttribute("aria-expanded", "false");
+  return true;
+}
+
+function togglePlayPresentationMore() {
+  if (closePlayPresentationMore()) return;
+  const button = document.getElementById("playPresentationMore");
+  button.setAttribute("aria-expanded", "true");
+  const tools = document.getElementById("playPresentationTools");
+  tools.scrollTop = 0;
+  const first = Array.from(tools.querySelectorAll("button, input")).find((el) => el.getClientRects().length);
+  first?.focus({ preventScroll: true });
+  revealPlayPresentationHud(false);
+}
+
+// Close the disclosure before delegated actions open a nested layer.
+document.addEventListener("click", (event) => {
+  if (event.target.closest?.("#playPresentationMore")) return;
+  if (event.target.closest?.("#playPresentationTools") && !event.target.closest("button")) return;
+  closePlayPresentationMore();
+}, true);
+
 function syncPlayPresentationMobileLandscape() {
   playPresentationViewportSyncFrame = 0;
   const overlay = document.getElementById("playPresentationOverlay");
@@ -1736,6 +1844,16 @@ function syncPlayPresentationMobileLandscape() {
   if (sizeKey === playPresentationViewportKey) return;
 
   playPresentationViewportKey = sizeKey;
+  closePlayPresentationMore();
+  const modes = overlay.querySelector(".pp-mode-switcher");
+  const tools = document.getElementById("playPresentationTools");
+  const compact = isMobile && (width < 900 || matchMedia("(pointer: coarse)").matches);
+  overlay.classList.toggle("pp-touch-layout", compact);
+  const fullscreen = document.getElementById("playPresentationFullscreenBtn");
+  if (compact && width < 400) tools.append(fullscreen);
+  else document.getElementById("playPresentationClose").before(fullscreen);
+  if (compact && width < 850) tools.prepend(modes);
+  else overlay.querySelector(".pp-header-actions").before(modes);
   overlay.classList.toggle("pp-mobile", isMobile);
   overlay.classList.toggle("pp-natural-landscape", isMobile && isLandscape);
   overlay.classList.toggle("pp-natural-portrait", isMobile && !isLandscape);
@@ -1765,7 +1883,7 @@ function updatePlayPresentationRotateHint() {
   const shouldShow =
     isPlayPresentationMobileViewport() &&
     !isLandscape &&
-    playPresentationState.mode !== "player" &&
+    playPresentationState.mode !== "player" && !playPresentationBusy(overlay) &&
     !playPresentationRotateHintDismissed &&
     overflow;
   hint.hidden = !shouldShow;
@@ -1915,6 +2033,7 @@ function openPlayPresentation(items, startIndex, source, options = {}) {
   }
   const safeStart = Math.max(0, Math.min(parseInt(startIndex, 10) || 0, items.length - 1));
   const ordered = isTeamStream ? { items, startIndex: safeStart } : applyPlayPresentationOrder(items, safeStart);
+  document.getElementById("playPresentationBody").scrollTop = 0;
   playPresentationState.items = ordered.items;
   playPresentationState.index = ordered.startIndex;
   playPresentationState.source = isTeamStream ? "team-stream" : source === "script" ? "script" : "playbook";
@@ -1960,7 +2079,7 @@ function openPlayPresentation(items, startIndex, source, options = {}) {
   syncPlayPresentationMobileLandscape();
   renderPlayPresentation();
   applyPlayPresentationTheme();
-  if (!isTeamStream) startPlayPresentationAutoAdvance();
+  startPlayPresentationAutoAdvance();
   const overlayVisible = ensurePlayPresentationOverlayDisplayed(
     overlay,
     "after-render",
@@ -2024,6 +2143,7 @@ function closePlayPresentation(opts = {}) {
   // later phone wake. Resume snapshots exist only for an interrupted session.
   clearPlayPresentationResume();
   stopPlayPresentationAutoAdvance();
+  closePlayPresentationMore();
   closePlayPresentationSetup();
   setPlayPresentationCleanView(false);
   playPresentationProjectorPromptDismissed = false;
@@ -2153,6 +2273,7 @@ function togglePlayPresentationPositionLock() {
 function showPlayPresentationSlide(index) {
   if (index === playPresentationState.index) return;
   playPresentationState.index = index;
+  document.getElementById("playPresentationBody").scrollTop = 0;
   resetPlayPresentationZoom();
   resetPlayPresentationTeleBoard();
   renderPlayPresentation();
@@ -2752,6 +2873,8 @@ function getPlayPresentationPositionLockCopy(selected) {
 }
 
 function hydratePlayPresentationPlayerControls() {
+  const fill = document.querySelector("#playPresentationBody .pp-player-progress-track span");
+  if (fill) fill.style.width = ((playPresentationState.index + 1) / playPresentationState.items.length * 100) + "%";
   const picker = document.getElementById("playPresentationPositionPicker");
   const lockMount = document.getElementById(
     "playPresentationPositionLockMount",
@@ -2825,9 +2948,8 @@ function getPlayPresentationPlayerMarkup(item) {
   const playCount = playPresentationState.items.length;
   const atFirstPlay = playPresentationState.index === 0;
   const atLastPlay = playPresentationState.index >= playCount - 1;
-  const progressPercent = playCount > 1
-    ? Math.round(((playNumber - 1) / (playCount - 1)) * 100)
-    : 100;
+  const practice = playPresentationState.source === "script";
+  const progressLabel = practice ? "Practice progress" : "Study progress";
 
   return `
     <div class="pp-layout pp-layout-player">
@@ -2838,7 +2960,7 @@ function getPlayPresentationPlayerMarkup(item) {
         <div class="pp-player-overview">
           <div>
             <div class="pp-player-kicker">Swipe Study</div>
-            <div class="pp-player-context">${escapeHtml(item.context || "Practice Script")} • Play ${item.number}</div>
+            <div class="pp-player-context">${escapeHtml(item.context || getPlayPresentationSourceLabel(item))} • Play ${item.number}</div>
           </div>
           <span class="pp-player-mode-chip">${playPresentationState.positionLocked ? "Position Locked" : "Auto Position"}</span>
         </div>
@@ -2855,23 +2977,23 @@ function getPlayPresentationPlayerMarkup(item) {
       playerNotes,
     })}
         <div class="pp-player-call">${getPlayPresentationCallMarkup(item)}</div>
-        <section class="pp-player-navigation" aria-label="Practice navigation">
+        <section class="pp-player-navigation" aria-label="Study navigation">
           <div class="pp-player-progress-copy">
-            <span>Practice progress</span>
+            <span>${progressLabel}</span>
             <strong>Play ${playNumber} of ${playCount}</strong>
           </div>
-          <div class="pp-player-progress-track" role="progressbar" aria-label="Practice progress"
-            aria-valuemin="1" aria-valuemax="${playCount}" aria-valuenow="${playNumber}">
-            <span style="width: ${progressPercent}%"></span>
+          <div class="pp-player-progress-track" role="progressbar" aria-label="${progressLabel}"
+            aria-valuemin="0" aria-valuemax="${playCount}" aria-valuenow="${playNumber}">
+            <span></span>
           </div>
-          <div class="pp-player-navigation-actions">
+          ${practice && playCount > 1 ? `<div class="pp-player-navigation-actions">
             <button type="button" class="btn btn-secondary pp-player-nav-btn" data-action="movePlayPresentation"
               data-arg="-1" ${atFirstPlay ? "disabled" : ""} aria-label="Previous play">Previous</button>
             <button type="button" class="btn btn-ghost pp-player-return-btn" data-action="closePlayPresentation"
               aria-label="Return to Practice">Practice</button>
             <button type="button" class="btn btn-primary pp-player-nav-btn" data-action="movePlayPresentation"
               data-arg="1" aria-label="${atLastPlay ? "Start this practice over" : "Next play"}">${atLastPlay ? "Start over" : "Next"}</button>
-          </div>
+          </div>` : ""}
         </section>
         ${playerChips.length
       ? `<div class="pp-player-chips">${playerChips
@@ -3145,9 +3267,10 @@ function getPlayPresentationCoachMarkup(item) {
           </div>
         </section>`
     : "";
-  const coachNotesSection = playPresentationOptions.showNotes
-    ? getPlayPresentationCoachNotesMarkup(play)
-    : "";
+  const notes = playPresentationOptions.showNotes ? getPlayPresentationCoachNotesMarkup(play) : "";
+  const coachNotesSection = notes && document.getElementById("playPresentationOverlay")?.classList.contains("pp-touch-layout")
+    ? `<details class="pp-coach-notes-fold"><summary>Coach notes</summary>${notes}</details>`
+    : notes;
 
   return `
     <div class="pp-layout pp-layout-coaches">
@@ -3190,6 +3313,7 @@ function renderPlayPresentation() {
   const sourceLabel = document.getElementById("playPresentationSource");
   const counter = document.getElementById("playPresentationCounter");
   const title = document.getElementById("playPresentationTitle");
+  overlay.classList.toggle("pp-single", playPresentationState.items.length === 1);
   const previous = document.getElementById("playPresentationPrev");
   const next = document.getElementById("playPresentationNext");
   if (sourceLabel) {
@@ -3280,10 +3404,12 @@ function isPlayPresentationInteractiveSwipeTarget(target) {
 }
 
 function handlePlayPresentationTouchStart(event) {
+  playPresentationSwipeStart = null;
   const overlay = document.getElementById("playPresentationOverlay");
   if (!overlay?.classList.contains("is-open")) return;
   if (playPresentationZoom.scale > 1.001) return;
-  if (event.touches?.length !== 1) return;
+  if (event.touches?.length !== 1 || playPresentationBusy(overlay) ||
+      !event.target.closest?.("#playPresentationBody")) return;
   if (isPlayPresentationInteractiveSwipeTarget(event.target)) return;
 
   const touch = event.touches[0];
@@ -3299,7 +3425,7 @@ function handlePlayPresentationTouchEnd(event) {
   playPresentationSwipeStart = null;
   if (playPresentationZoom.scale > 1.001) return;
   const overlay = document.getElementById("playPresentationOverlay");
-  if (!start || !overlay?.classList.contains("is-open")) return;
+  if (!start || event.touches?.length || !overlay?.classList.contains("is-open") || playPresentationBusy(overlay)) return;
   const touch = event.changedTouches?.[0];
   if (!touch) return;
 
@@ -3613,7 +3739,7 @@ function togglePlayPresentationSetup(trigger) {
   if (panel?.classList.contains("is-open")) {
     closePlayPresentationSetup();
   } else {
-    openPlayPresentationSetup(trigger);
+    openPlayPresentationSetup(playPresentationReturnControl(trigger));
   }
 }
 

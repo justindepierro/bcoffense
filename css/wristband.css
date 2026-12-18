@@ -5030,3 +5030,25 @@ body.shell-phone #wristband .wb-phone-editor-row .cell-write-in {
     }
   }
 }
+
+@media (pointer: coarse), (max-width: 760px) {
+  #wristband .wb-preview-fullscreen .wb-card-controls {
+    position: sticky;
+    top: 0;
+    background: var(--color-bg-body);
+    z-index: var(--z-dropdown);
+    padding-block: var(--space-xs);
+  }
+  #wristband .wb-preview-fullscreen .wb-zoom-controls .wb-fullscreen-btn {
+    flex: none;
+    min-width: var(--tap-min);
+    min-height: var(--tap-min);
+  }
+  #wristband .wb-preview-fullscreen #cardTabs :is(.wb-duplicate-card-btn, .wb-remove-card-btn) { display: none; }
+  #wristband .wb-preview-fullscreen #wbCardActions {
+    position: sticky;
+    right: 0;
+    background: var(--color-bg-body);
+    color: var(--color-text);
+  }
+}
