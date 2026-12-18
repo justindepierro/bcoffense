@@ -1529,7 +1529,7 @@ body[data-keyboard-open="true"] .disc-reply-sheet.visible {
     border-radius: 0;
   }
   .disc-moderation-head {
-    padding-top: max(var(--space-md), env(safe-area-inset-top, 0px));
+    padding-top: max(var(--space-md), var(--safe-area-top, env(safe-area-inset-top, 0px)));
   }
   .disc-mod-item {
     gap: var(--space-sm);

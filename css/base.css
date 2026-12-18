@@ -11,6 +11,13 @@
 }
 
 /* ============ CSS Custom Properties ============ */
+/* Resolve max() to pixels for the anchored menu's computed-style reader. */
+@property --safe-area-top {
+  syntax: "<length>";
+  inherits: true;
+  initial-value: 0px;
+}
+
 :root {
   /* ── Brand Palette ──
      #0A122A  Near-Black Navy   (darkest)
@@ -317,7 +324,8 @@
 
   /* Safe-area insets exposed as custom properties so JS can read them
      (e.g. the anchored-menu positioner). Fall back to 0px. */
-  --safe-area-top: env(safe-area-inset-top, 0px);
+  --system-inset-top: env(safe-area-inset-top, 0px);
+  --safe-area-top: var(--system-inset-top);
   --safe-area-right: env(safe-area-inset-right, 0px);
   --safe-area-bottom: env(safe-area-inset-bottom, 0px);
   --safe-area-left: env(safe-area-inset-left, 0px);
@@ -334,6 +342,14 @@
     var(--app-visual-viewport-height) - var(--app-layer-safe-top) -
       var(--app-layer-safe-bottom)
   );
+}
+
+/* The Home Screen iPad scroll-edge fade can extend well below the reported
+   inset. Reserve its full depth once, even when WebKit reports zero. */
+@media screen {
+  :root.shell-ipados.display-mode-standalone {
+    --safe-area-top: max(68px, var(--system-inset-top));
+  }
 }
 
 /* Base Styles */

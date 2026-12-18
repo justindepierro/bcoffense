@@ -746,7 +746,7 @@
   z-index: calc(var(--z-skip-link) + 4);
   display: grid;
   place-items: center;
-  padding: max(var(--space-md), env(safe-area-inset-top))
+  padding: max(var(--space-md), var(--safe-area-top, env(safe-area-inset-top, 0px)))
     max(var(--space-md), env(safe-area-inset-right))
     max(var(--space-md), env(safe-area-inset-bottom))
     max(var(--space-md), env(safe-area-inset-left));
@@ -830,7 +830,7 @@
   z-index: calc(var(--z-skip-link) + 4);
   display: grid;
   place-items: center;
-  padding: max(var(--space-md), env(safe-area-inset-top))
+  padding: max(var(--space-md), var(--safe-area-top, env(safe-area-inset-top, 0px)))
     max(var(--space-md), env(safe-area-inset-right))
     max(var(--space-md), env(safe-area-inset-bottom))
     max(var(--space-md), env(safe-area-inset-left));
@@ -1017,7 +1017,7 @@
 }
 
 .signals-play-overlay {
-  --signals-play-edge-top: max(var(--space-lg), env(safe-area-inset-top));
+  --signals-play-edge-top: max(var(--space-lg), var(--safe-area-top, env(safe-area-inset-top, 0px)));
   --signals-play-edge-right: max(var(--space-lg), env(safe-area-inset-right));
   --signals-play-edge-bottom: max(var(--space-lg), env(safe-area-inset-bottom));
   --signals-play-edge-left: max(var(--space-lg), env(safe-area-inset-left));
@@ -1327,7 +1327,7 @@
 
   body.shell-phone:not(.shell-ipados) .signals-clip-modal-overlay {
     align-items: stretch;
-    padding: max(8px, env(safe-area-inset-top))
+    padding: max(8px, var(--safe-area-top, env(safe-area-inset-top, 0px)))
       max(8px, env(safe-area-inset-right)) max(8px, env(safe-area-inset-bottom))
       max(8px, env(safe-area-inset-left));
   }
@@ -1344,7 +1344,7 @@
   }
 
   body.shell-phone:not(.shell-ipados) .signals-play-overlay {
-    --signals-play-edge-top: max(var(--space-sm), env(safe-area-inset-top));
+    --signals-play-edge-top: max(var(--space-sm), var(--safe-area-top, env(safe-area-inset-top, 0px)));
     --signals-play-edge-right: max(var(--space-sm), env(safe-area-inset-right));
     --signals-play-edge-bottom: max(var(--space-sm), env(safe-area-inset-bottom));
     --signals-play-edge-left: max(var(--space-sm), env(safe-area-inset-left));

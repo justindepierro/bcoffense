@@ -238,3 +238,50 @@ test("iPad card grid stays below the result count and tappable type filters", as
     ? /is-landscape-screen/ : /is-portrait-screen/);
   await assertSeparated();
 });
+
+test("iPad staff cards align five actions below media and tags", async ({ page }, info) => {
+  test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1" || !info.project.name.startsWith("ipad-"));
+  await login(page, { role: "admin" });
+  await dismissFirstUse(page);
+  await goToTab(page, "playbook");
+  await page.evaluate(() => {
+    // Exercise all five controls even without a live team publishing grant.
+    canPublishTeamStream = () => true;
+    window.playImages.storedDisplaySignatureForPlay = () => "sample";
+    const week = getGameWeek();
+    getGameWeek = () => ({ ...week, opponentName: "Visitor" });
+    plays = ["Levels", "Counter", "Screen"].map((play, index) => ({
+      id: "tablet-" + index, mediaId: "play:tablet-" + index, type: "Drop",
+      formation: "Lex", personnel: "11", play,
+      formationFamily: ["Doubles (2x2)", "", "Multiple receivers to the field"][index],
+      playFamily: index === 1 ? "" : "Snag", playSubfamily: index === 1 ? "" : "5 Out",
+    }));
+    invalidateFilterCache();
+    populateFilters();
+    filterPlays();
+  });
+  const cards = page.locator("#pbCards .pb-card");
+  await expect(cards.first().locator(".pb-group-chip")).toHaveCount(3);
+  await expect(cards.first().locator(".pb-card-action")).toHaveCount(5);
+  for (const [width, height] of [[1180, 820], [810, 1080], [1024, 768], [1366, 1024]]) {
+    await page.setViewportSize({ width, height });
+    await expect.poll(() => cards.evaluateAll((items) => {
+      const footers = new Map();
+      return items.every((card) => {
+        const rect = card.getBoundingClientRect();
+        const buttons = Array.from(card.querySelectorAll(".pb-card-action"));
+        const top = buttons[0].getBoundingClientRect().top;
+        if (footers.has(rect.top) && Math.abs(footers.get(rect.top) - top) > 1) return false;
+        footers.set(rect.top, top);
+        return card.scrollWidth <= card.clientWidth + 1 && buttons.every((button) => {
+          const box = button.getBoundingClientRect();
+          return box.top === top && box.width >= 44 && box.height >= 44 &&
+            box.bottom <= rect.bottom && button.scrollWidth <= button.clientWidth + 1;
+        });
+      });
+    }), { message: "single aligned action row at " + width }).toBe(true);
+    if (width === 1180) {
+      expect((await cards.first().boundingBox()).height).toBeLessThan(200);
+    }
+  }
+});

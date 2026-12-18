@@ -6820,7 +6820,7 @@ body.shell-tablet.is-mobile-screen:not([data-auth-role="player"])
 }
 @media (max-height: 480px) {
   #scriptDisplayOverlay {
-    padding: max(8px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right))
+    padding: max(8px, var(--safe-area-top, env(safe-area-inset-top, 0px))) max(12px, env(safe-area-inset-right))
       max(8px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
   }
 

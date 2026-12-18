@@ -3237,7 +3237,7 @@ body.shell-tablet .pb-drawer-close {
   }
 
   #pbPrintPanel.app-layer-safe-area {
-    padding-top: max(var(--space-md), env(safe-area-inset-top));
+    padding-top: max(var(--space-md), var(--safe-area-top, env(safe-area-inset-top, 0px)));
     padding-right: max(var(--space-md), env(safe-area-inset-right));
     padding-bottom: max(var(--space-md), env(safe-area-inset-bottom));
     padding-left: max(var(--space-md), env(safe-area-inset-left));
@@ -4429,7 +4429,7 @@ body.shell-tablet #playbook .pb-card-actions {
 }
 
 #playEditorOverlay[data-layer-keyboard] {
-  padding-block: max(var(--space-xs), env(safe-area-inset-top)) var(--space-xs);
+  padding-block: max(var(--space-xs), var(--safe-area-top, env(safe-area-inset-top, 0px))) var(--space-xs);
 }
 
 #playEditorOverlay[data-layer-keyboard] .pb-editor-header {
@@ -6112,7 +6112,7 @@ body.shell-tablet #playbook .pb-card-actions {
       #playbookTouchOverlay,
       #playbookDataHealthOverlay
     ).app-layer-safe-area {
-    padding-top: max(var(--space-md), env(safe-area-inset-top));
+    padding-top: max(var(--space-md), var(--safe-area-top, env(safe-area-inset-top, 0px)));
     padding-right: max(var(--space-md), env(safe-area-inset-right));
     padding-bottom: max(var(--space-md), env(safe-area-inset-bottom));
     padding-left: max(var(--space-md), env(safe-area-inset-left));
@@ -7530,7 +7530,7 @@ body.shell-tablet #playbook .pb-card-actions {
       #playbookConstraintOverlay,
       #playbookIdentityOverlay
     ).app-layer-safe-area {
-    padding-top: max(var(--space-md), env(safe-area-inset-top));
+    padding-top: max(var(--space-md), var(--safe-area-top, env(safe-area-inset-top, 0px)));
     padding-right: max(var(--space-md), env(safe-area-inset-right));
     padding-bottom: max(var(--space-md), env(safe-area-inset-bottom));
     padding-left: max(var(--space-md), env(safe-area-inset-left));
@@ -9608,5 +9608,112 @@ body.shell-phone:has(#playbook.pb-filter-open) :is(.quick-tools, .mobile-primary
 @media print {
   .pb-group-chips {
     display: none;
+  }
+}
+
+/* Tablet staff cards share the media line with status badges. Let unusually
+   long calls and extra media wrap without pushing actions off the card. */
+@media screen {
+  body.shell-tablet.is-staff-mobile-shell #playbook #pbCards {
+    gap: 10px;
+
+    .pb-card {
+      container-type: inline-size;
+      display: flex;
+      flex-wrap: wrap;
+      align-content: stretch;
+      align-items: center;
+      padding: 8px;
+      column-gap: 6px;
+    }
+
+    .pb-card-play {
+      align-self: flex-start;
+      flex: 0 0 calc(100% + 16px);
+      margin: -9px -8px 4px;
+      padding: 6px 10px;
+      font-size: 15px;
+    }
+
+    .pb-card-icons,
+    .pb-card-study-row,
+    .pb-card-pills,
+    .pb-group-chips {
+      margin: 0;
+      min-width: 0;
+      max-width: 100%;
+      align-items: center;
+      gap: 4px;
+    }
+
+    .pb-card-icons > * {
+      margin: 0;
+    }
+
+    .pb-card-study-row {
+      margin-left: auto;
+    }
+
+    .pb-card-study-badge,
+    .pb-card-pill {
+      padding: 3px 6px;
+    }
+
+    .pb-group-chips {
+      flex-basis: 100%;
+    }
+
+    .pb-group-chip {
+      padding: 2px 7px;
+      border-block: 6px solid transparent;
+      background-clip: padding-box;
+      border-radius: 15px / 22px;
+    }
+
+    .pb-card-actions--staff {
+      align-self: flex-end;
+      flex: 0 0 100%;
+      grid-template-columns: repeat(auto-fit, minmax(56px, 1fr));
+      gap: 4px;
+      border: 0;
+      margin: 4px 0 0;
+      padding: 0;
+    }
+
+    .pb-card-action {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 4px;
+      padding: 3px 1px;
+      font-size: 12px;
+      line-height: 1.15;
+      min-height: var(--tap-min);
+      overflow-wrap: anywhere;
+    }
+
+    .pb-card-action .communication-icon {
+      flex: none;
+      width: 14px;
+      height: 14px;
+    }
+
+    .pb-card-actions--staff:has(> :nth-child(6)) {
+      grid-template-columns: repeat(6, minmax(0, 1fr));
+    }
+
+    .pb-card-actions--staff:has(> :nth-child(6)) .pb-card-action {
+      flex-direction: column;
+      font-size: 11px;
+      gap: 2px;
+    }
+
+    @container (max-width: 455px) {
+      .pb-card-action {
+        flex-direction: column;
+        gap: 2px;
+        font-size: 11px;
+      }
+    }
   }
 }

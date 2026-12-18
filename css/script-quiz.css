@@ -3621,7 +3621,7 @@
   z-index: var(--z-modal);
   display: grid;
   place-items: center;
-  padding: max(18px, env(safe-area-inset-top))
+  padding: max(18px, var(--safe-area-top, env(safe-area-inset-top, 0px)))
     max(18px, env(safe-area-inset-right)) max(18px, env(safe-area-inset-bottom))
     max(18px, env(safe-area-inset-left));
   background: color-mix(in srgb, var(--color-primary-dark) 68%, transparent);
@@ -5827,7 +5827,7 @@ body.is-mobile-screen #coachQuizSetupPage .coach-quiz-position-btn {
 @media (max-width: 480px) {
   .aqz-overlay {
     align-items: stretch;
-    padding: max(10px, env(safe-area-inset-top))
+    padding: max(10px, var(--safe-area-top, env(safe-area-inset-top, 0px)))
       max(10px, env(safe-area-inset-right))
       max(10px, env(safe-area-inset-bottom))
       max(10px, env(safe-area-inset-left));
@@ -5882,7 +5882,7 @@ body.is-mobile-screen #coachQuizSetupPage .coach-quiz-position-btn {
 
   .script-quiz-overlay {
     align-items: stretch;
-    padding: max(10px, env(safe-area-inset-top))
+    padding: max(10px, var(--safe-area-top, env(safe-area-inset-top, 0px)))
       max(10px, env(safe-area-inset-right))
       max(10px, env(safe-area-inset-bottom))
       max(10px, env(safe-area-inset-left));
@@ -6178,7 +6178,7 @@ body.is-mobile-screen #coachQuizSetupPage .coach-quiz-position-btn {
 
   .player-quiz-hub-overlay {
     align-items: stretch;
-    padding: max(10px, env(safe-area-inset-top))
+    padding: max(10px, var(--safe-area-top, env(safe-area-inset-top, 0px)))
       max(10px, env(safe-area-inset-right))
       max(10px, env(safe-area-inset-bottom))
       max(10px, env(safe-area-inset-left));
@@ -6423,7 +6423,7 @@ body.is-mobile-screen #coachQuizSetupPage .coach-quiz-position-btn {
 
   .player-leaderboard-profile-overlay {
     align-items: stretch;
-    padding: max(10px, env(safe-area-inset-top))
+    padding: max(10px, var(--safe-area-top, env(safe-area-inset-top, 0px)))
       max(10px, env(safe-area-inset-right))
       max(10px, env(safe-area-inset-bottom))
       max(10px, env(safe-area-inset-left));

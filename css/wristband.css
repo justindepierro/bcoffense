@@ -2842,7 +2842,7 @@ body.shell-tablet.is-mobile-screen.is-staff-mobile-shell:not([data-auth-role="pl
   align-items: flex-start;
 }
 .wb-quicksearch-overlay.app-layer-safe-area {
-  padding-top: max(clamp(var(--space-md), 12vh, calc(var(--space-xl) * 2)), env(safe-area-inset-top));
+  padding-top: max(clamp(var(--space-md), 12vh, calc(var(--space-xl) * 2)), var(--safe-area-top, env(safe-area-inset-top, 0px)));
 }
 .wb-quicksearch-overlay.visible {
   display: flex;

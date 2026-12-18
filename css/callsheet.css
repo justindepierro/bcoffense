@@ -6158,7 +6158,7 @@ body[data-active-tab="callsheet"] .gp-drawer-tab.gp-drawer-toggle-active {
       .cs-print-modal-overlay,
       .cs-print-preview-overlay
     ).app-layer-safe-area {
-    padding-top: max(var(--space-md), env(safe-area-inset-top));
+    padding-top: max(var(--space-md), var(--safe-area-top, env(safe-area-inset-top, 0px)));
     padding-right: max(var(--space-md), env(safe-area-inset-right));
     padding-bottom: max(var(--space-md), env(safe-area-inset-bottom));
     padding-left: max(var(--space-md), env(safe-area-inset-left));

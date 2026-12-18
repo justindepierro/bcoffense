@@ -162,7 +162,7 @@ test.describe("Home Screen app", () => {
 
       const { width, height } = page.viewportSize();
       const setInset = (px) => page.evaluate((value) => {
-        document.documentElement.style.setProperty("--safe-area-top", value + "px");
+        document.documentElement.style.setProperty("--system-inset-top", value + "px");
       }, px);
       const checkTop = async (selector, inset) => {
         const control = page.locator(selector);
@@ -173,6 +173,8 @@ test.describe("Home Screen app", () => {
         })).toBeGreaterThanOrEqual(inset);
       };
 
+      const ipad = info.project.name.startsWith("ipad-");
+      const edge = ipad ? 68 : 32;
       await setInset(32);
       const tabs = await page.evaluate(() =>
         [...document.querySelectorAll(".panel[role=tabpanel]")].map((el) => el.id).filter((id) => canAccessTab(id)),
@@ -181,9 +183,9 @@ test.describe("Home Screen app", () => {
       for (const tab of tabs) {
         await page.evaluate((id) => showTab(id), tab);
         await expect(page.locator("body")).toHaveAttribute("data-active-tab", tab);
-        await checkTop(".app-header-brand", 32);
+        await checkTop(".app-header-brand", edge);
         if (await page.locator("#ipadRail").isVisible()) {
-          await checkTop("#ipadRail button:first-child", 32);
+          await checkTop("#ipadRail button:first-child", edge);
         }
       }
       await page.evaluate(() => {
@@ -198,16 +200,24 @@ test.describe("Home Screen app", () => {
       for (const [w, h] of [[width, height], [height, width]]) {
         await page.setViewportSize({ width: w, height: h });
         await expect(page.locator("body")).toHaveClass(w > h ? /is-landscape-screen/ : /is-portrait-screen/);
-        await checkTop("#playPresentationClose", 32);
+        await checkTop("#playPresentationClose", edge);
         await page.locator("#playPresentationMore").tap();
         await expect(page.locator("#playPresentationTools")).toBeInViewport();
         await page.keyboard.press("Escape");
       }
-      // With the system bar outside the viewport, don't reserve a second bar.
+      // The iPad fade persists even if WebKit reports zero.
       await setInset(0);
-      await expect.poll(() => page.locator(".pp-header").evaluate(
+      if (ipad) {
+        await checkTop("#playPresentationClose", 68);
+        await setInset(80);
+        await checkTop("#playPresentationClose", 80);
+      }
+      await setInset(0);
+      const padding = await page.locator(".pp-header").evaluate(
         (el) => parseFloat(getComputedStyle(el).paddingTop),
-      )).toBeLessThan(20);
+      );
+      if (ipad) expect(padding).toBe(68);
+      else expect(padding).toBeLessThan(20);
       await page.locator("#playPresentationClose").tap();
       await expect(page.locator("#playPresentationOverlay")).toBeHidden();
     });

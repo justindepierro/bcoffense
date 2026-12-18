@@ -174,14 +174,14 @@ body.app-layer-locked {
 }
 
 .app-layer-safe-area {
-  padding-top: max(var(--space-md), env(safe-area-inset-top));
+  padding-top: max(var(--space-md), var(--safe-area-top));
   padding-right: max(var(--space-md), env(safe-area-inset-right));
   padding-bottom: max(var(--space-md), env(safe-area-inset-bottom));
   padding-left: max(var(--space-md), env(safe-area-inset-left));
 }
 
 .custom-modal-overlay.app-layer-safe-area {
-  padding-top: max(clamp(16px, 4vh, 32px), env(safe-area-inset-top));
+  padding-top: max(clamp(16px, 4vh, 32px), var(--safe-area-top));
   padding-right: max(clamp(16px, 4vh, 32px), env(safe-area-inset-right));
   padding-bottom: max(clamp(16px, 4vh, 32px), env(safe-area-inset-bottom));
   padding-left: max(clamp(16px, 4vh, 32px), env(safe-area-inset-left));
@@ -214,7 +214,7 @@ body.app-layer-locked {
   .modal-overlay,
   .cell-popup-overlay {
     align-items: stretch;
-    padding: max(12px, env(safe-area-inset-top))
+    padding: max(12px, var(--safe-area-top))
       max(10px, env(safe-area-inset-right))
       max(12px, env(safe-area-inset-bottom))
       max(10px, env(safe-area-inset-left));
@@ -315,7 +315,7 @@ body.app-layer-locked {
 }
 .auth-login-overlay--tablet {
   align-items: center;
-  padding: max(18px, env(safe-area-inset-top))
+  padding: max(18px, var(--safe-area-top))
     max(16px, env(safe-area-inset-right))
     max(18px, env(safe-area-inset-bottom))
     max(16px, env(safe-area-inset-left));
@@ -351,7 +351,7 @@ body.app-layer-locked {
 .auth-login-overlay--mobile {
   align-items: stretch;
   min-height: calc(var(--app-vh, 1vh) * 100);
-  padding: max(16px, env(safe-area-inset-top))
+  padding: max(16px, var(--safe-area-top))
     max(12px, env(safe-area-inset-right))
     max(16px, env(safe-area-inset-bottom))
     max(12px, env(safe-area-inset-left));
@@ -877,7 +877,7 @@ body[data-auth-role="player"] .auth-user-badge {
     align-items: center;
     min-height: calc(var(--app-vh, 1vh) * 100);
     overflow-y: auto;
-    padding: max(14px, env(safe-area-inset-top))
+    padding: max(14px, var(--safe-area-top))
       max(12px, env(safe-area-inset-right))
       max(18px, env(safe-area-inset-bottom))
       max(12px, env(safe-area-inset-left));
@@ -904,7 +904,7 @@ body[data-auth-role="player"] .auth-user-badge {
 @media (max-width: 480px) {
   .auth-login-overlay {
     align-items: stretch;
-    padding: max(16px, env(safe-area-inset-top))
+    padding: max(16px, var(--safe-area-top))
       max(12px, env(safe-area-inset-right))
       max(16px, env(safe-area-inset-bottom))
       max(12px, env(safe-area-inset-left));
@@ -1286,7 +1286,7 @@ body.is-short-screen .auth-login-overlay--mobile .auth-login-player-shortcut,
   display: flex;
   align-items: flex-start;
   justify-content: center;
-  padding: max(18px, env(safe-area-inset-top))
+  padding: max(18px, var(--safe-area-top))
     max(14px, env(safe-area-inset-right)) max(18px, env(safe-area-inset-bottom))
     max(14px, env(safe-area-inset-left));
   background: var(--color-overlay);
@@ -1442,7 +1442,7 @@ body.is-short-screen .auth-login-overlay--mobile .auth-login-player-shortcut,
 @media (max-width: 640px) {
   .command-palette-overlay {
     align-items: stretch;
-    padding-top: max(8px, env(safe-area-inset-top));
+    padding-top: max(8px, var(--safe-area-top));
   }
 
   .command-palette {
@@ -2688,7 +2688,7 @@ body.is-short-screen .auth-login-overlay--mobile .auth-login-player-shortcut,
 @media (max-width: 600px) {
   .pc-viewer-overlay {
     align-items: stretch;
-    padding: max(8px, env(safe-area-inset-top)) max(8px, env(safe-area-inset-right))
+    padding: max(8px, var(--safe-area-top)) max(8px, env(safe-area-inset-right))
       max(8px, env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left));
   }
 
@@ -2865,7 +2865,7 @@ body.is-short-screen .auth-login-overlay--mobile .auth-login-player-shortcut,
 @media (max-width: 600px) {
   .ptv-overlay {
     align-items: stretch;
-    padding: max(8px, env(safe-area-inset-top)) max(8px, env(safe-area-inset-right))
+    padding: max(8px, var(--safe-area-top)) max(8px, env(safe-area-inset-right))
       max(8px, env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left));
   }
 
@@ -7663,7 +7663,7 @@ body > .header-overflow-menu {
   }
   .notif-drawer-head {
     align-items: flex-start;
-    padding-top: max(var(--space-md), env(safe-area-inset-top, 0px));
+    padding-top: max(var(--space-md), var(--safe-area-top));
   }
   .notif-drawer-head-actions {
     gap: 4px;
@@ -8054,7 +8054,7 @@ body > .header-overflow-menu {
     width: 100vw;
   }
   .pport-head {
-    padding-top: max(var(--space-md), env(safe-area-inset-top, 0px));
+    padding-top: max(var(--space-md), var(--safe-area-top));
   }
   .pport-filter-bar {
     overflow-x: auto;

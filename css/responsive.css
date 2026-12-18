@@ -2295,3 +2295,34 @@ body.shell-phone .staged-restore-modal .custom-modal-btn {
 body.shell-phone .staged-restore-modal .custom-modal-cancel {
   flex: 0 1 auto;
 }
+
+/* Give the system edge a single opaque surface across the rail and header.
+   Keep the season beside the title to recover a line of usable height. */
+@media screen {
+  body.shell-ipados.display-mode-standalone .app-header {
+    background: var(--color-primary-dark);
+    padding-top: var(--safe-area-top);
+    padding-bottom: 6px;
+  }
+
+  body.shell-ipados.display-mode-standalone .ipad-rail::before {
+    content: "";
+    position: fixed;
+    inset: 0 auto auto 0;
+    width: 78px;
+    height: var(--safe-area-top);
+    background: var(--color-primary-dark);
+    pointer-events: none;
+  }
+
+  body.shell-ipados.display-mode-standalone.is-staff-mobile-shell .app-title-group {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: baseline;
+    column-gap: 10px;
+  }
+
+  body.shell-ipados.display-mode-standalone.is-staff-mobile-shell #teamSubtitle {
+    grid-column: 1 / -1;
+  }
+}

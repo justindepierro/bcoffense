@@ -112,7 +112,7 @@
 
 @media (max-width: 600px) {
   .team-event-rsvp-overlay.app-layer-safe-area {
-    padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px)
+    padding: var(--safe-area-top, env(safe-area-inset-top, 0px)) env(safe-area-inset-right, 0px)
       env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
   }
 }
