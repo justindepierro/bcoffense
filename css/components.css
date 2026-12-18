@@ -4215,34 +4215,46 @@ kbd {
 }
 
 .staged-restore-modal { max-width: 720px; }
-.staged-restore-flow,
-.staged-restore-metrics {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: var(--space-xs);
+.staged-restore-date { font-size: var(--font-size-sm); color: var(--color-text-secondary); }
+.staged-restore-explanation { color: var(--color-text); }
+.staged-restore-direction {
+  margin: 12px 0 4px;
+  font-size: var(--font-size-sm);
+  color: var(--color-text-secondary);
 }
-.staged-restore-flow {
-  padding: var(--space-xs);
+.staged-restore-metrics {
+  padding: 0;
+  margin: 0;
+  list-style: none;
   border: 1px solid var(--color-border-light);
   border-radius: var(--radius-md);
-  background: var(--color-bg-light);
-  color: var(--color-text-secondary);
-  font-size: var(--font-size-xs);
-  font-weight: 800;
-  text-align: center;
+  overflow: hidden;
 }
 .staged-restore-metric {
   display: grid;
-  gap: 2px;
-  padding: var(--space-sm);
-  border: 1px solid var(--color-border-light);
-  border-radius: var(--radius-md);
-  background: var(--color-bg-light);
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  gap: 0 6px;
+  padding: 8px 12px;
+  font-size: var(--font-size-sm);
+  line-height: 1.35;
+  color: var(--color-text);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
 }
-.staged-restore-metric span,
-.staged-restore-metric small,
-.staged-restore-muted { color: var(--color-text-secondary); font-size: var(--font-size-xs); }
-.staged-restore-metric strong { color: var(--color-text); font-size: var(--font-size-md); }
+.staged-restore-metric + .staged-restore-metric { border-top: 1px solid var(--color-border-light); }
+.staged-restore-delta {
+  grid-column: 1 / -1;
+  text-align: right;
+  font-size: var(--font-size-xs);
+  font-weight: 700;
+  color: var(--color-text-secondary);
+}
+.staged-restore-metric.is-reduced {
+  background: var(--color-status-warn-bg);
+  color: var(--color-status-warn-text);
+}
+.staged-restore-metric.is-reduced .staged-restore-delta { color: inherit; }
 .staged-restore-changes,
 .staged-restore-result,
 .staged-restore-note,
@@ -4281,8 +4293,6 @@ kbd {
     flex-direction: column;
     gap: var(--space-xs);
   }
-  .staged-restore-flow,
-  .staged-restore-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
 .btn-inline-offset {

@@ -184,8 +184,15 @@ test("staff can search deep in the list, present by name and resume page two", a
   await expect(card).toHaveClass(/selected/);
   await expect(card).toHaveAttribute("aria-pressed", "true");
   const title = card.locator(".pb-card-play");
-  const y = await page.evaluate(() => window.scrollY);
-  await title.tap();
+  // Locator.tap can center the moving title before touchstart, shifting
+  // scrollY by 46px before the presenter has even received the tap.
+  await expect(title).toBeInViewport();
+  const point = await title.evaluate(el => {
+    const rect = el.getBoundingClientRect();
+    return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2, scroll: window.scrollY };
+  });
+  const y = point.scroll;
+  await page.touchscreen.tap(point.x, point.y);
   await expect(page.locator("#playPresentationOverlay")).toBeVisible();
   await page.locator("#playPresentationClose").tap();
   await expect(title).toBeFocused();

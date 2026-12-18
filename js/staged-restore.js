@@ -101,11 +101,11 @@
 
   function workspaceMetrics(workspace) {
     return [
-      { label: "Playbook", local: countCollection(workspace, STORAGE_KEYS.PLAYBOOK), unit: "plays" },
-      { label: "Practice scripts", local: countCollection(workspace, STORAGE_KEYS.SAVED_SCRIPTS), unit: "scripts" },
-      { label: "Call sheet", local: countCallSheetPlays(workspace), unit: "plays" },
-      { label: "Game plans", local: countCollection(workspace, STORAGE_KEYS.GAME_PLAN_BOARDS) + countCollection(workspace, STORAGE_KEYS.GAME_PLAN_SNAPSHOTS), unit: "plans" },
-      { label: "Signals", local: countCollection(workspace, STORAGE_KEYS.SIGNALS), unit: "records" },
+      { label: "Playbook plays", local: countCollection(workspace, STORAGE_KEYS.PLAYBOOK) },
+      { label: "Practice scripts", local: countCollection(workspace, STORAGE_KEYS.SAVED_SCRIPTS) },
+      { label: "Call sheet plays", local: countCallSheetPlays(workspace) },
+      { label: "Game plans", local: countCollection(workspace, STORAGE_KEYS.GAME_PLAN_BOARDS) + countCollection(workspace, STORAGE_KEYS.GAME_PLAN_SNAPSHOTS) },
+      { label: "Signals", local: countCollection(workspace, STORAGE_KEYS.SIGNALS) },
     ];
   }
 
@@ -145,7 +145,8 @@
       if (localValue === incomingValue) return;
       changes.push({
         key,
-        label: labels[key] || key,
+        label: labels[key] || key.replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+          .replace(/_/g, " ").replace(/^./, letter => letter.toUpperCase()),
         action: !hasLocal && hasIncoming ? "Added" : hasLocal && !hasIncoming ? "Removed" : "Updated",
       });
     });
@@ -343,10 +344,15 @@
     const incomingMetrics = workspaceMetrics(incoming);
     const metrics = localMetrics.map((metric, index) => {
       const remoteMetric = incomingMetrics[index];
-      return `<div class="staged-restore-metric"><span>${escapeHtml(metric.label)}</span><strong>${metric.local} → ${remoteMetric.local}</strong><small>${escapeHtml(metric.unit)}</small></div>`;
+      const delta = remoteMetric.local - metric.local;
+      const difference = delta === 0 ? "" : `<span class="staged-restore-delta">${Math.abs(delta)} ${delta < 0 ? "fewer" : "more"}</span>`;
+      return `<li class="staged-restore-metric${delta < 0 ? " is-reduced" : ""}">
+        <span>${escapeHtml(metric.label)}</span>
+        <strong>${metric.local} → ${remoteMetric.local}</strong>
+        ${difference}
+      </li>`;
     }).join("");
-    const visibleChanges = changes.slice(0, 8).map((change) => `<li><strong>${escapeHtml(change.action)}</strong> ${escapeHtml(change.label)}</li>`).join("");
-    const moreChanges = changes.length > 8 ? `<p class="staged-restore-muted">Plus ${changes.length - 8} additional team-safe field${changes.length - 8 === 1 ? "" : "s"}.</p>` : "";
+    const visibleChanges = changes.map((change) => `<li><strong>${escapeHtml(change.action)}</strong> ${escapeHtml(change.label)}</li>`).join("");
     const importedAt = remote?.summary?.exportDate || remote?.backup?.exportDate || snapshot?.createdAt || "";
 
     let body = "";
@@ -380,16 +386,15 @@
         <button type="button" class="btn custom-modal-btn custom-modal-cancel" data-action="closeStagedRestoreModal" ${applying ? "disabled" : ""}>Close</button>`;
     } else {
       body = `
-        <div class="staged-restore-flow">
-          <span>1. Review</span><span>2. Snapshot this device</span><span>3. Restore team data</span><span>4. Undo if needed</span>
-        </div>
-        <p>This cloud workspace was saved ${escapeHtml(formatDate(importedAt))}. Before applying it, BCOffense will save this device’s canonical team workspace locally for 30 days.</p>
-        <div class="staged-restore-metrics">${metrics}</div>
+        <p class="staged-restore-date">Cloud copy saved ${escapeHtml(formatDate(importedAt))}</p>
+        <p class="staged-restore-explanation">Restoring replaces team data on this device. We’ll save a local snapshot first so you can undo the restore for up to 30 days.</p>
+        <h3 class="staged-restore-direction">On this device → After restore</h3>
+        <ul class="staged-restore-metrics">${metrics}</ul>
         <section class="staged-restore-changes">
-          <strong>${changes.length ? `${changes.length} team-safe change${changes.length === 1 ? "" : "s"} detected` : "No team-safe differences detected"}</strong>
-          ${changes.length ? `<ul>${visibleChanges}</ul>${moreChanges}` : "<p class=\"staged-restore-muted\">The cloud copy matches this device’s canonical team data.</p>"}
+          <strong>${changes.length ? `${changes.length} team field${changes.length === 1 ? "" : "s"} would change` : "No team data would change"}</strong>
+          ${changes.length ? `<ul>${visibleChanges}</ul>` : ""}
         </section>
-        <p class="staged-restore-note">Only server-approved team fields can change. Diagrams and videos remain separately versioned in Cloudflare; browser-only state stays on this device.</p>`;
+        <p class="staged-restore-note">Counts can stay the same even when individual items change. Diagrams, videos and device preferences are separate from this restore.</p>`;
       actions = `
         <button type="button" class="btn custom-modal-btn custom-modal-cancel" data-action="closeStagedRestoreModal" ${applying ? "disabled" : ""}>Cancel</button>
         <button type="button" class="btn btn-primary custom-modal-btn" data-action="confirmStagedRestore" ${applying ? "disabled" : ""}>${applying ? "Saving safety snapshot…" : "Save Snapshot & Restore"}</button>`;

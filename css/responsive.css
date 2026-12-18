@@ -2244,3 +2244,50 @@ body.shell-phone.is-mobile-screen .custom-modal-overlay.visible ~ .toast.toast-p
   top: calc(var(--safe-area-top, 0px) + 12px);
   bottom: auto;
 }
+
+/* The queue remains active while the recovery dialog owns the screen. */
+body.shell-phone:has(#stagedRestoreOverlay.visible) .workspace-sync-dock {
+  visibility: hidden;
+}
+
+@media (max-width: 560px) {
+  body.shell-phone .toast.toast-persistent:has(.btn) {
+    padding: 12px 46px 12px 14px;
+    text-align: left;
+    line-height: 1.4;
+  }
+  body.shell-phone .toast.toast-persistent > .btn {
+    display: block;
+    width: 100%;
+    margin: 8px 0 0;
+    font-size: var(--font-size-sm);
+    white-space: normal;
+  }
+}
+
+body.shell-phone #stagedRestoreOverlay {
+  padding: 12px;
+}
+body.shell-phone .staged-restore-modal .custom-modal-header {
+  padding: 12px 14px 6px;
+}
+body.shell-phone .staged-restore-modal .custom-modal-title {
+  font-size: var(--font-size-base);
+}
+body.shell-phone .staged-restore-modal .custom-modal-body {
+  padding: 6px 14px 12px;
+  font-size: var(--font-size-sm);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+body.shell-phone .staged-restore-modal .custom-modal-actions {
+  padding: 10px 14px max(10px, var(--safe-area-bottom));
+}
+body.shell-phone .staged-restore-modal .custom-modal-btn {
+  min-height: 44px;
+  min-width: 0;
+  white-space: normal;
+}
+body.shell-phone .staged-restore-modal .custom-modal-cancel {
+  flex: 0 1 auto;
+}

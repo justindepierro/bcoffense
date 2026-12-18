@@ -210,7 +210,7 @@ test("Cloud recovery preview traps focus and can return or undo without leaving 
   const preview = page.getByRole("dialog", { name: "Review team workspace recovery", exact: true });
   const cancel = preview.getByRole("button", { name: "Cancel", exact: true });
   const apply = preview.getByRole("button", { name: "Save Snapshot & Restore", exact: true });
-  await expect(preview).toContainText(/team-safe changes? detected/);
+  await expect(preview).toContainText(/team fields? would change/);
   await expect(preview).toContainText("1 → 1");
   await expect(cancel).toBeFocused();
   await page.keyboard.press("Shift+Tab");

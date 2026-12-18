@@ -117,3 +117,55 @@ test("authorized staff can view quiz and award activity in the notification draw
   await expect(page.locator("#notifList")).toContainText("Quiz completed");
   await expect(page.locator("#notifList .notif-unread-dot")).toHaveCount(0);
 });
+
+test("phone recovery exposes lower counts before restore and keeps controls reachable", async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 360, height: 640 });
+  await page.evaluate(async () => {
+    const rows = count => Array.from({ length: count }, (_, i) => ({ id: String(i), play: "Play " + i }));
+    await storageManager.setPlaybook(rows(177), { skipCloudAutoPush: true });
+    storageManager.set(STORAGE_KEYS.CALL_SHEET, { run: { left: rows(278), right: [] } });
+    const backup = { app: "BCOffense", version: 3, exportDate: "2026-12-01T19:00:00Z",
+      playbook: JSON.stringify(rows(181)), callSheet: JSON.stringify({ run: { left: rows(170), right: [] } }),
+      savedWristbands: JSON.stringify([{ id: 1, title: "Friday" }]) };
+    showToast("Newer team workspace found. This device has unsynced coach work, so BCOffense kept it safe. Review options before replacing anything.", {
+      type: "warning", persistent: true, dismissOnAction: false, actionLabel: "Review options",
+      action: () => openStagedRestorePreview({ backup }),
+    });
+  });
+  const warning = page.locator(".toast-persistent");
+  const review = warning.getByText("Review options");
+  await expect(review).toHaveCSS("display", "block");
+  await review.click();
+  const dialog = page.locator("#stagedRestoreOverlay");
+  await expect(dialog).toBeVisible();
+  await expect(dialog).toContainText("177 → 181");
+  await expect(dialog).toContainText("4 more");
+  await expect(dialog.locator(".is-reduced")).toContainText("278 → 170");
+  await expect(dialog.locator(".is-reduced")).toContainText("108 fewer");
+  await expect(dialog).toContainText("Saved Wristbands");
+  await expect(page.locator("#workspaceSyncDock")).toBeHidden();
+  await page.screenshot({ path: testInfo.outputPath("phone-recovery.png"), animations: "disabled", scale: "css" });
+  const cancel = dialog.getByRole("button", { name: "Cancel" });
+  const restore = dialog.getByRole("button", { name: "Save Snapshot & Restore" });
+  for (const [width, height] of [[360, 640], [320, 568], [640, 360], [440, 956]]) {
+    await page.setViewportSize({ width, height });
+    await expect.poll(() => dialog.evaluate(el => {
+      const body = el.querySelector(".custom-modal-body");
+      const row = el.querySelector(".is-reduced").getBoundingClientRect();
+      return body.scrollWidth <= body.clientWidth && (innerHeight < 500 ||
+        row.bottom <= body.getBoundingClientRect().bottom);
+    })).toBe(true);
+    for (const button of [cancel, restore]) {
+      await expect.poll(() => button.evaluate(el => {
+        const box = el.getBoundingClientRect();
+        return box.height >= 44 && box.top >= 0 && box.bottom <= innerHeight &&
+          box.left >= 0 && box.right <= innerWidth && el.scrollWidth <= el.clientWidth &&
+          el.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2));
+      })).toBe(true);
+      await button.click({ trial: true });
+    }
+  }
+  await cancel.click();
+  await expect(dialog).toBeHidden();
+  expect(await page.evaluate(async () => (await storageManager.getPlaybook()).length)).toBe(177);
+});

@@ -49,7 +49,17 @@ Use these IDs in changes and verification notes. Check a box when the behavior p
 - [x] PH-21 Benchmark 300 and 900 plays. Batch Game Plan rows if needed. Preserve bulk selection, search, counts and keyboard navigation across all matches.
 - [x] PH-22 Check repeated tab visits and offscreen diagram loading. Avoid redundant work while keeping edits, role changes, media permissions and offline copies current.
 
+### 7. Recovery on phones
+
+- [x] PH-23 Put Review options on a separate line and keep the sync status clear of recovery controls. Show counts before and after, mark lower totals in words and list every changed field.
+
 ### Verification log
+
+#### PH-23 • SW v2207
+
+Tested recovery with synthetic data on Chromium and iPhone WebKit at 320 × 568, 360 × 640, 640 × 360 and 440 × 956. A queued sync status previously covered Cancel. Both footer actions now have 44 px targets and pass hit testing. The comparison shows 177 → 181 playbook plays and 278 → 170 call sheet plays. Cancel keeps the 177 local plays. The desktop flow also covers restore, undo and keyboard focus.
+
+PH-09 follow-up. Chromium occasionally centered the play title before dispatching a simulated tap. The trace showed a 46 px change before touchstart and an exact return to the position at touchstart. The test now taps the visible title directly and retains the original scroll tolerance.
 
 #### Sync, recovery and practice performance • SW v2206
 
