@@ -9590,6 +9590,17 @@ body.shell-phone:has(#playbook.pb-filter-open) :is(.quick-tools, .mobile-primary
 .pb-group-chip[aria-pressed="true"]::before {
   content: "✓ ";
 }
+.pb-group-entry {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--space-xs);
+}
+.pb-group-entry input {
+  min-width: 0;
+}
+.pb-group-selected .pb-group-chip::after {
+  content: " ×";
+}
 .pb-group-choices {
   max-height: 9rem;
   overflow-y: auto;

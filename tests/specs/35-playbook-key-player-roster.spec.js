@@ -1197,7 +1197,8 @@ test("family hashtags toggle multiple memberships and filter staff rows and card
   await tag("Play Subfamily #Boundary").click();
   await tag("Play Subfamily #Fast").click();
   await expect(tag("Play Subfamily #Fast")).toHaveAttribute("aria-pressed", "false");
-  await editor.locator("#pe-playSubfamily").fill("Boundary, #Fast, #fast");
+  await editor.locator("#pe-add-playSubfamily").fill("Boundary, #Fast, #fast");
+  await tag("Add Play Subfamily tag").click();
   await expect(tag("Play Subfamily #Fast")).toHaveAttribute("aria-pressed", "true");
   expect(await page.evaluate(() => savePlayEditor())).toBe(true);
   expect(await page.evaluate(async () => (await storageManager.getPlaybook())[0])).toMatchObject({
@@ -1247,17 +1248,18 @@ test("formation types normalize aliases and suggest existing calls and tags sepa
   await editor.locator("#pe-formation").fill("Roket");
   await use("Rocket Right").click();
   await expect(editor.locator("#pe-formation")).toHaveValue("Rocket Right");
-  const type = editor.locator("#pe-formationFamily");
+  await editor.getByRole("button", { name: "Formation Type #Spread" }).click();
+  const type = editor.locator("#pe-add-formationFamily");
   await type.fill("Roket");
   await expect(use("Rocket Right")).toHaveCount(0);
   await type.fill("Trps");
   await use("Trips (3x1)").click();
-  await expect(type).toHaveValue("Trips (3x1)");
+  await expect(editor.locator("#pe-formationFamily")).toHaveValue("Trips (3x1)");
   await type.fill("Trips, 3 × 1, #doubles, 2X2");
-  const family = editor.locator("#pe-playFamily");
+  const family = editor.locator("#pe-add-playFamily");
   await family.fill("Run, Quik Gam");
   await use("Quick Game").click();
-  await expect(family).toHaveValue("Run, Quick Game");
+  await expect(editor.locator("#pe-playFamily")).toHaveValue("Run,Quick Game");
   await family.fill("Run, #quick  GAME, Quick Game, Trips");
   expect(await page.evaluate(() => savePlayEditor())).toBe(true);
   const result = await page.evaluate(async () => {
@@ -1273,4 +1275,41 @@ test("formation types normalize aliases and suggest existing calls and tags sepa
   expect(result.groups.filter((g) => g.targets.length)).toHaveLength(2);
   await page.locator("#searchPlay").fill("#3 × 1");
   await expect.poll(() => page.evaluate(() => filteredPlays.length)).toBe(2);
+});
+
+test("add multiple tags to one play one at a time and remove only one after reopening", async ({ page }) => {
+  test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Requires isolated local storage.");
+  await page.evaluate(async () => {
+    closePlayEditor();
+    plays = [{ id: "one", formation: "Ace", play: "Power" }];
+    await storageManager.setPlaybook(plays);
+    filteredPlays = plays.slice();
+    invalidateFilterCache();
+    openPlayEditor(0);
+  });
+  const editor = page.locator("#playEditorBody");
+  const family = editor.locator("#pe-add-playFamily");
+  await family.fill("Lid");
+  await editor.getByRole("button", { name: "Add Play Family tag" }).click();
+  await expect(family).toHaveValue("");
+  await family.fill("Trash");
+  await family.press("Enter");
+  await family.fill("#LID");
+  await family.press("Enter");
+  await expect(editor.locator(".pb-group-selected [data-group-key=playFamily]")).toHaveCount(2);
+  await editor.locator("#pe-add-playSubfamily").fill("Fast, Boundary");
+  await editor.locator("#pe-add-series").fill("Opener, Week 1");
+  await editor.getByRole("button", { name: "Formation Type #Trips (3x1)" }).click();
+  await editor.getByRole("button", { name: "Formation Type #Doubles (2x2)" }).click();
+  expect(await page.evaluate(() => savePlayEditor())).toBe(true);
+  expect(await page.evaluate(async () => (await storageManager.getPlaybook())[0])).toMatchObject({
+    playFamily: "Lid,Trash", playSubfamily: "Fast,Boundary", series: "Opener,Week 1", formationFamily: "Trips (3x1),Doubles (2x2)",
+  });
+  await page.evaluate(() => openPlayEditor(0));
+  await editor.getByRole("button", { name: "Play Family #Lid", exact: true }).click();
+  await family.fill("Screen");
+  expect(await page.evaluate(() => savePlayEditor())).toBe(true);
+  expect(await page.evaluate(async () => (await storageManager.getPlaybook())[0])).toMatchObject({
+    playFamily: "Trash,Screen", playSubfamily: "Fast,Boundary", series: "Opener,Week 1",
+  });
 });

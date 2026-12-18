@@ -538,7 +538,7 @@ function wirePlayNameSuggestions(input, vocabulary, multi = false) {
   if (!input || input.disabled) return;
   const suggestions = document.createElement("div");
   suggestions.className = "pb-group-chips pb-name-suggestions";
-  (input.closest("label") || input).after(suggestions);
+  (input.closest("label, .pb-group-entry") || input).after(suggestions);
   const list = input.getAttribute("list");
   input.addEventListener("input", () => {
     const query = input.id === "pe-formation" ? input.value.trim() :
@@ -562,11 +562,15 @@ function choosePlayNameSuggestion(arg) {
   const input = document.getElementById(id);
   if (!input || input.disabled) return;
   const name = arg.slice(id.length + 1);
-  const field = PLAY_GROUP_FIELDS.find(({ key }) => id === "pe-" + key);
+  const field = PLAY_GROUP_FIELDS.find(({ key }) => id === "pe-add-" + key);
   if (field) {
     const prefix = input.value.slice(0, input.value.lastIndexOf(",") + 1);
     input.value = playGroupNames(prefix + name, field.key).join(", ");
-  } else input.value = name;
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    input.closest(".pb-group-entry").querySelector("button").click();
+    return;
+  }
+  input.value = name;
   input.dispatchEvent(new Event("input", { bubbles: true }));
   input.focus({ preventScroll: true });
 }
@@ -579,48 +583,76 @@ function _playGroupChip(field, name, active, editing) {
     aria-pressed="${active}" aria-label="${escapeAttr(label)}" title="${escapeAttr(label)}">#${escapeHtml(name)}</button>`;
 }
 
-function _wirePlayEditorGroups(body) {
-  wirePlayNameSuggestions(body.querySelector("#pe-formation"), playNameVocabulary({ key: "formation" }));
-  for (const field of PLAY_GROUP_FIELDS) {
-    const input = body.querySelector(`#pe-${field.key}`);
-    if (!input || input.disabled) continue;
-    const choices = playNameVocabulary(field);
-    const known = [...choices.values()].sort((a, b) => a.localeCompare(b));
-    const chips = document.createElement("div");
-    chips.className = "pb-group-chips pb-group-choices";
-    chips.setAttribute("role", "group");
-    chips.setAttribute("aria-label", field.label + " tags");
-    input.after(chips);
-    wirePlayNameSuggestions(input, choices, true);
-    const refresh = () => {
-      const selected = playGroupNames(input.value, field.key, choices);
-      const active = new Set(selected.map((name) => name.toLowerCase()));
-      chips.innerHTML = selected.map((name) => _playGroupChip(field, name, true, true)).join("") +
-        known.filter((name) => !active.has(name.toLowerCase()))
-          .map((name) => _playGroupChip(field, name, false, true)).join("");
-      chips.scrollTop = 0;
-    };
-    input.addEventListener("input", refresh);
-    refresh();
-  }
+const _playEditorTagControls = new WeakMap();
+
+function addPlayEditorGroup(button) {
+  if (!_playEditorSaving) _playEditorTagControls.get(button.closest(".pb-editor-field"))?.add();
 }
 
 function togglePlayEditorGroup(button) {
-  const key = button.dataset.groupKey;
-  if (!PLAY_GROUP_FIELDS.some((field) => field.key === key)) return;
-  const input = document.getElementById(`pe-${key}`);
-  if (!input || input.disabled || _playEditorSaving) return;
-  const name = button.dataset.arg.slice(key.length + 1);
-  const names = playGroupNames(input.value, key);
-  const index = names.findIndex((part) => part.toLowerCase() === name.toLowerCase());
-  if (index < 0) names.push(name);
-  else names.splice(index, 1);
-  input.value = names.join(", ");
-  input.dispatchEvent(new Event("input", { bubbles: true }));
-  // Keep keyboard focus on the rebuilt chip without opening the phone keyboard.
-  const replacement = [...input.parentElement.querySelectorAll(".pb-group-choices button")].find((item) =>
-    item.dataset.arg.toLowerCase() === button.dataset.arg.toLowerCase());
-  (replacement || input).focus({ preventScroll: true });
+  if (!_playEditorSaving) _playEditorTagControls.get(button.closest(".pb-editor-field"))?.toggle(button);
+}
+
+function _wirePlayEditorGroups(body) {
+  wirePlayNameSuggestions(body.querySelector("#pe-formation"), playNameVocabulary({ key: "formation" }));
+  for (const field of PLAY_GROUP_FIELDS) {
+    const value = body.querySelector(`#pe-${field.key}`);
+    const input = body.querySelector(`#pe-add-${field.key}`);
+    if (!value || !input) continue;
+    const container = input.closest(".pb-editor-field");
+    const add = container.querySelector('[data-action="addPlayEditorGroup"]');
+    const selected = container.querySelector(".pb-group-selected");
+    const available = container.querySelector(".pb-group-choices");
+    const choices = playNameVocabulary(field);
+    const known = [...choices.values()].sort((a, b) => a.localeCompare(b));
+    let names = playGroupNames(value.value, field.key, choices);
+    wirePlayNameSuggestions(input, choices, true);
+
+    // Draft snapshots, Save and clip sharing all read the same complete value,
+    // including a final tag whose Add button hasn't been pressed yet.
+    const pending = () => playGroupNames(input.value, field.key, choices);
+    const sync = () => {
+      const extra = pending();
+      add.disabled = !extra.length;
+      value.value = playGroupNames([...names, ...extra].join(","), field.key, choices).join(",");
+    };
+    const render = () => {
+      const active = new Set(names.map((name) => name.toLowerCase()));
+      selected.innerHTML = names.map((name) => _playGroupChip(field, name, true, true)).join("");
+      available.innerHTML = known.filter((name) => !active.has(name.toLowerCase()))
+        .map((name) => _playGroupChip(field, name, false, true)).join("");
+    };
+    input.addEventListener("input", sync);
+    input.addEventListener("keydown", (event) => {
+      if (event.key !== "Enter" || event.isComposing) return;
+      event.preventDefault();
+      event.stopPropagation();
+      add.click();
+    });
+    _playEditorTagControls.set(container, {
+      add() {
+        if (input.disabled || add.disabled) return;
+        names = playGroupNames(value.value, field.key, choices);
+        input.value = "";
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+        render();
+        input.focus({ preventScroll: true });
+      },
+      toggle(button) {
+        if (input.disabled) return;
+        const name = button.dataset.arg.slice(field.key.length + 1);
+        const index = names.findIndex((part) => part.toLowerCase() === name.toLowerCase());
+        if (index < 0) names.push(name);
+        else names.splice(index, 1);
+        sync();
+        render();
+        const replacement = [...container.querySelectorAll(".pb-group-chip")].find((item) =>
+          item.dataset.arg === button.dataset.arg);
+        (replacement || input).focus({ preventScroll: true });
+      },
+    });
+    render();
+  }
 }
 
 const _EDITOR_SECTIONS = [
@@ -1266,14 +1298,14 @@ function _populateEditorForm(play, isNew, options = {}) {
   const keyPlayerTeamId = String(window.getCurrentAuthUser?.()?.teamId || "");
   _EDITOR_SECTIONS.forEach((section, sectionIndex) => {
     // Phones collapse these sections (CSS only; desktop ignores the state).
-    // Core stays open, and any section already holding data starts open.
+    // Keep Core, tags and any section with existing data open.
     const sectionOpen =
-      sectionIndex === 0 || section.fields.some((field) => play[field.key]);
+      sectionIndex === 0 || section.fields === PLAY_GROUP_FIELDS || section.fields.some((field) => play[field.key]);
     html += `<div class="pb-editor-section">`;
     html += `<div class="pb-editor-section-title pb-editor-section-toggle" data-action="toggleCollapsiblePanel" aria-expanded="${sectionOpen ? "true" : "false"}">${section.title}<span class="toggle-icon">${sectionOpen ? "▼" : "▶"}</span></div>`;
     html += `<div class="pb-editor-section-body${sectionOpen ? "" : " collapsed"}">`;
     if (section.fields === PLAY_GROUP_FIELDS) {
-      html += '<p class="pb-editor-hint">Tap tags to add or remove them. Type new names separated by commas. Use a broad Formation Type like Trips (3x1) or Doubles (2x2). Keep the call name in Formation.</p>';
+      html += '<p class="pb-editor-hint">Add as many tags as you need in each category. Tap an existing tag or type a name and press Add tag or Enter. Tap a selected tag to remove it. Use a broad Formation Type like Trips (3x1) or Doubles (2x2). Keep the call name in Formation.</p>';
     }
     if (section.title === "Key Players") {
       html += `<p class="pb-editor-hint">Choose each player from the roster and enter their play position. Existing unlinked names are preserved until changed.${editingVariant ? " Edit these fields on the base play." : ""}</p>`;
@@ -1286,9 +1318,17 @@ function _populateEditorForm(play, isNew, options = {}) {
       const inherited = editingVariant && !personnelVariantField && !Object.prototype.hasOwnProperty.call(selectedVariant.overrides || {}, field.key);
       const readOnly = editingVariant && !PLAY_PERSONNEL_VARIANT_OVERRIDE_FIELDS.includes(field.key);
       html += `<div class="pb-editor-field${wideClass}${inherited ? " is-inherited" : ""}">`;
-      html += `<label for="pe-${field.key}">${escapeHtml(personnelVariantField ? "Variant Personnel" : field.key === "personnel" ? "Primary Personnel" : field.label)}${inherited ? ' <span class="pb-editor-inherited">Inherited</span>' : ""}</label>`;
+      html += `<label for="pe-${section.fields === PLAY_GROUP_FIELDS && !readOnly ? "add-" : ""}${field.key}">${escapeHtml(personnelVariantField ? "Variant Personnel" : field.key === "personnel" ? "Primary Personnel" : field.label)}${inherited ? ' <span class="pb-editor-inherited">Inherited</span>' : ""}</label>`;
 
-      if (field.type === "roster") {
+      if (section.fields === PLAY_GROUP_FIELDS && !readOnly) {
+        html += `<input type="hidden" data-field="${field.key}" id="pe-${field.key}" value="${escapeAttr(val)}">
+          <div class="pb-group-chips pb-group-selected" role="group" aria-label="Selected ${field.label} tags"></div>
+          <div class="pb-group-entry">
+            <input type="text" id="pe-add-${field.key}" placeholder="New tag" autocomplete="off" enterkeyhint="done">
+            <button type="button" class="btn btn-secondary" data-action="addPlayEditorGroup" aria-label="Add ${field.label} tag" disabled>Add tag</button>
+          </div>
+          <div class="pb-group-chips pb-group-choices" role="group" aria-label="Available ${field.label} tags"></div>`;
+      } else if (field.type === "roster") {
         const rosterId = String(play[`keyPlayerRosterId${field.slot}`] || "");
         html += `<select id="pe-${field.key}" data-key-player-slot="${field.slot}" data-roster-team="${escapeAttr(keyPlayerTeamId)}" data-legacy-name="${escapeAttr(String(val))}" data-legacy-id="${escapeAttr(rosterId)}"${editingVariant ? " disabled" : ""}>${_pbKeyPlayerRosterOptions(play, field.slot, keyPlayerRoster)}</select>`;
       } else if (field.type === "select") {
@@ -1403,6 +1443,7 @@ function _populateEditorForm(play, isNew, options = {}) {
 function _wirePlayEditorFieldActions(body) {
   if (body.dataset.fieldActionsWired === "true") return;
   const editorFieldActions = {
+    addPlayEditorGroup,
     togglePlayEditorGroup,
     addPlayPersonnelVariant,
     renamePlayPersonnelVariant,

@@ -16,7 +16,7 @@ function getHelpDataForTab(tab) {
           items: [
             { key: "Search", desc: "Find plays fast without opening the filter drawer" },
             { key: "Filters", desc: "Open sort, tags, game-plan, and this-week filters" },
-            { key: "Family tags", desc: "Tap a #tag to filter by that exact formation type, family, subfamily or series. Tap again to remove it. Search #Lid #Fast for plays with both tags. Add multiple tags in the play editor under Families and Series. Use Formation for the call and Formation Type for groups like Trips (3x1)." },
+            { key: "Family tags", desc: "Tap a #tag to filter by that exact formation type, family, subfamily or series. Tap again to remove it. Search #Lid #Fast for plays with both tags. Under Families and Series, tap existing tags or press Add tag after each new name. Tap a selected tag to remove it. Use Formation for the call and Formation Type for groups like Trips (3x1)." },
             { key: "Analytics", desc: "Run data health, balance, situations, touches, complements, and identity reports" },
             { key: "Actions", desc: "On phones, use the Actions sheet for add, print, analytics, cleanup, and data tools" },
             { key: "Related Plays cleanup", desc: "Use Data → Cleanup Opposite & Same As to find or create links; select Only filtered plays in the cleanup tool to limit the review set" },
