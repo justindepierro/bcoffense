@@ -35,7 +35,7 @@ Use these IDs in changes and verification notes. Check a box when the behavior p
 - [x] PH-13 Home should have one opponent picker. Move archive and duplicate into week actions and prioritize pending work and current practice.
 - [x] PH-14 Shorten the empty Game Plan summary, link opponent selection and keep search, category navigation and assignment within reach.
 - [x] PH-15 Put signal selection and recording before the collapsible report. Move keyboard help and paused optimization off the main phone screen.
-- [ ] PH-16 Use touch guidance for Wristband, clarify the selected cell, simplify format selection and consolidate duplicate library controls.
+- [x] PH-16 Use touch guidance for Wristband, clarify the selected cell, simplify format selection and consolidate duplicate library controls.
 
 ### 5. Player clarity
 
@@ -50,6 +50,10 @@ Use these IDs in changes and verification notes. Check a box when the behavior p
 - [ ] PH-22 Check repeated tab visits and offscreen diagram loading. Avoid redundant work while keeping edits, role changes, media permissions and offline copies current.
 
 ### Verification log
+
+- PH-16 • SW v2198 • Wristband shows all three format choices at 320 × 568. Builder and Library share one switcher. Empty-card actions sit above the rows. Adding from Library reveals the new cell and preserves search. The editor keeps Apply and Cancel in reach, and batch selection marks checked rows.
+- Local checks passed 67 phone cases across Chromium and WebKit and 33 desktop Wristband cases. The phone print test now checks that adding another card to the print set retains the current preview until the preview selector changes. All six changed scripts and styles loaded offline. The session endpoint remained network-only. Physical phones remain unverified.
+- Local 360 × 640 Chromium with 300 plays, two runs per version and 11 timed additions per run. Single Add rendered the library once instead of twice. Median add plus layout stayed near 15 ms (v2197 14.8–15.1 ms, v2198 14.9–15.0 ms). The bulk test also verified one library render.
 
 - PH-13 through PH-15 • SW v2197 • Coach Home puts pending inbox items and the current practice first on narrow phones. The opponent selector stays in the week panel. Week actions expands to show duplicate, archive and archive history. Publishing coaches retain practice status and the shortcut. Archive views omit the live practice.
 - On portrait phones, Game Plan links to the Home picker, shows a play above navigation at 360 × 640, and offers Add for checked calls. Category jumps now scroll the page when the board has no internal scroll range. The pinned search shortcut goes back to the same filtered library. Closed filters skip building dropdown options.

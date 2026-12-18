@@ -2187,7 +2187,7 @@ body.shell-tablet .player-notify-btn {
 /* The document owns phone scrolling. An auto-overflow body would anchor
    sticky controls to the full document height instead of the viewport. */
 @media screen and (orientation: portrait) {
-  body.shell-phone.is-staff-mobile-shell:is([data-active-tab="playbook"], [data-active-tab="callsheet"], [data-active-tab="gameplan"]):not(.play-presentation-open, .app-layer-locked) {
+  body.shell-phone.is-staff-mobile-shell:is([data-active-tab="playbook"], [data-active-tab="callsheet"], [data-active-tab="gameplan"], [data-active-tab="wristband"]):not(.play-presentation-open, .app-layer-locked) {
     overflow-x: clip;
     overflow-y: visible;
 
@@ -2197,6 +2197,7 @@ body.shell-tablet .player-notify-btn {
 
     #playbook .pb-controls,
     #gpJumpBar,
+    #wristband .wb-mobile-view-toggle,
     #callsheet .cs-phone-jump {
       position: sticky;
       top: 0;

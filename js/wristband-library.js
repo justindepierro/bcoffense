@@ -305,6 +305,7 @@ function toggleWristbandLibraryRail(requestedState) {
 }
 
 function setWristbandMobileView(viewName) {
+  const previousView = wbMobileView;
   wbMobileView = viewName === "library" ? "library" : "builder";
   const panel = document.getElementById("wristband");
   if (panel) {
@@ -317,6 +318,12 @@ function setWristbandMobileView(viewName) {
     button.setAttribute("aria-pressed", active ? "true" : "false");
   });
   syncWristbandLibraryRailChrome();
+  // Switching from a deep card row must reveal the new pane's controls.
+  if (previousView !== wbMobileView && panel?.classList.contains("active") &&
+      window.matchMedia("(max-width: 640px)").matches) {
+    const tabs = panel.querySelector(".wb-mobile-view-toggle");
+    if (tabs && panel.getBoundingClientRect().top < 0) panel.scrollIntoView({ block: "start" });
+  }
 }
 
 // Library plays that match the current search, filters and quick filter, in
@@ -446,12 +453,15 @@ function _addPlayToNextEmpty(playIndex) {
   saveWristbandState();
   setCurrentCardData(emptyIdx, play);
   recordRecentWristbandPlays([play]);
+  // Adding before choosing a format uses the existing populated-card default.
+  if (!wristbandType) checkShowWbLanding();
   renderCardTabs();
   renderWristbandGrid();
-  renderWristbandPlays();
   setWristbandMobileView("builder");
 
-  if (hadLibraryFocus && !library.getClientRects().length) {
+  // WebKit touch activation can leave focus on the document.
+  if ((hadLibraryFocus || document.body.classList.contains("shell-phone")) &&
+      library && !library.getClientRects().length) {
     const cell = document.querySelector(`#wristbandGrid [data-cell-idx="${emptyIdx}"]`);
     if (focusLayerElement(cell)) scrollElementWithinPanel(cell, { behavior: "auto", block: "center" });
   }
@@ -717,11 +727,9 @@ async function addSelectedWbLibraryPlays() {
     }
     overflow = chosen.length - cursor;
     recordRecentWristbandPlays(chosen.slice(0, cursor).map(({ play }) => play));
-  }, { renderPlays: true });
-  renderCardTabs();
-  renderWristbandGrid();
-  wbLibrarySelected.clear();
-  renderWristbandPlays();
+    wbLibrarySelected.clear();
+    if (placed && !wristbandType) checkShowWbLanding();
+  });
 
   const parts = [`Added ${placed} play${placed === 1 ? "" : "s"}${cardsTouched.length > 1 ? ` across ${cardsTouched.length} cards` : ""}`];
   if (skipped) parts.push(`${skipped} already on a card or repeated, skipped`);

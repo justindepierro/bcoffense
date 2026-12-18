@@ -198,9 +198,8 @@ function openFirstEmptyWristbandCell() {
 }
 
 function getWristbandCellAriaLabel(play, playNumber) {
-  if (!play) {
-    return `Wristband number ${playNumber}, empty. Press Enter to add a play.`;
-  }
+  const phone = document.body.classList.contains("shell-phone");
+  if (!play) return `Wristband number ${playNumber}, empty. ${phone ? "Tap" : "Press Enter"} to add a play.`;
   const call = [
     play.personnel,
     play.formation,
@@ -210,7 +209,7 @@ function getWristbandCellAriaLabel(play, playNumber) {
   ]
     .filter(Boolean)
     .join(" ");
-  return `Wristband number ${playNumber}, ${call || "assigned play"}. Press Enter to edit.`;
+  return `Wristband number ${playNumber}, ${call || "assigned play"}. ${phone ? "Tap" : "Press Enter"} to edit.`;
 }
 
 function syncWristbandZoom() {

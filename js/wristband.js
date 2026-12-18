@@ -1596,13 +1596,13 @@ function mutateWristbandState(mutate, opts = {}) {
   if (typeof mutate !== "function") return;
   saveWristbandState();
   mutate();
-  if (opts.renderPlays) {
-    renderWristbandPlays();
-  }
+  // Both grid formats refresh the library in finalizeWristbandGridRender.
   if (opts.refreshCardView !== false) {
     refreshWristbandCardView({
       updateCardColorPicker: !!opts.updateCardColorPicker,
     });
+  } else if (opts.renderPlays) {
+    renderWristbandPlays();
   }
 }
 
@@ -1834,7 +1834,6 @@ function rebuildWristbandCellCustomizations(mappings, opts = {}) {
 }
 
 function refreshWristbandEditorView(opts = {}) {
-  renderWristbandPlays();
   refreshWristbandCardView({
     updateCardColorPicker: !!opts.updateCardColorPicker,
   });

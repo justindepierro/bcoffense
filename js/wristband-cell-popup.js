@@ -658,8 +658,14 @@ function selectPlayForCell(playIndex) {
   }
   pendingPlaySelection = play;
   syncCellPopupForSelection(cardIdx, cellIdx, play);
-  const nextControl = document.getElementById("cellPersonnelVariant") || document.getElementById("cellPopupApplyBtn");
-  nextControl.focus();
+  const apply = document.getElementById("cellPopupApplyBtn");
+  if (document.body.classList.contains("shell-phone")) {
+    // Keep the selected call in view while the keyboard closes.
+    focusLayerElement(apply);
+    document.querySelector("#cellPopupOverlay .cell-popup").scrollTop = 0;
+  } else {
+    (document.getElementById("cellPersonnelVariant") || apply).focus();
+  }
 }
 
 function removeCellPlayFromPopup() {

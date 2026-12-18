@@ -422,3 +422,94 @@ test("Signals exposes recording and upload without expanding the coverage report
   await expect(report).toBeHidden();
   await assertNoHorizontalOverflow(page);
 });
+
+for (const [name, count] of [["Classic", 40], ["3-Column", 60], ["Player", 20]]) {
+  test("Wristband offers " + name + " above navigation and exposes the empty slots", async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 568 });
+    await goToTab(page, "wristband");
+    const formats = page.locator("#wbTypeChoice");
+    await expect(page.locator("#pageLibraryFab")).toBeHidden();
+    await expect(formats.locator(".wb-landing-more-btn")).toBeHidden();
+    await aboveNavigation(page, formats.getByRole("button", { name: "Open Saved" }));
+    await aboveNavigation(page, formats.getByRole("button", { name: "Templates" }));
+    const button = formats.getByRole("button", { name: new RegExp(name + " Wristband") });
+    await aboveNavigation(page, button);
+    await button.tap();
+    const slots = page.locator('#wristbandGrid [data-drag="wbCell"]');
+    await expect(slots).toHaveCount(count);
+    await expect(page.locator(".wb-phone-hint")).toBeVisible();
+    await expect(page.locator(".wb-pointer-hint").first()).toBeHidden();
+    const actions = page.locator("#wristbandCard .wb-empty-actions");
+    await expect(actions).toBeVisible();
+    expect((await actions.boundingBox()).y + (await actions.boundingBox()).height).toBeLessThanOrEqual((await slots.first().boundingBox()).y);
+    await assertNoHorizontalOverflow(page);
+  });
+}
+
+test("touch Add from a fresh library opens the new cell, preserves search and returns after editing", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 568 });
+  await goToTab(page, "wristband");
+  const library = page.locator('[data-wb-mobile-view="library"]');
+  await library.tap();
+  await expect(page.locator(".wb-library-format-hint")).toBeVisible();
+  const search = page.locator("#wbSearchPlay");
+  await search.fill("Buck");
+  const add = page.locator("#wbAvailablePlays .wb-add-play-btn");
+  await expect(add).toHaveCount(1);
+  await add.tap();
+  const cell = page.locator('#wristbandGrid [data-cell-idx="0"]');
+  await aboveNavigation(page, cell);
+  await expect(cell).toBeFocused();
+  await expect(cell).toContainText("Buck Sweep");
+  await cell.tap();
+  const popup = page.locator("#cellPopupOverlay");
+  await expect(popup.locator("#cellPopupTitle")).toContainText("#11");
+  expect(await popup.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  const apply = popup.locator("#cellPopupApplyBtn");
+  await expect(apply).toBeInViewport();
+  await popup.locator('[data-action="showPlaySelector"]').tap();
+  await popup.locator("#cellPlaySearch").fill("Four Verts");
+  await popup.locator(".cell-play-option").tap();
+  await expect(apply).toBeFocused();
+  await expect(popup.locator("#cellPopupPlayName")).toContainText("Four Verts");
+  await apply.tap();
+  await expect(cell).toBeFocused();
+  await expect(cell).toContainText("Four Verts");
+  await page.evaluate(() => window.scrollTo(0, 1800));
+  await expect(library).toBeInViewport();
+  const box = await library.boundingBox();
+  await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
+  await aboveNavigation(page, search);
+  await expect(search).toHaveValue("Buck");
+  await assertNoHorizontalOverflow(page);
+});
+
+test("bulk add renders the library once and keeps batch cell selection separate from editing", async ({ page }) => {
+  await goToTab(page, "wristband");
+  await page.locator('[data-wb-mobile-view="library"]').tap();
+  await page.locator("#wbLibrarySelectToggle").tap();
+  await page.locator("#wbSelectAllBtn").tap();
+  const renders = await page.evaluate(async () => {
+    const original = renderWristbandPlays;
+    let count = 0;
+    renderWristbandPlays = () => { count++; original(); };
+    try {
+      await addSelectedWbLibraryPlays();
+      return count;
+    } finally {
+      renderWristbandPlays = original;
+    }
+  });
+  expect(renders).toBe(1);
+  await expect(page.locator("#wbAddSelectedBtn")).toBeDisabled();
+  await page.locator('[data-wb-mobile-view="builder"]').tap();
+  await expect(page.locator("#wbStatPlays")).toHaveText("3");
+  await page.evaluate(() => toggleWbSelectionMode());
+  const first = page.locator(".wb-phone-editor-row").first();
+  await first.tap();
+  await expect(first).toHaveAttribute("aria-selected", "true");
+  await expect(page.locator("#cellPopupOverlay")).toBeHidden();
+  await expect(page.locator("#wbBatchCount")).toContainText("1 cell");
+  await page.evaluate(() => toggleWbSelectionMode());
+  await expect(first).toHaveAttribute("aria-selected", "false");
+});

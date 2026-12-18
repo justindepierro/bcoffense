@@ -4851,3 +4851,183 @@ body.shell-phone #wristband .wb-phone-editor-row .cell-write-in {
     min-height: 88px;
   }
 }
+
+.wb-cell-tools,
+.wb-cell-commit {
+  display: contents;
+}
+.wb-library-format-hint,
+.wb-phone-heading,
+.wb-phone-hint {
+  display: none;
+}
+
+@media screen and (max-width: 640px) {
+  body.shell-phone.is-staff-mobile-shell {
+    &[data-active-tab="wristband"] .wb-phone-heading {
+      display: block;
+      margin-right: auto;
+      font-size: var(--font-size-lg);
+      font-weight: 700;
+    }
+    &[data-active-tab="wristband"] #pageLibraryFab,
+    .wb-pointer-hint,
+    #wristband :is(.wb-page-header-row > div:first-child, .wb-section-kicker, .wb-preview-header > div, .wb-landing-more-btn, .wb-command-group-label),
+    #wristband:has(#wbTypeChoice:not(.hidden)) :is(.wb-preview-header, .wb-page-header),
+    #wbTypeChoice .wb-type-choice-copy {
+      display: none;
+    }
+    #wristband .wb-page-header-row {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    #wristband .wb-page-status {
+      justify-content: space-between;
+    }
+    #wbTypeChoice {
+      padding: var(--space-sm) 0;
+    }
+    #wbTypeChoice .wb-type-choice-title {
+      margin-bottom: var(--space-sm);
+      font-size: var(--font-size-lg);
+    }
+    #wbTypeChoice .wb-landing-actions {
+      margin-bottom: var(--space-sm);
+    }
+    #wbTypeChoice .wb-type-choice-options {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr);
+      gap: var(--space-sm);
+    }
+    #wbTypeChoice .wb-type-card {
+      display: grid;
+      grid-template-columns: 32px minmax(0, 1fr);
+      gap: 2px var(--space-sm);
+      padding: 6px 10px;
+      min-width: 0;
+      text-align: left;
+    }
+    #wbTypeChoice .wb-type-card-icon {
+      grid-row: span 2;
+      font-size: var(--font-size-xl);
+    }
+    #wbTypeChoice .wb-type-card-title {
+      font-size: var(--font-size-base);
+    }
+    #wristband:has(#wbTypeChoice:not(.hidden)) .wb-library-format-hint,
+    #wristband .wb-phone-hint {
+      display: block;
+      font-size: var(--font-size-xs);
+    }
+    #wristband .wb-cmd-main {
+      gap: var(--space-xs);
+    }
+    #wristband .wb-cmd-actions {
+      display: grid;
+      grid-template-columns: 1.25fr 1fr 1fr;
+    }
+    #wristband .wb-cmd-actions .wb-command-group-primary {
+      grid-column: auto;
+    }
+    #wristband .wb-cmd-actions .wb-command-group-actions {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    #wristband .wb-cmd-actions .wb-command-group .btn,
+    #wristband :is(.card-tabs, .wb-landing-actions) button {
+      min-height: 44px;
+    }
+    #cardTabs > button {
+      flex-shrink: 0;
+    }
+    #wristband .wb-stats-bar {
+      grid-template-columns: repeat(5, minmax(0, 1fr));
+    }
+    #wristband .wb-stats-bar .stat-item:has(#wbStatFormat) {
+      display: none;
+    }
+    #wristband .wb-stats-bar .stat-item {
+      gap: 2px;
+      padding: var(--space-xs) 0;
+    }
+    #wristband .wb-stats-bar .stat-value {
+      font-size: var(--font-size-sm);
+    }
+
+    /* The phone list can be thousands of pixels tall. Keep empty-card
+       actions above the rows so every numbered slot stays legible. */
+    #wristbandCard:has(.wb-grid-empty-state.visible) {
+      display: flex;
+      flex-direction: column;
+    }
+    #wristbandCard .wb-grid-empty-state.visible {
+      position: static;
+      order: -1;
+      margin-bottom: var(--space-sm);
+      background: transparent;
+    }
+    #wristbandCard :is(.wb-empty-icon, .wb-empty-title, .wb-empty-hint) {
+      display: none;
+    }
+    #wristbandCard .wb-empty-actions {
+      margin-top: 0;
+    }
+    #wristbandGrid [data-drag="wbCell"]:focus {
+      outline: 3px solid var(--color-primary);
+      outline-offset: -3px;
+    }
+    #wristband.wb-selection-mode .wb-phone-editor-action {
+      font-size: 0;
+      gap: 0;
+    }
+    #wristband.wb-selection-mode .wb-phone-editor-action::before {
+      content: "Select";
+      font-size: var(--font-size-xs);
+    }
+    #wristband.wb-selection-mode .wb-selected .wb-phone-editor-action::before {
+      content: "✓ Selected";
+    }
+    #wristband.wb-selection-mode .wb-phone-editor-action svg {
+      display: none;
+    }
+
+    #cellPopupOverlay {
+      padding: max(8px, var(--safe-area-top)) 8px max(8px, var(--safe-area-bottom));
+    }
+    #cellPopupOverlay .cell-popup {
+      padding: 12px;
+      min-width: 0;
+      max-height: 100%;
+      overflow-wrap: anywhere;
+      scroll-padding-bottom: 68px;
+    }
+    #cellPopupOverlay .cell-popup-buttons {
+      display: contents;
+    }
+    #cellPopupOverlay :is(.wb-cell-tools, .wb-cell-commit) {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-top: 10px;
+    }
+    #cellPopupOverlay .wb-cell-commit {
+      position: sticky;
+      bottom: -12px;
+      z-index: 2;
+      margin: 8px -12px -12px;
+      padding: 8px 12px;
+      border-top: 1px solid var(--color-border-light);
+      background: var(--color-surface);
+    }
+    #cellPopupOverlay .cell-popup-buttons button {
+      flex: auto;
+      min-height: 44px;
+      padding-inline: 8px;
+    }
+    #cellPopupOverlay .cell-play-option {
+      min-height: 44px;
+      padding-block: 12px;
+    }
+    &:has(#cellPopupOverlay:not(.hidden)) #workspaceSyncDock.workspace-sync-dock--dirty {
+      z-index: var(--z-base);
+    }
+  }
+}

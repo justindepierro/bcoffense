@@ -155,6 +155,11 @@ test("the phone editor lists three-column slots in numeric order and previews th
   expect((await printNumbers.allTextContents()).slice(0, 6)).toEqual(["B11", "B31", "B51", "B12", "B32", "B52"]);
   expect(await printGrid.evaluate((grid) => getComputedStyle(grid).gridTemplateColumns.split(" ").length)).toBe(6);
   await page.locator(".wb-print-card-choice[value='0']").check();
+  // Including a second card for printing keeps the current preview selected.
+  const previewCard = page.locator("#wbPrintPreviewCard");
+  await expect(previewCard).toBeVisible();
+  await expect(previewCard).toHaveValue("1");
+  await previewCard.selectOption("0");
   await expect(printNumbers.first()).toHaveText("A11");
 });
 
