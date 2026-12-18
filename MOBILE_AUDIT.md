@@ -45,14 +45,33 @@ Use these IDs in changes and verification notes. Check a box when the behavior p
 
 ### 6. Measured loading improvements
 
-- [ ] PH-20 Measure sign-in to usable practice on cold and warm starts. Compare requests, transferred bytes and decoded sizes by role before deferring staff resources.
+- [x] PH-20 Measure sign-in to usable practice on cold and warm starts. Compare requests, transferred bytes and decoded sizes by role before deferring staff resources.
 - [ ] PH-21 Benchmark 300 and 900 plays. Batch Game Plan rows if needed. Preserve bulk selection, search, counts and keyboard navigation across all matches.
 - [ ] PH-22 Check repeated tab visits and offscreen diagram loading. Avoid redundant work while keeping edits, role changes, media permissions and offline copies current.
 
 ### Verification log
 
-- PH-19 • SW v2203 • Signals omits empty groups and shows one message when no published components remain. Withdrawing the last clip closed the open video. Eighteen local phone checks passed in WebKit and Chromium covering clip playback, coach recording and upload controls, practice, homework permissions and submission, and quiz access. Four desktop Signals and recovery checks passed. Physical phones remain unverified.
-- Device sync • SW v2203 • Eighteen local interruption checks passed across both phone engines. An untouched 177-play workspace resumed to 181 and later updated to 182. A changed play, partial restore, completed write without final metadata, different account, changed server revision, or missing retry record required review. A play edited during retry survived. These tests simulate a stopped update and do not establish the cause on a particular device.
+#### PH-20 loading baseline • SW v2204
+
+Local mobile Chromium (Pixel 5 emulation), synthetic 181-play team and one 20-call practice. Three fresh contexts per role, each followed by logout and sign-in in a new tab with the same cache. Loopback server with gzip and a private 10-minute cache for JS, CSS and SVG. Service workers disabled. These measurements exclude physical phone, real network and production authentication costs.
+
+Medians below measure from form submit to the first call rendered in player Swipe View or staff Field mode, opening Practice programmatically. Request and byte totals cover same-origin navigation through that frame, including the initial sign-in page. Network counts use nonzero Resource Timing transfer size. Sizes are decimal kB.
+
+| Role | Cache | ms | Requests | Network | Transferred kB | Decoded kB | Transferred after submit kB |
+|---|---|---:|---:|---:|---:|---:|---:|
+| Player | Cold | 399 | 168 | 168 | 2199 | 7657 | 27 |
+| Player | Warm | 400 | 168 | 13 | 415 | 7657 | 27 |
+| Coach | Cold | 423 | 178 | 178 | 2360 | 8391 | 188 |
+| Coach | Warm | 479 | 178 | 7 | 418 | 8391 | 30 |
+| Admin | Cold | 432 | 178 | 178 | 2360 | 8391 | 188 |
+| Admin | Warm | 480 | 178 | 7 | 418 | 8391 | 30 |
+
+The cache reduced transferred bytes while staff submit-to-call time increased by 48–56 ms. Profile local hydration and practice rendering before deferring more staff assets. No resource scheduling changed.
+
+#### Phone verification notes
+
+- PH-19 • SW v2204 • Signals omits empty groups and shows one message when no published components remain. Withdrawing the last clip closed the open video. Eighteen local phone checks passed in WebKit and Chromium covering clip playback, coach recording and upload controls, practice, homework permissions and submission, and quiz access. Four desktop Signals and recovery checks passed. The initial empty state omitted the iPad counts. Restoring the shared header preserved all three metrics in one row in the WebKit landscape test. Physical phones remain unverified.
+- Device sync • SW v2204 • Eighteen local interruption checks passed across both phone engines. An untouched 177-play workspace resumed to 181 and later updated to 182. A changed play, partial restore, completed write without final metadata, different account, changed server revision, or missing retry record required review. A play edited during retry survived. These tests simulate a stopped update and do not establish the cause on a particular device.
 
 - PH-18 • SW v2201 • Player Home puts unfinished work due later today first, then overdue work, future deadlines and undated work. Local time determines today. More homework omits the featured item. Practice and homework distinguish pending checks, unavailable data, confirmed empty results and completed homework. Swipe View requires a practice. Home hides update buttons offline.
 - Six phone checks, nine additional phone and iPad checks and nine desktop checks passed. Coverage included slow responses, a failed practice check and retry, private assignment submission, practice-only recording, release withdrawal, offline controls and keyboard focus. Physical phones remain unverified.

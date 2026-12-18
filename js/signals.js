@@ -1465,15 +1465,6 @@ function renderSignals() {
   _sigLastRenderToken += 1;
   const token = _sigLastRenderToken;
   const canManage = _sigCanManage();
-  if (!visibleSummaries.length) {
-    root.innerHTML = `
-      <div class="signals-shell coach-grid-signals-workspace">
-        <header class="signals-header page-header-surface"><h1>Signals</h1></header>
-        <div class="signals-detail">${_sigRenderDetailSkeleton(null, null)}</div>
-      </div>
-    `;
-    return;
-  }
   const keyboardShortcuts = canManage ? `
     <span class="signals-shortcut"><kbd>Shift</kbd><b>click</b><em>No signal needed</em></span>
     <span class="signals-shortcut"><kbd>Ctrl/Cmd</kbd><b>click</b><em>On wristband</em></span>
@@ -1506,6 +1497,7 @@ function renderSignals() {
           ` : ""}
         </div>
       </header>
+      ${visibleSummaries.length ? `
       ${_sigRenderCoverageReport(summariesByComponent)}
       <div class="signals-layout">
         <main class="signals-category-grid" aria-label="Signal component categories">
@@ -1514,7 +1506,7 @@ function renderSignals() {
         <aside class="signals-detail" aria-label="Signal detail">
           ${_sigRenderDetailSkeleton(selectedSummary, selectedRecord)}
         </aside>
-      </div>
+      </div>` : `<div class="signals-detail">${_sigRenderDetailSkeleton(null, null)}</div>`}
     </div>
   `;
   _sigRenderRemoteClips(selectedSummary, selectedRecord, token);
