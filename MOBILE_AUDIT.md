@@ -51,7 +51,8 @@ Use these IDs in changes and verification notes. Check a box when the behavior p
 
 ### Verification log
 
-- PH-16 • SW v2198 • Wristband shows all three format choices at 320 × 568. Builder and Library share one switcher. Empty-card actions sit above the rows. Adding from Library reveals the new cell and preserves search. The editor keeps Apply and Cancel in reach, and batch selection marks checked rows.
+- PH-16 • SW v2199 • Wristband shows all three format choices at 320 × 568. Builder and Library share one switcher. Empty-card actions sit above the rows. Adding from Library reveals the new cell and preserves search. The editor keeps Apply and Cancel in reach, and batch selection marks checked rows.
+- The v2198 gate blocked a spare toolbar row on player iPads. The shared stylesheet now hides the Wristband heading by default. All eight player iPad header tests and ten phone Wristband cases passed on v2199.
 - Local checks passed 67 phone cases across Chromium and WebKit and 33 desktop Wristband cases. The phone print test now checks that adding another card to the print set retains the current preview until the preview selector changes. All six changed scripts and styles loaded offline. The session endpoint remained network-only. Physical phones remain unverified.
 - Local 360 × 640 Chromium with 300 plays, two runs per version and 11 timed additions per run. Single Add rendered the library once instead of twice. Median add plus layout stayed near 15 ms (v2197 14.8–15.1 ms, v2198 14.9–15.0 ms). The bulk test also verified one library render.
 

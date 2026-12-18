@@ -4857,7 +4857,6 @@ body.shell-phone #wristband .wb-phone-editor-row .cell-write-in {
   display: contents;
 }
 .wb-library-format-hint,
-.wb-phone-heading,
 .wb-phone-hint {
   display: none;
 }

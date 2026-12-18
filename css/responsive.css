@@ -2045,6 +2045,7 @@ body.shell-tablet .player-notify-btn {
 
 /* Keep board shortcuts in document flow so they never take taps meant for
    the sheet, board or library underneath. Other tabs retain their own tray. */
+.wb-phone-heading,
 .pb-phone-heading {
   display: none;
 }
