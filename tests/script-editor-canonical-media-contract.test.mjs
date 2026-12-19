@@ -20,7 +20,7 @@ const [editor, images, gamePlan, callSheet, scriptAdd, scriptShared, gamePlanInt
 
 assert.match(
   editor,
-  /function _resolvePlayEditorMasterIndex\(play\)[\s\S]*?getStablePlaySourceId\(play\)[\s\S]*?String\(candidate\?\.id \|\| ""\)\.trim\(\) === sourceId/,
+  /function _resolvePlayEditorMasterIndex\(play\)[\s\S]*?const source = resolveWorkflowPlay\(play\);[\s\S]*?return source \? plays.indexOf\(source\) : -1;/,
   "a script row resolves its canonical source by stable ID before legacy content matching",
 );
 assert.match(
@@ -80,12 +80,12 @@ assert.match(
 );
 assert.match(
   gamePlan,
-  /const playBySourceId = new Map\([\s\S]*?getStablePlaySourceId\(snap\)[\s\S]*?playBySourceId\.get\(sourceId\)[\s\S]*?copyPlayWithSourceIdentity\(fresh, preserved\)/,
+  /function refreshGamePlanFromPlaybook\(\)[\s\S]*?const fresh = resolveWorkflowPlay\(snap\);[\s\S]*?copyPlayWithSourceIdentity\(fresh, preserved\)/,
   "Game Plan refreshes linked cards from their canonical source before legacy call matching",
 );
 assert.match(
   callSheet,
-  /const bySourceId = new Map\([\s\S]*?getStablePlaySourceId\(snap\)[\s\S]*?bySourceId\.get\(sourceId\)[\s\S]*?copyPlayForCallSheet\(fresh, getLocalOverrides\(snap\)\)/,
+  /function refreshCallSheetFromPlaybook\(\)[\s\S]*?const fresh = resolveWorkflowPlay\(snap\);[\s\S]*?copyPlayForCallSheet\(fresh, getLocalOverrides\(snap\)\)/,
   "Call Sheet refreshes linked cards from their canonical source while preserving cell-local display overrides",
 );
 assert.match(

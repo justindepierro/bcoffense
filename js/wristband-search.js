@@ -129,17 +129,19 @@ function toggleWbFavorite(playIndex) {
 
 async function smartFillBySituation({ returnFocus = document.activeElement } = {}) {
   const situations = [
-    { label: "1st Down", value: "1" },
-    { label: "2nd & Short", value: "2s" },
-    { label: "2nd & Long", value: "2l" },
-    { label: "3rd & Short", value: "3s" },
-    { label: "3rd & Long", value: "3l" },
-    { label: "Red Zone", value: "rz" },
-    { label: "Goal Line", value: "gl" },
-    { label: "2-Minute", value: "2min" },
-    { label: "Short Yardage", value: "sy" },
+    { label: "1st Down", down: ["1"] },
+    ...["2", "3"].flatMap((down) => PLAY_PREFERENCES.preferredDistance.map((distance) => ({
+      label: `${down === "2" ? "2nd" : "3rd"} & ${distance}`, down: [down], distance: [distance],
+    }))),
+    { label: "4th Down", down: ["4"] },
+    { label: "Red Zone", fieldPosition: ["Lo-RZ", "Hi-RZ", "Red Zone"] },
+    ...playPreferenceOptions("preferredFieldPosition").filter((value) => value !== "Red Zone")
+      .map((value) => ({ label: value, fieldPosition: [value] })),
+    ...playPreferenceOptions("preferredSituation").map((value) => ({
+      label: value === "Red Zone" ? "Red Zone (Situation)" : value === "2 Minute" ? "2-Minute" : value, situation: [value],
+    })),
   ];
-  const items = situations.map((s) => ({ label: s.label, value: s.value }));
+  const items = situations.map(({ label }, index) => ({ label, value: String(index) }));
   const picked = await showListPicker("Fill with plays for:", items, {
     title: "Smart Fill by Situation",
     icon: "🧠",
@@ -147,39 +149,9 @@ async function smartFillBySituation({ returnFocus = document.activeElement } = {
   });
   if (!picked) return;
 
-  const filtered = getWristbandFillCandidates(plays.filter((p) => {
-    switch (picked) {
-      case "1":
-        return p.preferredDown === "1";
-      case "2s":
-        return p.preferredDown === "2" && p.preferredDistance === "Short";
-      case "2l":
-        return (
-          p.preferredDown === "2" &&
-          (p.preferredDistance === "Medium" || p.preferredDistance === "Long")
-        );
-      case "3s":
-        return p.preferredDown === "3" && p.preferredDistance === "Short";
-      case "3l":
-        return (
-          p.preferredDown === "3" &&
-          (p.preferredDistance === "Medium" || p.preferredDistance === "Long")
-        );
-      case "rz":
-        return (
-          p.preferredFieldPosition === "Lo-RZ" ||
-          p.preferredFieldPosition === "Hi-RZ"
-        );
-      case "gl":
-        return p.preferredFieldPosition === "Goal Line";
-      case "2min":
-        return p.preferredSituation === "2 Minute";
-      case "sy":
-        return p.preferredSituation === "Short Yardage";
-      default:
-        return false;
-    }
-  }));
+  const criteria = situations[Number(picked)];
+  if (!criteria) return;
+  const filtered = getWristbandFillCandidates(plays.filter((play) => matchPlayPreferenceCriteria(play, criteria)));
 
   if (filtered.length === 0) {
     showToast("No plays found for that situation");
@@ -195,7 +167,7 @@ async function smartFillBySituation({ returnFocus = document.activeElement } = {
     return;
   }
 
-  const sitLabel = situations.find((s) => s.value === picked)?.label || picked;
+  const sitLabel = criteria.label;
   const ok = await showConfirm(
     `Add ${toFill} of ${filtered.length} "${sitLabel}" plays to empty cells on ${escapeHtml(card.name)}?`,
     { title: "Smart Fill", icon: "🧠", confirmText: `Fill ${toFill} Plays`, returnFocus },

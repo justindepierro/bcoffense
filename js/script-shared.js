@@ -743,7 +743,10 @@ function refreshLinkedScriptPlaysFromPlaybook(sourcePlay) {
     const scriptSourceId = typeof getStablePlaySourceId === "function"
       ? getStablePlaySourceId(scriptPlay)
       : String(scriptPlay.playbookId || scriptPlay.sourcePlayId || "").trim();
-    if (scriptSourceId === sourceId) linkedIndexes.push(index);
+    if (scriptSourceId === sourceId &&
+        (scriptPlay.seasonMediaIsolated === true) === (sourcePlay.seasonMediaIsolated === true)) {
+      linkedIndexes.push(index);
+    }
   });
   if (!linkedIndexes.length) return 0;
 

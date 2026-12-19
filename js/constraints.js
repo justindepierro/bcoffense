@@ -692,21 +692,15 @@ function categorizePlay(play) {
   if (isQBRun) touches.add(roleMap["QB"] || "Lucas");
 
   // ── Weighted touch distribution ───────────────────────────────────────────
-  // Uses keyPlayerName1/2/3 directly (more reliable), with position→roleMap
-  // fallback. Each priority slot has a different weight.
+  // Only an unassigned position can fall back to the role map.
   const weights = CALLSHEET_CONSTRAINTS.touchWeights || [3, 2, 1];
-  const weightedTouches = {}; // { playerName: totalWeight }
-  const kpSlots = [
-    { pos: play.keyPlayer1, name: play.keyPlayerName1, w: weights[0] || 3 },
-    { pos: play.keyPlayer2, name: play.keyPlayerName2, w: weights[1] || 2 },
-    { pos: play.keyPlayer3, name: play.keyPlayerName3, w: weights[2] || 1 },
-  ];
-  kpSlots.forEach(({ pos, name, w }) => {
-    // Resolve player name: prefer keyPlayerName, fall back to pos→roleMap
-    let player = (name || "").trim();
-    if (!player && pos) {
-      const k = pos.trim().toUpperCase();
-      player = roleMap[k] || "";
+  const weightedTouches = {};
+  [1, 2, 3].forEach((slot) => {
+    const w = weights[slot - 1] || (4 - slot);
+    const pos = play[`keyPlayer${slot}`];
+    let player = resolveKeyPlayerName(play, slot);
+    if (!player && pos && !play[`keyPlayerRosterId${slot}`] && !play[`keyPlayerName${slot}`]) {
+      player = roleMap[pos.trim().toUpperCase()] || "";
     }
     if (player) {
       touches.add(player);

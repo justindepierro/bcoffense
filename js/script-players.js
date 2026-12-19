@@ -1,5 +1,10 @@
 function createScriptPlayerAssignments(play) {
-  const assignments = getBasePlayerAssignments(play);
+  // Resolve starters and packages live. Only row overrides belong on a new rep.
+  const assignments = normalizePlayerAssignments(play?.playerAssignments);
+  const baseline = getPlayerAssignmentBaseline(play);
+  for (const slot of Object.keys(assignments)) {
+    if (assignments[slot] === baseline[slot]) delete assignments[slot];
+  }
   return Object.keys(assignments).length ? assignments : undefined;
 }
 

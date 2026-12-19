@@ -19,9 +19,13 @@ function _gpUniqueFilterValues(fields) {
   if (typeof plays === "undefined" || !Array.isArray(plays)) return [];
   plays.forEach((play) => {
     sourceFields.forEach((field) => {
-      const value = String(play?.[field] ?? "").trim();
-      const key = _gpFilterNorm(value);
-      if (key && !values.has(key)) values.set(key, value);
+      const options = Object.hasOwn(PLAY_PREFERENCES, field)
+        ? playPreferenceLabels(field, play?.[field])
+        : [String(play?.[field] ?? "").trim()];
+      for (const value of options) {
+        const key = _gpFilterNorm(value);
+        if (key && !values.has(key)) values.set(key, value);
+      }
     });
   });
   return [...values.values()].sort((left, right) =>
@@ -657,14 +661,18 @@ function _gpComputeBoxStats(list) {
   const tally = (key) => {
     const counts = new Map();
     list.forEach((p) => {
-      const v = (p && p[key] ? String(p[key]).trim() : "") || "—";
-      counts.set(v, (counts.get(v) || 0) + 1);
+      const values = Object.hasOwn(PLAY_PREFERENCES, key)
+        ? playPreferenceLabels(key, p?.[key])
+        : [String(p?.[key] || "").trim() || "—"];
+      for (const value of values.length ? values : ["—"]) {
+        counts.set(value, (counts.get(value) || 0) + 1);
+      }
     });
     return Array.from(counts.entries()).sort((a, b) => b[1] - a[1]);
   };
   const touches = new Map();
   list.forEach((p) => {
-    [p.keyPlayerName1, p.keyPlayerName2, p.keyPlayerName3].forEach((name) => {
+    [1, 2, 3].map((slot) => resolveKeyPlayerName(p, slot)).forEach((name) => {
       const n = (name || "").trim();
       if (!n) return;
       touches.set(n, (touches.get(n) || 0) + 1);
@@ -673,12 +681,16 @@ function _gpComputeBoxStats(list) {
   const touchList = Array.from(touches.entries()).sort((a, b) => b[1] - a[1]);
   const dd = new Map();
   list.forEach((p) => {
-    const d = (p.preferredDown || "").trim();
-    const dist = (p.preferredDistance || "").trim();
-    if (!d && !dist) return;
-    const downSuffix = d === "1" ? "st" : d === "2" ? "nd" : d === "3" ? "rd" : d ? "th" : "";
-    const key = `${d ? d + downSuffix : "—"} & ${dist || "—"}`;
-    dd.set(key, (dd.get(key) || 0) + 1);
+    const downs = playPreferenceLabels("preferredDown", p.preferredDown);
+    const distances = playPreferenceLabels("preferredDistance", p.preferredDistance);
+    if (!downs.length && !distances.length) return;
+    for (const down of downs.length ? downs : [""]) {
+      for (const distance of distances.length ? distances : ["—"]) {
+        const label = PLAY_PREFERENCES.preferredDown.includes(down) ? formatDownOrdinal(down) : down;
+        const key = `${label || "—"} & ${distance}`;
+        dd.set(key, (dd.get(key) || 0) + 1);
+      }
+    }
   });
   return {
     type: tally("type"),

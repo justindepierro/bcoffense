@@ -333,24 +333,8 @@ function _getScriptEditorNavigationIndexes() {
 // the editor or its media. Resolve by the preserved source ID first, then use
 // object/content matching only for legacy rows that predate source identity.
 function _resolvePlayEditorMasterIndex(play) {
-  if (!play || !Array.isArray(plays)) return -1;
-  const sourceId = typeof getStablePlaySourceId === "function"
-    ? getStablePlaySourceId(play)
-    : "";
-  if (sourceId) {
-    const sourceIndex = plays.findIndex((candidate) =>
-      (candidate?.seasonMediaIsolated === true) === (play.seasonMediaIsolated === true) &&
-      String(candidate?.id || "").trim() === sourceId,
-    );
-    if (sourceIndex >= 0) return sourceIndex;
-  }
-  const directIndex = plays.indexOf(play);
-  if (directIndex >= 0) return directIndex;
-  if (play.seasonMediaIsolated === true) return -1;
-  return plays.findIndex((candidate) =>
-    candidate?.seasonMediaIsolated !== true &&
-    (typeof playsMatch === "function" ? playsMatch(candidate, play) : candidate === play),
-  );
+  const source = resolveWorkflowPlay(play);
+  return source ? plays.indexOf(source) : -1;
 }
 
 function _resetPendingPlayEditorMedia() {
@@ -381,7 +365,7 @@ function _editorOptions(key, defaults, extraKeys) {
     const keys = extraKeys || [key];
     plays.forEach((play) => {
       keys.forEach((fieldKey) => {
-        const value = (play[fieldKey] || "").trim();
+        const value = String(play[fieldKey] ?? "").trim();
         if (value) set.add(value);
       });
     });
@@ -403,24 +387,6 @@ const _TYPE_DEFAULTS = [
   "Movement",
   "Drop",
   "Tricks",
-];
-const _SITUATION_DEFAULTS = [
-  "Short Yardage",
-  "2 Minute",
-  "4 Minute",
-  "Red Zone",
-  "Silver",
-  "Bad Weather",
-];
-const _FIELD_POS_DEFAULTS = [
-  "Green",
-  "Lo-RZ",
-  "Hi-RZ",
-  "Goal Line",
-  "Backed Up",
-  "Saigon",
-  "Fringe",
-  "Coming Out",
 ];
 const _HIT_CHART_DEFAULTS = [
   "Left Deep",
@@ -696,33 +662,15 @@ const _EDITOR_SECTIONS = [
   {
     title: "Preferences",
     fields: [
-      {
-        key: "preferredSituation",
-        label: "Situation",
-        type: "select",
-        optionsFn: () =>
-          _editorOptions("preferredSituation", _SITUATION_DEFAULTS),
-      },
-      {
-        key: "preferredDown",
-        label: "Down",
-        type: "select",
-        options: ["", "1", "2", "3", "4", "1,2", "2,3", "3,4", "1,2,3", "2,3,4"],
-      },
-      {
-        key: "preferredDistance",
-        label: "Distance",
-        type: "select",
-        options: ["", "Short", "Medium", "Long"],
-      },
-      { key: "preferredHash", label: "Hash" },
-      {
-        key: "preferredFieldPosition",
-        label: "Field Position",
-        type: "select",
-        optionsFn: () =>
-          _editorOptions("preferredFieldPosition", _FIELD_POS_DEFAULTS),
-      },
+      { key: "preferredDown", label: "Down", type: "downs" },
+      { key: "preferredDistance", label: "Distance", type: "select", options: ["", ...PLAY_PREFERENCES.preferredDistance] },
+      ...[
+        ["preferredSituation", "Situation"], ["preferredFieldPosition", "Field Position"],
+        ["preferredHash", "Hash"],
+      ].map(([key, label]) => ({
+        key, label, type: "select", canAddNew: key !== "preferredHash",
+        optionsFn: () => ["", ...playPreferenceOptions(key)],
+      })),
       { key: "tempo", label: "Tempo" },
     ],
   },
@@ -1307,17 +1255,32 @@ function _populateEditorForm(play, isNew, options = {}) {
     if (section.fields === PLAY_GROUP_FIELDS) {
       html += '<p class="pb-editor-hint">Add as many tags as you need in each category. Tap an existing tag or type a name and press Add tag or Enter. Tap a selected tag to remove it. Use a broad Formation Type like Trips (3x1) or Doubles (2x2). Keep the call name in Formation.</p>';
     }
+    if (section.title === "Preferences") {
+      html += `<p class="pb-editor-hint">Select every down that applies. Each matches separately. Leave blank for no preference. Short is 1–3 yards, Medium 4–6 and Long 7+. Short Yardage alone leaves the down open.</p>
+        <p class="pb-editor-hint" id="pePreferenceMatches" aria-live="polite"></p>`;
+    }
     if (section.title === "Key Players") {
       html += `<p class="pb-editor-hint">Choose each player from the roster and enter their play position. Existing unlinked names are preserved until changed.${editingVariant ? " Edit these fields on the base play." : ""}</p>`;
     }
     html += `<div class="pb-editor-grid">`;
     section.fields.forEach((field) => {
-      const val = play[field.key] || "";
+      const val = String(play[field.key] ?? "");
       const wideClass = field.wide ? " pb-editor-field-wide" : "";
       const personnelVariantField = editingVariant && field.key === "personnel";
       const inherited = editingVariant && !personnelVariantField && !Object.prototype.hasOwnProperty.call(selectedVariant.overrides || {}, field.key);
       const readOnly = editingVariant && !PLAY_PERSONNEL_VARIANT_OVERRIDE_FIELDS.includes(field.key);
       html += `<div class="pb-editor-field${wideClass}${inherited ? " is-inherited" : ""}">`;
+      if (field.type === "downs") {
+        const selected = new Set(playPreferenceValues(field.key, val));
+        const choices = new Set([...PLAY_PREFERENCES.preferredDown, ...selected]);
+        html += `<span class="pb-down-label">Down${inherited ? " · Inherited" : ""}</span>
+          <input type="hidden" id="pe-preferredDown" data-field="preferredDown" value="${escapeAttr(val)}"${readOnly ? " disabled" : ""}>
+          <div class="pb-down-options" role="group" aria-label="Preferred downs">
+            ${[...choices].map((down) => `<button type="button" class="btn btn-sm" aria-pressed="${selected.has(down)}"
+              data-action="togglePlayEditorDown" data-arg="${escapeAttr(down)}"${readOnly ? " disabled" : ""}>${escapeHtml(PLAY_PREFERENCES.preferredDown.includes(down) ? formatDownOrdinal(down) : down)}</button>`).join("")}
+          </div></div>`;
+        return;
+      }
       html += `<label for="pe-${section.fields === PLAY_GROUP_FIELDS && !readOnly ? "add-" : ""}${field.key}">${escapeHtml(personnelVariantField ? "Variant Personnel" : field.key === "personnel" ? "Primary Personnel" : field.label)}${inherited ? ' <span class="pb-editor-inherited">Inherited</span>' : ""}</label>`;
 
       if (section.fields === PLAY_GROUP_FIELDS && !readOnly) {
@@ -1340,7 +1303,7 @@ function _populateEditorForm(play, isNew, options = {}) {
         }
         opts.forEach((option) => {
           const sel = option === val ? " selected" : "";
-          const display = option === "" ? "—" : option;
+          const display = option === "" ? (section.title === "Preferences" ? "No preference" : "—") : option;
           html += `<option value="${escapeHtml(option)}"${sel}>${escapeHtml(display)}</option>`;
         });
         if (field.canAddNew) {
@@ -1407,22 +1370,31 @@ function _populateEditorForm(play, isNew, options = {}) {
   _playEditorRefreshLivePreview();
 
   body.querySelectorAll("select[data-can-add-new]").forEach((sel) => {
+    let previous = sel.value;
     sel.addEventListener("change", async () => {
-      if (sel.value !== "__add_new__") return;
-      sel.value = "";
+      if (sel.value !== "__add_new__") {
+        previous = sel.value;
+        return;
+      }
+      sel.value = previous;
+      const preference = Object.hasOwn(PLAY_PREFERENCES, sel.dataset.field);
       const newVal = await showPrompt("Enter a new option:", "", {
         title: "Add New Option",
         icon: "➕",
-        placeholder: "e.g. Right Seam",
+        placeholder: preference ? "Team terminology" : "e.g. Right Seam",
       });
       if (newVal && newVal.trim()) {
         const trimmed = newVal.trim();
-        const addOpt = sel.querySelector('option[value="__add_new__"]');
-        const option = document.createElement("option");
-        option.value = trimmed;
-        option.textContent = trimmed;
-        option.selected = true;
-        sel.insertBefore(option, addOpt);
+        if (trimmed === "__add_new__" || (preference && /[,|;\/]/.test(trimmed))) {
+          showToast("Enter one option without a comma, slash, pipe or semicolon.", { type: "warning" });
+          return;
+        }
+        const value = preference ? playPreferenceLabel(sel.dataset.field, trimmed) : trimmed;
+        const existing = [...sel.options].find((item) => item.value.toLowerCase() === value.toLowerCase());
+        if (!existing) sel.add(new Option(value, value), sel.options.length - 1);
+        sel.value = existing?.value || value;
+        previous = sel.value;
+        sel.dispatchEvent(new Event("change", { bubbles: true }));
       }
     });
   });
@@ -3332,10 +3304,34 @@ function _renderPlayEditorRelations(launcherAction) {
   _focusPlayEditorRelationLauncher(launcherAction || focusAction);
 }
 
+function togglePlayEditorDown(value) {
+  const input = document.getElementById("pe-preferredDown");
+  if (!input || input.disabled) return;
+  const selected = [];
+  for (const button of input.parentElement.querySelectorAll('[data-action="togglePlayEditorDown"]')) {
+    const active = button.getAttribute("aria-pressed") === "true";
+    if (button.dataset.arg === String(value)) button.setAttribute("aria-pressed", String(!active));
+    if (button.getAttribute("aria-pressed") === "true") selected.push(button.dataset.arg);
+  }
+  input.value = selected.join(",");
+  input.dispatchEvent(new Event("change", { bubbles: true }));
+}
+
 function _playEditorRefreshLivePreview() {
   const preview = document.getElementById("playEditorPreview");
   if (!preview || !document.getElementById("playEditorBody")) return;
-  const call = getFullCall(_playEditorCollectRelationDraft(), { showLineCall: false });
+  const draft = _playEditorCollectRelationDraft();
+  const matches = document.getElementById("pePreferenceMatches");
+  if (matches) {
+    const ids = new Set(findMatchingCategories(draft));
+    const names = CALLSHEET_CATEGORIES.filter((cat) => ids.has(cat.id) && (
+      cat.down || cat.distance || cat.situation || cat.position || cat.id === "p-and-10" ||
+      cat.id === "openers" || matchPlayPreferenceCriteria(draft, cat.criteria || {}) === true
+    )).map((cat) => getCategoryDisplayName(cat));
+    const text = names.length ? "Call Sheet preference matches · " + names.join(" · ") : "No Call Sheet preference matches";
+    if (matches.textContent !== text) matches.textContent = text;
+  }
+  const call = getFullCall(draft, { showLineCall: false });
   if (String(call || "").trim()) {
     preview.innerHTML = call;
     preview.classList.remove("is-empty");

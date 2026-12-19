@@ -73,6 +73,10 @@ const sandbox = {
   buildScriptPlayerAssignmentGrid: () => assert.fail("player cards must skip coach assignments"),
   renderPlayReadinessScriptWidget: () => assert.fail("player cards must skip coach scoring"),
 };
+const utils = await readFile(new URL("../js/utils.js", import.meta.url), "utf8");
+const ordinal = utils.indexOf("function formatDownOrdinal(");
+runInNewContext(utils.slice(utils.indexOf("const PLAY_PREFERENCES"), utils.indexOf("function playPreferenceMatches")) +
+  utils.slice(ordinal, utils.indexOf("\n}", ordinal) + 2), sandbox);
 runInNewContext(source, sandbox);
 runInNewContext(await readFile(new URL("../js/script-timeline.js", import.meta.url), "utf8"), sandbox);
 sandbox.renderScriptTimeline();

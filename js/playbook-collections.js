@@ -93,6 +93,7 @@ function _captureFilterState() {
     filterMotion: document.getElementById("pbFilterMotion")?.value || "",
     filterProtection:
       document.getElementById("pbFilterProtection")?.value || "",
+    preferences: Object.fromEntries(PB_PREFERENCE_FILTER_IDS.map((id) => [id, document.getElementById(id)?.value || ""])),
     filterTempo: document.getElementById("pbFilterTempo")?.value || "",
     searchPlay: document.getElementById("searchPlay")?.value || "",
   };
@@ -141,6 +142,7 @@ function loadCollection(index) {
     _setVal("pbFilterBack", state.filterBack || "");
     _setVal("pbFilterMotion", state.filterMotion || "");
     _setVal("pbFilterProtection", state.filterProtection || "");
+    PB_PREFERENCE_FILTER_IDS.forEach((id) => _setVal(id, state.preferences?.[id] || ""));
     _setVal("pbFilterTempo", state.filterTempo || "");
     _setVal("searchPlay", state.searchPlay || "");
 
@@ -150,7 +152,7 @@ function loadCollection(index) {
       state.filterBack ||
       state.filterMotion ||
       state.filterProtection ||
-      state.filterTempo
+      state.filterTempo || PB_PREFERENCE_FILTER_IDS.some((id) => state.preferences?.[id])
     ) {
       moreFiltersOpen = true;
       const panel = document.getElementById("pbMoreFilters");
@@ -181,6 +183,7 @@ function _loadCollectionByKeys(coll) {
     "pbFilterMotion",
     "pbFilterProtection",
     "pbFilterTempo",
+    ...PB_PREFERENCE_FILTER_IDS,
     "searchPlay",
   ].forEach((id) => _setVal(id, ""));
 

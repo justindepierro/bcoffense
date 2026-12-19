@@ -150,7 +150,7 @@ function getWristbandNumberForPlay(play, wristbandPlays) {
  */
 function splitPreferredValues(value) {
   if (!value) return [];
-  return value
+  return String(value)
     .split(/[,|;\/]+/)
     .map((v) => v.trim().toLowerCase())
     .filter(Boolean);
@@ -262,59 +262,21 @@ function callSheetKeyPlayerMatches(play, rawTarget) {
         ? ["skro bros", "skro brothers"]
         : [target];
   const values = [
-    play?.keyPlayerName1,
-    play?.keyPlayerName2,
-    play?.keyPlayerName3,
+    ...[1, 2, 3].map((slot) => resolveKeyPlayerName(play, slot)),
     play?.keyPlayer1,
     play?.keyPlayer2,
     play?.keyPlayer3,
   ]
     .map((value) => String(value || "").trim().toLowerCase())
     .filter(Boolean);
-  return values.some((value) =>
-    aliases.some((alias) => value === alias || value.includes(alias)),
-  );
+  return values.some((value) => aliases.includes(value));
 }
 
 function callSheetPlayMatchesCriteria(play, criteria) {
   if (!play || !criteria || typeof criteria !== "object") return false;
-  let hasCriteria = false;
-  const requireListMatch = (rawValues, playValue) => {
-    const values = Array.isArray(rawValues)
-      ? rawValues.map((value) => String(value).trim().toLowerCase()).filter(Boolean)
-      : [];
-    if (values.length === 0) return true;
-    hasCriteria = true;
-    const playValues = splitPreferredValues(playValue);
-    return values.some((value) => playValues.includes(value));
-  };
-
-  if (!requireListMatch(criteria.down, play.preferredDown)) return false;
-  if (!requireListMatch(criteria.distance, play.preferredDistance)) return false;
-  if (!requireListMatch(criteria.situation, play.preferredSituation)) return false;
-
-  const fieldPositions = Array.isArray(criteria.fieldPosition)
-    ? criteria.fieldPosition
-    : [];
-  if (fieldPositions.length > 0) {
-    hasCriteria = true;
-    const playPositions = splitPreferredValues(play.preferredFieldPosition);
-    const aliases = {
-      green: ["green", "fringe"],
-      "lo-rz": ["lo-rz", "low red zone", "low rz"],
-      "hi-rz": ["hi-rz", "high red zone", "high rz", "red zone", "rz", "rz-20"],
-      "goal line": ["goal line", "goalline"],
-      "backed up": ["backed up", "backedup", "own territory"],
-      saigon: ["saigon"],
-    };
-    const matches = fieldPositions.some((value) => {
-      const normalized = String(value || "").trim().toLowerCase();
-      const group = aliases[normalized] || [normalized];
-      return playPositions.some((position) => group.includes(position));
-    });
-    if (!matches) return false;
-  }
-
+  const preferences = matchPlayPreferenceCriteria(play, criteria);
+  if (preferences === false) return false;
+  let hasCriteria = preferences === true;
   const coverages = Array.isArray(criteria.coverage) ? criteria.coverage : [];
   if (coverages.length > 0) {
     hasCriteria = true;
@@ -350,10 +312,10 @@ function callSheetPlayMatchesCriteria(play, criteria) {
  *
  * FRONT page matching logic:
  *   Each category can define up to 3 filter axes: situation, down+distance, position.
- *   - If a category has BOTH position AND situation, BOTH must match (e.g., Goal Line).
+ *   - If a category has BOTH position AND situation, BOTH must match.
  *   - Otherwise any single matching axis is sufficient.
  *   - Down+distance checks support multi-value preferred fields (e.g., "2,3" in preferredDown).
- *   - Field position supports aliases (Green ↔ Fringe, etc.).
+ *   - Field position supports aliases (High Red Zone and Hi-RZ).
  *
  * BACK page matching logic:
  *   Categories with a `playType` field match against the play's `type` column.
@@ -366,34 +328,11 @@ function findMatchingCategories(play) {
   const hiddenIds = getHiddenCallSheetCategoryIds();
 
   // Normalize play fields — support multi-value preferred fields
-  const situations = splitPreferredValues(play.preferredSituation);
-  const downs = splitPreferredValues(play.preferredDown?.toString());
-  const distances = splitPreferredValues(play.preferredDistance);
-  const positions = splitPreferredValues(play.preferredFieldPosition);
+  const situations = playPreferenceValues("preferredSituation", play.preferredSituation);
+  const downs = playPreferenceValues("preferredDown", play.preferredDown);
+  const distances = playPreferenceValues("preferredDistance", play.preferredDistance);
+  const positions = playPreferenceValues("preferredFieldPosition", play.preferredFieldPosition);
   const playType = (play.type || "").toLowerCase().trim();
-
-  // Field position aliases (both directions)
-  const positionAliases = {
-    green: ["green", "fringe"],
-    fringe: ["green", "fringe"],
-    "lo-rz": ["lo-rz", "low red zone", "low rz"],
-    "hi-rz": ["hi-rz", "high red zone", "high rz", "red zone"],
-    "red zone": ["hi-rz", "red zone"],
-    "goal line": ["goal line", "goalline"],
-    goalline: ["goal line", "goalline"],
-    "backed up": ["backed up", "backedup", "own territory"],
-    backedup: ["backed up", "backedup"],
-    saigon: ["saigon"],
-  };
-
-  /**
-   * Check if any of the play's position values match a category position.
-   */
-  function positionMatches(catPosition) {
-    const catPosLower = catPosition.toLowerCase();
-    const aliasGroup = positionAliases[catPosLower] || [catPosLower];
-    return positions.some((p) => aliasGroup.includes(p));
-  }
 
   CALLSHEET_CATEGORIES.forEach((cat) => {
     if (hiddenIds.has(cat.id)) return;
@@ -405,15 +344,24 @@ function findMatchingCategories(play) {
     }
     if (cat.manual) return; // Skip manual-only categories
 
+    if (cat.id === "openers" && playType === "opener") {
+      matches.push(cat.id);
+      return;
+    }
+
     // ─── SPECIAL: P and 10 ─────────────────────────────────────────────────
     // Auto-fill with 1st-down plays from neutral field position.
     // Plays in the red zone, backed-up, saigon, or short-distance situations
     // have their own buckets and should not bleed into P&10.
     if (cat.id === "p-and-10") {
+      if (situations.includes("p and 10")) {
+        matches.push(cat.id);
+        return;
+      }
       const isFirstDown = downs.includes("1");
       if (isFirstDown) {
         const inRedZone = positions.some((p) =>
-          ["lo-rz", "hi-rz", "goal line", "goalline"].includes(p)
+          ["lo-rz", "hi-rz", "goal line", "red zone", "fringe"].includes(p)
         );
         const inSpecial = positions.some((p) =>
           ["backed up", "backedup", "saigon"].includes(p)
@@ -449,34 +397,9 @@ function findMatchingCategories(play) {
         return;
       }
 
-      // Special: "Screen" (general) — all screens EXCEPT the ones caught by perimeter
+      // The general Screen bucket also includes perimeter screens.
       if (cat.id === "screen") {
         if (playType.includes("screen")) {
-          matches.push(cat.id);
-        }
-        return;
-      }
-
-      // Special: "Opener" — check playType, preferredSituation, and motion/shift
-      // Plays with motion or shift in a neutral 1st-down situation (P&10) are
-      // routed to Openers to give the offense defensive-indicator value.
-      if (catType === "opener") {
-        const hasMotionOrShift =
-          !!(play.motion && play.motion.trim()) ||
-          !!(play.shift && play.shift.trim());
-        const isNeutralFirstDown =
-          downs.includes("1") &&
-          !distances.includes("short") &&
-          !positions.some((p) =>
-            ["lo-rz", "hi-rz", "goal line", "goalline",
-              "backed up", "backedup", "saigon"].includes(p)
-          );
-        if (
-          playType.includes("opener") ||
-          situations.includes("opener") ||
-          situations.includes("openers") ||
-          (hasMotionOrShift && isNeutralFirstDown)
-        ) {
           matches.push(cat.id);
         }
         return;
@@ -567,11 +490,11 @@ function findMatchingCategories(play) {
 
     // 3. Check field position (support aliases + multi-value)
     if (cat.position) {
-      posMatch = positionMatches(cat.position);
+      posMatch = positions.includes(cat.position.toLowerCase());
     }
 
     // ─── Combine axes ───
-    // If category requires BOTH position AND situation (e.g., Goal Line = Short Yardage + Goal Line position)
+    // A compound rule requires both position and situation.
     if (cat.position && cat.situation) {
       if (posMatch && situationMatch) {
         matches.push(cat.id);
@@ -585,6 +508,10 @@ function findMatchingCategories(play) {
   });
 
   return matches;
+}
+
+function callSheetAutoFillKey(play) {
+  return callSheetVariantKey(play) || csPlayKey(play);
 }
 
 function normalizeCallSheetPlayerName(value) {
@@ -623,39 +550,32 @@ function buildPlayerCategoryAutoFillTargets(items, options = {}) {
     )
     : [];
 
+  const candidates = source.flatMap((item, index) => {
+    const play = getPlay(item);
+    if (!play || !isCallSheetPlayAllowed(play)) return [];
+    return [{
+      index,
+      key: callSheetAutoFillKey(play),
+      first: normalizeCallSheetPlayerName(resolveKeyPlayerName(play, 1)),
+      second: normalizeCallSheetPlayerName(resolveKeyPlayerName(play, 2)),
+    }];
+  });
+
   playerCats.forEach((cat) => {
     const playerName = getCallSheetPlayerCategoryName(cat);
     if (!playerName) return;
 
-    const primary = [];
-    const secondary = [];
-    const primaryKeys = new Set();
-    const secondaryKeys = new Set();
-    source.forEach((item, index) => {
-      const play = getPlay(item);
-      if (!play) return;
-      const key = typeof csPlayKey === "function" ? csPlayKey(play) : String(index);
-      const keyPlayer1 = normalizeCallSheetPlayerName(play.keyPlayerName1);
-      const keyPlayer2 = normalizeCallSheetPlayerName(play.keyPlayerName2);
-      if (keyPlayer1 === playerName) {
-        if (primaryKeys.has(key)) return;
-        primaryKeys.add(key);
-        primary.push(index);
-      } else if (
-        keyPlayer2 === playerName &&
-        !primaryKeys.has(key) &&
-        !secondaryKeys.has(key)
-      ) {
-        secondaryKeys.add(key);
-        secondary.push(index);
-      }
-    });
-
-    primary.forEach((index) => targetSets[index].add(cat.id));
-    if (primary.length < minCount) {
-      secondary
-        .slice(0, minCount - primary.length)
-        .forEach((index) => targetSets[index].add(cat.id));
+    const assigned = new Set();
+    for (const { first, key, index } of candidates) {
+      if (first !== playerName || assigned.has(key)) continue;
+      assigned.add(key);
+      targetSets[index].add(cat.id);
+    }
+    for (const { second, key, index } of candidates) {
+      if (assigned.size >= minCount) break;
+      if (second !== playerName || assigned.has(key)) continue;
+      assigned.add(key);
+      targetSets[index].add(cat.id);
     }
   });
 

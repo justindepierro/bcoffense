@@ -1,5 +1,14 @@
 // Playbook viewer functionality
 
+const PB_PREFERENCE_FILTERS = [
+  { key: "preferredDown", label: "Down", cacheKey: "downs", inputId: "pbFilterDown" },
+  { key: "preferredDistance", label: "Distance", cacheKey: "distances", inputId: "pbFilterDistance" },
+  { key: "preferredSituation", label: "Situation", cacheKey: "situations", inputId: "pbFilterSituation" },
+  { key: "preferredFieldPosition", label: "Field Position", cacheKey: "fieldPositions", inputId: "pbFilterFieldPosition" },
+  { key: "preferredHash", label: "Hash", cacheKey: "hashes", inputId: "pbFilterHash" },
+];
+const PB_PREFERENCE_FILTER_IDS = PB_PREFERENCE_FILTERS.map(({ inputId }) => inputId);
+
 // ── Sorting state ──
 let currentSortColumn = null;
 let currentSortDirection = "asc";
@@ -478,6 +487,9 @@ function populateFilters() {
     _fillSelect("pbFilterMotion", "All Motions", cache.motions);
     _fillSelect("pbFilterProtection", "All Protections", cache.protections);
     _fillSelect("pbFilterTempo", "All Tempos", cache.tempos);
+    for (const { inputId, cacheKey, label } of PB_PREFERENCE_FILTERS) {
+      _fillSelect(inputId, "Any " + label, cache[cacheKey]);
+    }
 
     // Build chip groups
     buildFilterChips();

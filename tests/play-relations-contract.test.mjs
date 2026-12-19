@@ -48,6 +48,18 @@ const makePlays = () => [
 const deepEq = (actual, expected, message) => assert.deepStrictEqual(JSON.parse(JSON.stringify(actual)), expected, message);
 const byId = (list, id) => list.find((play) => play.id === id);
 
+{
+  const rows = makePlays();
+  const { sandbox } = createRuntime(rows);
+  const [source, opposite] = rows;
+  source.seasonMediaIsolated = true;
+  source.oppositeId = opposite.id;
+  const copy = { ...source, id: "script-row", oppositeId: undefined };
+  assert.equal(sandbox.getPlayRelations(copy).opposite, opposite);
+  assert.equal(sandbox.getPlayRelations({ ...copy, mediaId: "deleted" }).opposite, null);
+  assert.equal(sandbox.getPlayRelations({ playbookId: source.id }).opposite, null);
+}
+
 // ── mirrorPlayText ───────────────────────────────────────────────────────
 {
   const { sandbox } = createRuntime([]);

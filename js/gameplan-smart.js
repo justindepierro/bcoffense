@@ -75,10 +75,10 @@ function _gpSmartDetectCriteriaFromBox(boxId, threshold = 0.5) {
         counts[key][v] = (counts[key][v] || 0) + 1;
       });
     };
-    tally("down", splitPV(p.preferredDown));
-    tally("distance", splitPV(p.preferredDistance));
-    tally("situation", splitPV(p.preferredSituation));
-    tally("fieldPosition", splitPV(p.preferredFieldPosition));
+    tally("down", playPreferenceValues("preferredDown", p.preferredDown));
+    tally("distance", playPreferenceValues("preferredDistance", p.preferredDistance));
+    tally("situation", playPreferenceValues("preferredSituation", p.preferredSituation));
+    tally("fieldPosition", playPreferenceValues("preferredFieldPosition", p.preferredFieldPosition));
     const type = GP_TYPE_CHOICES.find((choice) => _gpFilterValueMatches(p.type, choice));
     if (type) tally("type", [_gpCanonicalFilterType(type)]);
     tally(
@@ -118,6 +118,12 @@ async function editGamePlanBoxMatching(boxId, trigger = document.activeElement) 
     })
     .join("");
 
+  const preferenceChecks = (name, field) => {
+    const selected = meta.criteria[name].map((item) => playPreferenceLabel(field, item).toLowerCase());
+    const choices = new Set([...playPreferenceOptions(field).map((item) => item.toLowerCase()), ...selected]);
+    return checks(name, [...choices], selected, (value) => playPreferenceLabel(field, value));
+  };
+
   const csOptions = ["<option value=\"\">— None (auto-detect only) —</option>"]
     .concat(
       (typeof CALLSHEET_CATEGORIES !== "undefined" ? CALLSHEET_CATEGORIES : []).map((cat) => {
@@ -150,19 +156,19 @@ async function editGamePlanBoxMatching(boxId, trigger = document.activeElement) 
         <div class="gp-meta-grid" style="display:grid;gap:var(--space-sm);">
           <div>
             <strong>Down</strong>
-            <div class="gp-meta-row">${checks("down", GP_DOWN_CHOICES, meta.criteria.down)}</div>
+            <div class="gp-meta-row">${preferenceChecks("down", "preferredDown")}</div>
           </div>
           <div>
             <strong>Distance</strong>
-            <div class="gp-meta-row">${checks("distance", GP_DISTANCE_CHOICES, meta.criteria.distance, (s) => s.replace(/\b\w/g, (m) => m.toUpperCase()))}</div>
+            <div class="gp-meta-row">${preferenceChecks("distance", "preferredDistance")}</div>
           </div>
           <div>
             <strong>Situation</strong>
-            <div class="gp-meta-row">${checks("situation", GP_SITUATION_CHOICES, meta.criteria.situation, (s) => s.replace(/\b\w/g, (m) => m.toUpperCase()))}</div>
+            <div class="gp-meta-row">${preferenceChecks("situation", "preferredSituation")}</div>
           </div>
           <div>
             <strong>Field Position</strong>
-            <div class="gp-meta-row">${checks("fieldPosition", GP_FIELD_POSITION_CHOICES, meta.criteria.fieldPosition, (s) => s.replace(/\b\w/g, (m) => m.toUpperCase()))}</div>
+            <div class="gp-meta-row">${preferenceChecks("fieldPosition", "preferredFieldPosition")}</div>
           </div>
           <div>
             <strong>Play Type</strong>
@@ -423,11 +429,7 @@ async function gpSuggestFillBox(boxId) {
 const GP_SMART_PUSH_LIMIT_PER_GROUP = 5;
 
 function _gpSmartPreferredHas(play, field, values) {
-  const wanted = values.map((value) => String(value || "").toLowerCase());
-  const actual = typeof splitPreferredValues === "function"
-    ? splitPreferredValues(play?.[field])
-    : String(play?.[field] || "").toLowerCase().split(/[,|;\/]+/).map((v) => v.trim());
-  return actual.some((value) => wanted.includes(value));
+  return playPreferenceMatches(play, field, values);
 }
 
 function _gpSmartTextHas(play, fields, needles) {
@@ -1351,8 +1353,8 @@ const GP_BUCKET_TEMPLATES = [
     id: "down-distance", icon: "🔢", label: "Down & Distance",
     description: "Auto-target plays for a specific down/distance situation.",
     fields: [
-      { key: "preferredDown", label: "Down", options: ["1", "2", "3", "4"] },
-      { key: "preferredDistance", label: "Distance", options: ["Short", "Medium", "Long"] },
+      { key: "preferredDown", label: "Down" },
+      { key: "preferredDistance", label: "Distance" },
     ]
   },
   {
@@ -1360,18 +1362,16 @@ const GP_BUCKET_TEMPLATES = [
     description: "Auto-target plays preferred for a specific zone of the field.",
     fields: [
       {
-        key: "preferredFieldPosition", label: "Position",
-        options: ["Green", "Lo-RZ", "Hi-RZ", "Goal Line", "Backed Up", "Saigon"]
+        key: "preferredFieldPosition", label: "Position"
       },
     ]
   },
   {
     id: "situation", icon: "🕒", label: "Special Situation",
-    description: "Short Yardage / 2-Min / 4-Min plays.",
+    description: "Choose a situation from Play Editor preferences.",
     fields: [
       {
-        key: "preferredSituation", label: "Situation",
-        options: ["Short Yardage", "2 Minute", "4 Minute"]
+        key: "preferredSituation", label: "Situation"
       },
     ]
   },
@@ -1441,7 +1441,7 @@ async function _gpCreateBucketFromTemplate(template) {
   let dynamicLabelPart = "";
   if (Array.isArray(template.fields)) {
     for (const field of template.fields) {
-      let opts = field.options;
+      let opts = Object.hasOwn(PLAY_PREFERENCES, field.key) ? playPreferenceOptions(field.key) : field.options;
       if (!opts && field.source) opts = _gpUniqueValues(field.source);
       if (!opts || opts.length === 0) {
         showToast(`No values found for ${field.label}.`, { type: "warning" });
@@ -1461,7 +1461,7 @@ async function _gpCreateBucketFromTemplate(template) {
   // Compose default name
   let defaultName = template.defaultName || "";
   if (!defaultName) {
-    if (template.id === "down-distance") defaultName = `${filterCriteria.preferredDown}rd & ${filterCriteria.preferredDistance}`;
+    if (template.id === "down-distance") defaultName = `${formatDownOrdinal(filterCriteria.preferredDown)} & ${filterCriteria.preferredDistance}`;
     else if (template.id === "field-position") defaultName = filterCriteria.preferredFieldPosition;
     else if (template.id === "situation") defaultName = filterCriteria.preferredSituation;
     else if (template.id === "tempo") defaultName = `${filterCriteria.tempo} Tempo`;
@@ -1523,7 +1523,9 @@ function _gpPlayMatchesTemplateCriteria(play, templateId, criteria) {
     if (criteria.vsTag === "Okie") return !!play.goodVsOkie;
     return false;
   }
-  return Object.entries(criteria).every(([k, v]) => (play[k] || "") === v);
+  return Object.entries(criteria).every(([key, value]) => Object.hasOwn(PLAY_PREFERENCES, key)
+    ? playPreferenceMatches(play, key, [value])
+    : (play[key] || "") === value);
 }
 /* -------------------------------------------------------------------------
    Plan Health Score

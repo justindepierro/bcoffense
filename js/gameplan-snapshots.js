@@ -362,7 +362,7 @@ const GP_SEVEN_ON_SEVEN_BOXES = [
     label: "Shot Plays",
     target: 4,
     note: "Explosives and deliberate downfield calls.",
-    criteria: { keyword: "shot | explosive" },
+    criteria: { situation: ["shot play"] },
   },
   {
     id: "7on7-wristband-passes",
@@ -382,7 +382,7 @@ const GP_SEVEN_ON_SEVEN_BOXES = [
     label: "Two-Point Conversion",
     target: 4,
     note: "Must-have two-point calls.",
-    criteria: { keyword: "2 point | 2-point | two point | two-point" },
+    criteria: { situation: ["two-point conversion"] },
   },
 ];
 

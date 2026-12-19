@@ -1598,6 +1598,36 @@ function normalizeTeamPlayer(player = {}) {
   };
 }
 
+// Use the same lifetime as the roster read cache, including save invalidation.
+const keyPlayerRosterIndexes = new WeakMap();
+
+function resolveKeyPlayerName(play, slot) {
+  const id = String(play?.[`keyPlayerRosterId${slot}`] || "").trim();
+  const legacy = String(play?.[`keyPlayerName${slot}`] || "").trim();
+  if (!id && !legacy) return "";
+  const roster = _teamCachedRawGet(STORAGE_KEYS.TEAM_ROSTER, []);
+  if (!Array.isArray(roster)) return id ? "" : legacy;
+  let index = keyPlayerRosterIndexes.get(roster);
+  if (!index) {
+    const byId = new Map();
+    const names = new Set();
+    const ambiguous = new Set();
+    for (const player of roster) {
+      const key = String(player?.id || "").trim();
+      const name = String(player?.name || "").trim();
+      if (key) byId.set(key, byId.has(key) ? "" : name);
+      const normalized = name.toLowerCase();
+      if (names.has(normalized)) ambiguous.add(normalized);
+      names.add(normalized);
+    }
+    index = { byId, ambiguous };
+    keyPlayerRosterIndexes.set(roster, index);
+  }
+  // Name-based destinations cannot distinguish two players with the same name.
+  const name = id ? index.byId.get(id) || "" : legacy;
+  return index.ambiguous.has(name.toLowerCase()) ? "" : name;
+}
+
 function getTeamRoster() {
   const stored = _teamCachedRawGet(STORAGE_KEYS.TEAM_ROSTER, []);
   return Array.isArray(stored)

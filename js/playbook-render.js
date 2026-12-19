@@ -1146,6 +1146,7 @@ function renderPlayerPlaybookSummary({ playerVisiblePlays, searchTerm = "", filt
       "pbFilterMotion",
       "pbFilterProtection",
       "pbFilterTempo",
+      ...PB_PREFERENCE_FILTER_IDS,
     ].some((id) => Boolean(document.getElementById(id)?.value)) ||
     (typeof playerPlaybookStudyFilters !== "undefined" && playerPlaybookStudyFilters.size > 0) ||
     Boolean(document.getElementById("pbGamePlanFilter")?.checked) ||

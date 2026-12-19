@@ -76,14 +76,16 @@ function getFilterCache() {
     ...new Set(plays.flatMap(candidates).map((play) => normalize(play[field])).filter(Boolean)),
   ].sort();
   const unique = (field) => values(field);
+  const preferences = (field) => [...new Set(plays.flatMap(candidates)
+    .flatMap((play) => playPreferenceLabels(field, play[field])))].sort();
 
   _filterCache = {
     types: unique("type"),
-    situations: unique("preferredSituation"),
-    downs: unique("preferredDown"),
-    distances: unique("preferredDistance"),
-    hashes: unique("preferredHash"),
-    fieldPositions: unique("preferredFieldPosition"),
+    situations: preferences("preferredSituation"),
+    downs: preferences("preferredDown"),
+    distances: preferences("preferredDistance"),
+    hashes: preferences("preferredHash"),
+    fieldPositions: preferences("preferredFieldPosition"),
     personnels: unique("personnel"),
     formations: values("formation", (value) => String(value || "").trim()),
     basePlays: values("basePlay", (value) => String(value || "").trim()),

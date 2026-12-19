@@ -154,3 +154,107 @@ test("The dirty close prompt keeps a rejected draft and returns focus after Disc
   await pencil.press("Enter");
   await expect(notes(page)).toHaveValue(calls[1].notes);
 });
+
+test("Independent downs survive editing and match either filter across workflows", async ({ page }, info) => {
+  await edit(page, calls[0].play).press("Enter");
+  await editor(page).locator(".pb-editor-section-toggle").filter({ hasText: "Preferences" }).click();
+  const group = editor(page).getByRole("group", { name: "Preferred downs" });
+  const toggle = (name) => group.getByRole("button", { name, exact: true });
+  const preview = editor(page).locator("#pePreferenceMatches");
+  await page.locator("#pe-preferredSituation").selectOption("Short Yardage");
+  await expect(preview).toContainText("Short Yardage");
+  await expect(preview).not.toContainText("3rd");
+  await toggle("3rd").click();
+  await toggle("2nd").press("Space");
+  await expect(preview).not.toContainText("3rd");
+  await page.locator("#pe-preferredDistance").selectOption("Short");
+  await expect(preview).toContainText("3rd and Short (1-3)");
+  await expect(preview).not.toContainText("2 Down");
+  await page.locator("#pe-preferredFieldPosition").selectOption("Fringe");
+  await expect(preview).toContainText("Red Zone +20");
+  await expect(page.locator("#pe-preferredDown")).toHaveValue("2,3");
+  await group.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: info.outputPath("preference-downs.png"), animations: "disabled" });
+  await control(page, "Save").click();
+  await expect(editor(page)).toBeHidden();
+  await reloadPlaybook(page);
+  await edit(page, calls[0].play).press("Enter");
+  for (const name of ["2nd", "3rd"]) await expect(toggle(name)).toHaveAttribute("aria-pressed", "true");
+  await toggle("3rd").click();
+  await expect(preview).not.toContainText("3rd");
+  await toggle("3rd").click();
+  await control(page, "Save").click();
+  await expect(editor(page)).toBeHidden();
+  await page.locator("#pbFilterToggleBtn").press("Enter");
+  await page.locator("#pbMoreToggle").press("Enter");
+  const down = page.locator("#pbFilterDown");
+  await expect(down.locator("option")).toHaveText(["Any Down", "2", "3"]);
+  for (const target of ["2", "3"]) {
+    await down.selectOption(target);
+    expect(await page.evaluate(() => filteredPlays.map((play) => play.id))).toEqual([calls[0].id]);
+    expect(await page.evaluate((target) => {
+      const play = plays[0];
+      const criteria = { ..._gpEmptyCriteria(), down: [target], distance: ["short"] };
+      scriptSelectedDown = [target];
+      renderAvailablePlays();
+      return [
+        currentFilteredPlayEntries.map(({ play }) => play.id),
+        _gpFilterAnyFieldMatches(play, ["preferredDown"], target),
+        _gpPlayMatchesCriteria(play, criteria),
+        _gpPlayMatchesTemplateCriteria(play, "down-distance", { preferredDown: target, preferredDistance: "Short" }),
+        callSheetPlayMatchesCriteria(play, criteria),
+        matchPlayPreferenceCriteria(play, { down: ["1"] }),
+      ];
+    }, target)).toEqual([[calls[0].id], true, true, true, true, false]);
+  }
+});
+
+test("Preference rules keep field zones and situations distinct and respect explicit choices", async ({ page }) => {
+  const result = await page.evaluate(() => {
+    const zones = ["Green", "Fringe", "High Red Zone", "Lo-RZ", "Goal Line", "Coming Out"];
+    const match = (play) => findMatchingCategories(play);
+    const shots = CS_SEVEN_ON_SEVEN_CATEGORIES.find((cat) => cat.id === "cs-7on7-shots");
+    return {
+      stale: withCurrentPlayPreferences({ ...plays[0], preferredDown: "3" }).preferredDown,
+      legacy: formatDownOrdinal("2 / 3rd,2"),
+      zones: zones.map((preferredFieldPosition) => match({ preferredFieldPosition })),
+      openers: match({ preferredDown: 1, motion: "Jet" }).includes("openers"),
+      explicit: match({ preferredSituation: "Openers|2 Point Plays;Last Play/G-B-O-T" }).sort(),
+      note: callSheetPlayMatchesCriteria({ notes: "No shot" }, shots.criteria),
+      shot: callSheetPlayMatchesCriteria({ preferredSituation: "Shot Play" }, shots.criteria),
+      shortOnly: match({ preferredSituation: "Short Yardage" }),
+      combined: match({ preferredDown: "2nd | 3rd", preferredDistance: "Medium" }).sort(),
+    };
+  });
+  expect(result).toEqual({
+    stale: "", legacy: "2nd / 3rd",
+    zones: [[], ["rz-20"], ["rz-10"], ["rz-5"], ["goal-line"], []],
+    openers: false, explicit: ["2-point", "gbot", "last-plays", "openers"],
+    note: false, shot: true, shortOnly: ["short-yardage"], combined: ["2nd-medium", "3rd-medium"],
+  });
+});
+
+test("Custom team terms survive cancel, save, and reload without creating a down", async ({ page }) => {
+  await edit(page, calls[1].play).press("Enter");
+  await editor(page).locator(".pb-editor-section-toggle").filter({ hasText: "Preferences" }).click();
+  const situation = page.locator("#pe-preferredSituation");
+  const prompt = page.getByRole("dialog", { name: "Add New Option" });
+  await situation.selectOption("Sudden Change");
+  await situation.selectOption("__add_new__");
+  await prompt.getByRole("button", { name: "Cancel" }).click();
+  await expect(situation).toHaveValue("Sudden Change");
+  const term = "After a takeaway";
+  await situation.selectOption("__add_new__");
+  await prompt.locator("input").fill(term);
+  await prompt.locator("input").press("Enter");
+  await expect(situation).toHaveValue(term);
+  await control(page, "Save").click();
+  await expect(editor(page)).toBeHidden();
+  await reloadPlaybook(page);
+  expect(await page.evaluate(() => {
+    const play = plays.find((p) => p.id === "editor-bravo");
+    return [play.preferredSituation, play.preferredDown, play.preferredDistance, getFilterCache().situations];
+  })).toEqual([term, "", "", [term]]);
+  await edit(page, calls[0].play).press("Enter");
+  await expect(situation.locator("option").filter({ hasText: term })).toHaveCount(1);
+});

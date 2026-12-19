@@ -1240,7 +1240,9 @@ function toggleCollapsiblePanel(headerEl) {
 
 function formatDownOrdinal(down) {
   const labels = { "1": "1st", "2": "2nd", "3": "3rd", "4": "4th" };
-  return Object.hasOwn(labels, down) ? labels[down] : `${down}th`;
+  return playPreferenceLabels("preferredDown", down)
+    .map((value) => Object.hasOwn(labels, value) ? labels[value] : value)
+    .join(" / ");
 }
 
 /**
@@ -2163,11 +2165,13 @@ function findPlaybookSourceForPlay(play, list) {
       : [];
   if (!sourceId || !sourceList.length) return null;
 
-  return sourceList.find((candidate) =>
+  if (typeof plays !== "undefined" && sourceList === plays) return resolveWorkflowPlay(play);
+  const matches = sourceList.filter((candidate) =>
     candidate &&
     (candidate.seasonMediaIsolated === true) === (play.seasonMediaIsolated === true) &&
-    String(candidate.id || "").trim() === sourceId,
-  ) || null;
+    getStablePlaySourceId(candidate) === sourceId,
+  );
+  return matches.length === 1 ? matches[0] : null;
 }
 
 function getPlaySourceStatus(play, list) {
@@ -2350,6 +2354,103 @@ function getPlaybookRuntimeIndex() {
 }
 
 // For labels and reports, resolve to one current Playbook row or abstain.
+// Play Editor vocabulary. Normalize for matching only, preserving imported text
+// and keeping situations independent of down, distance and field position.
+const PLAY_PREFERENCES = {
+  preferredDown: ["1", "2", "3", "4"],
+  preferredDistance: ["Short", "Medium", "Long"],
+  preferredSituation: [
+    "Opener", "P and 10", "Short Yardage", "2 Minute", "4 Minute",
+    "G-B-O-T", "Last Play", "Two-Point Conversion", "Shot Play",
+    "Red Zone", "Silver", "Bad Weather", "Sudden Change", "After Timeout",
+  ],
+  preferredFieldPosition: [
+    "Saigon", "Backed Up", "Coming Out", "Green", "Midfield",
+    "Plus Territory", "Fringe", "Hi-RZ", "Lo-RZ", "Goal Line",
+  ],
+  preferredHash: ["Left", "Middle", "Right", "Any"],
+};
+
+const PLAY_PREFERENCE_ALIASES = {
+  preferredDown: {
+    "1st": "1", first: "1", "2nd": "2", second: "2",
+    "3rd": "3", third: "3", "4th": "4", fourth: "4",
+  },
+  preferredDistance: { s: "Short", "1-3": "Short", m: "Medium", "4-6": "Medium", l: "Long", "7+": "Long" },
+  preferredHash: { l: "Left", m: "Middle", r: "Right" },
+  preferredSituation: {
+    openers: "Opener", "p & 10": "P and 10", "p&10": "P and 10", gbot: "G-B-O-T",
+    "2-minute": "2 Minute", "4-minute": "4 Minute", "last plays": "Last Play",
+    "shot plays": "Shot Play", "two point conversion": "Two-Point Conversion",
+    "2 point plays": "Two-Point Conversion", "2 point": "Two-Point Conversion",
+    "two point": "Two-Point Conversion", "2-point": "Two-Point Conversion",
+  },
+  preferredFieldPosition: {
+    "low red zone": "Lo-RZ", "low rz": "Lo-RZ", "lo rz": "Lo-RZ",
+    "high red zone": "Hi-RZ", "high rz": "Hi-RZ", "hi rz": "Hi-RZ",
+    goalline: "Goal Line", backedup: "Backed Up", rz: "Red Zone",
+  },
+};
+
+function playPreferenceLabel(field, value) {
+  const raw = String(value ?? "").trim();
+  const key = raw.toLowerCase();
+  const aliases = PLAY_PREFERENCE_ALIASES[field];
+  if (aliases && Object.hasOwn(aliases, key)) return aliases[key];
+  return PLAY_PREFERENCES[field]?.find((option) => option.toLowerCase() === key) || raw;
+}
+
+// A saved practice or board can predate a preference edit. Read the
+// current linked preferences for a new transfer without changing its source.
+function withCurrentPlayPreferences(play) {
+  const source = resolveWorkflowPlay(play);
+  if (!source || source === play) return play;
+  const result = { ...play };
+  for (const key of Object.keys(PLAY_PREFERENCES)) result[key] = source[key] ?? "";
+  return result;
+}
+
+function playPreferenceValues(field, value) {
+  return playPreferenceLabels(field, value).map((part) => part.toLowerCase());
+}
+
+function playPreferenceLabels(field, value) {
+  return [...new Set(String(value ?? "").split(/[,|;\/]+/).map((part) =>
+    playPreferenceLabel(field, part),
+  ).filter(Boolean))];
+}
+
+function playPreferenceMatches(play, field, targets) {
+  const actual = playPreferenceValues(field, play?.[field]);
+  return targets.some((target) => actual.includes(playPreferenceLabel(field, target).toLowerCase()));
+}
+
+function playPreferenceOptions(field) {
+  const options = new Map(PLAY_PREFERENCES[field].map((value) => [value.toLowerCase(), value]));
+  for (const play of plays) {
+    for (const value of playPreferenceLabels(field, play?.[field])) {
+      if (value && !options.has(value.toLowerCase())) options.set(value.toLowerCase(), value);
+    }
+  }
+  return [...options.values()];
+}
+
+// Null means the rule contains no preference criteria. Callers may still
+// require type, coverage, player or keyword criteria.
+function matchPlayPreferenceCriteria(play, criteria) {
+  let matched = null;
+  for (const [key, field] of [
+    ["down", "preferredDown"], ["distance", "preferredDistance"],
+    ["situation", "preferredSituation"], ["fieldPosition", "preferredFieldPosition"],
+  ]) {
+    const targets = criteria[key];
+    if (!Array.isArray(targets) || !targets.length) continue;
+    if (!playPreferenceMatches(play, field, targets)) return false;
+    matched = true;
+  }
+  return matched;
+}
+
 // A preferred down, scout look or player assignment is not part of the call.
 // Never fall through from a missing stable source to a similar-looking play.
 const WORKFLOW_CALL_FIELDS = [
@@ -3156,22 +3257,16 @@ function getBestDefensiveLook(play) {
   // Build filters from play's preferred fields
   const filters = {};
   if (play.preferredDown) {
-    filters.down = play.preferredDown
-      .toString()
-      .split(/[,\/]/)
-      .map((s) => s.trim());
+    filters.down = playPreferenceValues("preferredDown", play.preferredDown);
   }
   if (play.preferredDistance) {
-    const dist = play.preferredDistance.toLowerCase().trim();
+    const dist = playPreferenceLabel("preferredDistance", play.preferredDistance).toLowerCase();
     if (dist === "short") filters.distRange = [1, 3];
     else if (dist === "medium") filters.distRange = [4, 6];
     else if (dist === "long") filters.distRange = [7, 99];
   }
   if (play.preferredSituation) {
-    const sits = play.preferredSituation
-      .split(/[,\/]/)
-      .map((s) => s.trim())
-      .filter(Boolean);
+    const sits = playPreferenceLabels("preferredSituation", play.preferredSituation);
     if (sits.length > 0) filters.situation = sits;
   }
 

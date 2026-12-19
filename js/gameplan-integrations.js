@@ -41,7 +41,8 @@ function _gpRenderHandoffReview(groups) {
  * - Source box id is included as a fallback so the box's natural type
  *   bucket gets filled even when the play lacks preferred fields.
  */
-function _gpComputeCallSheetTargets(play, sourceBoxId) {
+function _gpComputeCallSheetTargets(play, sourceBoxId, sourceBoard) {
+  if (!isCallSheetPlayAllowed(play)) return new Set();
   const targets = new Set();
   // 1) Auto categories (front + back via preferred fields and play type)
   if (typeof findMatchingCategories === "function") {
@@ -52,7 +53,7 @@ function _gpComputeCallSheetTargets(play, sourceBoxId) {
   // 2) Box-meta override: explicit Push-to-Call-Sheet category set on this box
   if (sourceBoxId) {
     try {
-      const board = _gpEnsureBoard();
+      const board = sourceBoard || _gpEnsureBoard();
       const meta = _gpGetBoxMeta(board, sourceBoxId);
       if (meta.callSheetCategoryId) targets.add(meta.callSheetCategoryId);
     } catch (error) { console.warn("Game plan box category override could not be read:", error); }
@@ -60,7 +61,10 @@ function _gpComputeCallSheetTargets(play, sourceBoxId) {
   // 3) Source box → type bucket fallback (always include if box maps to one)
   const fb = sourceBoxId ? GP_BOX_TO_CALLSHEET[sourceBoxId] : null;
   if (fb) targets.add(fb);
-  return targets;
+  const hidden = getHiddenCallSheetCategoryIds();
+  return new Set([...targets].filter((id) =>
+    !hidden.has(id) && CALLSHEET_CATEGORIES.some((category) => category.id === id),
+  ));
 }
 
 /**
@@ -73,10 +77,8 @@ function _gpPushPlayIntoCategory(play, categoryId, fallbackWristbandNumber = nul
   const externalPlay = _gpExternalPlayCopy(play);
   if (!callSheet[categoryId]) callSheet[categoryId] = { left: [], right: [] };
   const bucket = callSheet[categoryId];
-  const exists =
-    (bucket.left || []).some((x) => _gpAssignmentIdentity(x) === _gpAssignmentIdentity(externalPlay)) ||
-    (bucket.right || []).some((x) => _gpAssignmentIdentity(x) === _gpAssignmentIdentity(externalPlay));
-  if (exists) return false;
+  const matches = (row) => row && !row._blank && !row._divider && gamePlanTransferCallsMatch(row, externalPlay);
+  if (bucket.left?.some(matches) || bucket.right?.some(matches)) return false;
   const wb = (
     typeof getWristbandNumberForPlay === "function"
       ? getWristbandNumberForPlay(externalPlay)
@@ -130,7 +132,13 @@ function planCallSheetPlayTransfer(entries, { fallbackCategoryId = "", numberSou
   const visibleIds = new Set(visibleCategories.map((category) => category.id));
   const eligible = [];
   const excluded = [];
-  entries.forEach((entry) => (isCallSheetPlayAllowed(entry.play) ? eligible : excluded).push(entry));
+  for (const entry of entries) {
+    if (isCallSheetPlayAllowed(entry.play)) {
+      eligible.push({ ...entry, play: withCurrentPlayPreferences(entry.play) });
+    } else {
+      excluded.push(entry);
+    }
+  }
   const playerTargets = buildPlayerCategoryAutoFillTargets(eligible);
   const plays = [];
   const linkedWristband = callSheetSettings.loadedWristbandId || callSheetSettings.loadedWristbandName;
@@ -146,7 +154,10 @@ function planCallSheetPlayTransfer(entries, { fallbackCategoryId = "", numberSou
       item = { play, wristbandNumber: (sourceNumber ? wristbandNumber : linkedNumber) ?? null, targets: new Set() };
       plays.push(item);
     }
-    const targets = _gpComputeCallSheetTargets(play, sourceBoxId || String(play.type || ""));
+    const targets = _gpComputeCallSheetTargets(play, sourceBoxId);
+    // A type can supply a default bucket, never an opponent's box settings.
+    const fallback = !sourceBoxId && GP_BOX_TO_CALLSHEET[play.type];
+    if (fallback) targets.add(fallback);
     [...targets, ...playerTargets[index]].forEach((id) => {
       if (visibleIds.has(id)) item.targets.add(id);
     });

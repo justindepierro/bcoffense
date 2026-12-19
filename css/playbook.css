@@ -4290,6 +4290,30 @@ body.shell-tablet #playbook .pb-card-actions {
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 6px 10px;
 }
+.pb-down-label {
+  font-size: var(--font-size-xs);
+  font-weight: 600;
+  color: var(--color-text-secondary);
+}
+.pb-down-options {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4px;
+}
+.pb-down-options .btn {
+  min-width: 0;
+  min-height: 36px;
+  padding-inline: 2px;
+  overflow-wrap: anywhere;
+  border: 1px solid var(--color-border-input);
+  background: var(--color-bg-input);
+  color: var(--color-text);
+}
+.pb-down-options .btn[aria-pressed="true"] {
+  background: var(--color-primary);
+  color: var(--color-white);
+  font-weight: 700;
+}
 .pb-editor-grid .pb-editor-field-wide {
   grid-column: 1 / -1;
 }

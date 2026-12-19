@@ -524,12 +524,14 @@ function restoreSavedScriptWorkspace(workspace) {
     : null;
   if (filters) {
     const uniqueValues = (values) => Array.isArray(values) ? [...new Set(values)] : [];
+    const preferences = (field, values) => [...new Set(uniqueValues(values)
+      .flatMap((value) => playPreferenceLabels(field, value)))];
     scriptSelectedTypes = uniqueValues(filters.selectedTypes);
-    scriptSelectedSituation = uniqueValues(filters.selectedSituation);
-    scriptSelectedDown = uniqueValues(filters.selectedDown);
-    scriptSelectedDistance = uniqueValues(filters.selectedDistance);
-    scriptSelectedHash = uniqueValues(filters.selectedHash);
-    scriptSelectedFieldPos = uniqueValues(filters.selectedFieldPos);
+    scriptSelectedSituation = preferences("preferredSituation", filters.selectedSituation);
+    scriptSelectedDown = preferences("preferredDown", filters.selectedDown);
+    scriptSelectedDistance = preferences("preferredDistance", filters.selectedDistance);
+    scriptSelectedHash = preferences("preferredHash", filters.selectedHash);
+    scriptSelectedFieldPos = preferences("preferredFieldPosition", filters.selectedFieldPos);
     scriptSelectedPersonnel = uniqueValues(filters.selectedPersonnel);
 
     const formationFilter = document.getElementById("scriptFilterFormation");

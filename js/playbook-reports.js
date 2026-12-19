@@ -58,6 +58,7 @@ function _pbBalanceHasActiveFilters() {
     "pbFilterMotion",
     "pbFilterProtection",
     "pbFilterTempo",
+    ...PB_PREFERENCE_FILTER_IDS,
   ];
   return (
     (typeof activeTypeChips !== "undefined" && activeTypeChips.size > 0) ||
@@ -312,53 +313,24 @@ function clearPlaybookBalanceFilters() {
   _pbReopenReportAfterClearing(closePlaybookBalanceReport, openPlaybookBalanceReport);
 }
 
-const PB_SITUATION_DOWNS = ["1", "2", "3", "4"];
-const PB_SITUATION_DISTANCES = ["Short", "Medium", "Long"];
-const PB_SITUATION_FIELD_ZONES = [
-  "Green",
-  "Lo-RZ",
-  "Hi-RZ",
-  "Goal Line",
-  "Backed Up",
-  "Saigon",
-];
+const PB_SITUATION_DOWNS = PLAY_PREFERENCES.preferredDown;
+const PB_SITUATION_DISTANCES = PLAY_PREFERENCES.preferredDistance;
+const PB_SITUATION_FIELD_ZONES = PLAY_PREFERENCES.preferredFieldPosition;
 
 function _pbSituationClean(value) {
   return String(value || "").trim();
 }
 
 function _pbSituationNormalizeDown(value) {
-  const raw = _pbSituationClean(value);
-  const lower = raw.toLowerCase();
-  if (!raw) return "No Down";
-  if (/^(1|1st|first)\b/.test(lower)) return "1";
-  if (/^(2|2nd|second)\b/.test(lower)) return "2";
-  if (/^(3|3rd|third)\b/.test(lower)) return "3";
-  if (/^(4|4th|fourth)\b/.test(lower)) return "4";
-  return raw;
+  return playPreferenceLabel("preferredDown", value) || "No Down";
 }
 
 function _pbSituationNormalizeDistance(value) {
-  const raw = _pbSituationClean(value);
-  const lower = raw.toLowerCase();
-  if (!raw) return "No Distance";
-  if (lower.includes("short") || lower === "s" || lower === "1-3") return "Short";
-  if (lower.includes("medium") || lower === "m" || lower === "4-6") return "Medium";
-  if (lower.includes("long") || lower === "l" || lower === "7+") return "Long";
-  return raw;
+  return playPreferenceLabel("preferredDistance", value) || "No Distance";
 }
 
 function _pbSituationNormalizeField(value) {
-  const raw = _pbSituationClean(value);
-  const lower = raw.toLowerCase().replace(/[\s_-]+/g, " ");
-  if (!raw) return "No Field Zone";
-  if (lower === "fringe") return "Green";
-  if (lower === "lo rz" || lower === "low rz" || lower === "low red zone") return "Lo-RZ";
-  if (lower === "hi rz" || lower === "high rz" || lower === "high red zone" || lower === "red zone") return "Hi-RZ";
-  if (lower === "goal line" || lower === "goalline") return "Goal Line";
-  if (lower === "backed up" || lower === "backedup" || lower === "own territory") return "Backed Up";
-  const known = PB_SITUATION_FIELD_ZONES.find((zone) => zone.toLowerCase() === lower);
-  return known || raw;
+  return playPreferenceLabel("preferredFieldPosition", value) || "No Field Zone";
 }
 
 function _pbSituationNormalizeTempo(value) {

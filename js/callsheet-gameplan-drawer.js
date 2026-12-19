@@ -80,9 +80,9 @@ function _gpDrawerSourcePlays() {
   return plays.filter((play) => all.has(playSignature(play)));
 }
 
-function _gpDrawerSourceBoxId(play) {
+function _gpDrawerSourceBox(play) {
   const key = _gpDrawerPlayKey(play);
-  if (!key) return "";
+  if (!key) return {};
   const boards = [];
   if (typeof _gpEnsureBoard === "function") boards.push(_gpEnsureBoard());
   if (_gpDrawerState.scope === "all" && typeof _gpLoadBoards === "function") {
@@ -91,10 +91,10 @@ function _gpDrawerSourceBoxId(play) {
   for (const board of boards) {
     for (const [boxId, bucket] of Object.entries(board?.assignments || {})) {
       if (typeof GP_HOLDING_ID !== "undefined" && boxId === GP_HOLDING_ID) continue;
-      if ((bucket || []).some((entry) => _gpDrawerPlayKey(entry) === key)) return boxId;
+      if ((bucket || []).some((entry) => _gpDrawerPlayKey(entry) === key)) return { boxId, board };
     }
   }
-  return "";
+  return {};
 }
 
 function _gpDrawerFilterAndSort(source, usageMap) {
@@ -593,7 +593,8 @@ async function autoRouteGameplanDrawerPlays() {
   visible.forEach((play, index) => {
     // If the same play appears in several Game Plan boxes, routing remains
     // idempotent because _gpPushPlayIntoCategory dedupes by canonical identity.
-    const targets = _gpComputeCallSheetTargets(play, _gpDrawerSourceBoxId(play));
+    const { boxId, board } = _gpDrawerSourceBox(play);
+    const targets = _gpComputeCallSheetTargets(play, boxId, board);
     (playerTargets[index] || new Set()).forEach((id) => targets.add(id));
     if (!targets.size) {
       unmatched += 1;

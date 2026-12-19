@@ -281,6 +281,9 @@ function filterPlays(options = {}) {
   const motion = document.getElementById("pbFilterMotion")?.value || "";
   const protection = document.getElementById("pbFilterProtection")?.value || "";
   const tempo = document.getElementById("pbFilterTempo")?.value || "";
+  const preferences = PB_PREFERENCE_FILTERS.map(({ key, inputId }) =>
+    [key, document.getElementById(inputId)?.value],
+  ).filter(([, value]) => value);
   const search =
     document.getElementById("searchPlay")?.value?.trim().toLowerCase() || "";
   const tagSearch = search.startsWith("#") && !_isPlayerPlaybookViewer()
@@ -400,6 +403,7 @@ function filterPlays(options = {}) {
       if (motion && candidate.motion !== motion) return false;
       if (protection && candidate.protection !== protection) return false;
       if (tempo && candidate.tempo !== tempo) return false;
+      if (preferences.some(([key, value]) => !playPreferenceMatches(candidate, key, [value]))) return false;
       if (search && !tagSearch) {
         const candidateSearchText = PLAYBOOK_RUNTIME_SEARCH_FIELDS
           .map((field) => candidate[field])
@@ -471,6 +475,7 @@ function clearFilters() {
     "pbFilterMotion",
     "pbFilterProtection",
     "pbFilterTempo",
+    ...PB_PREFERENCE_FILTER_IDS,
   ].forEach((id) => {
     const el = document.getElementById(id);
     if (el) el.value = "";
@@ -827,6 +832,7 @@ function updateActiveFilterBar() {
     { id: "pbFilterMotion", prefix: "Motion" },
     { id: "pbFilterProtection", prefix: "Protection" },
     { id: "pbFilterTempo", prefix: "Tempo" },
+    ...PB_PREFERENCE_FILTERS.map(({ inputId, label }) => ({ id: inputId, prefix: label })),
   ].forEach(({ id, prefix }) => {
     const value = document.getElementById(id)?.value;
     if (value) {
@@ -898,7 +904,7 @@ function updateActiveFilterBar() {
   }
 
   // Update "More Filters" toggle badge to show count of hidden active filters
-  const moreFilterIds = ["filterFormation", "filterBasePlay", "pbFilterBack", "pbFilterMotion", "pbFilterProtection", "pbFilterTempo"];
+  const moreFilterIds = ["filterFormation", "filterBasePlay", "pbFilterBack", "pbFilterMotion", "pbFilterProtection", "pbFilterTempo", ...PB_PREFERENCE_FILTER_IDS];
   const moreCount = moreFilterIds.filter((id) => document.getElementById(id)?.value).length;
   const moreToggle = document.getElementById("pbMoreToggle");
   if (moreToggle) {

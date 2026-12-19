@@ -1,6 +1,6 @@
 # How BCOffense labels a play
 
-Updated for v2224. Use this guide when a call looks assigned somewhere unexpected.
+Updated for v2225. Use this guide when a call looks assigned somewhere unexpected.
 
 ## Trace a third-down label
 
@@ -10,11 +10,26 @@ Updated for v2224. Use this guide when a call looks assigned somewhere unexpecte
 | Playbook · Game Plan filter | The call is on the active opponent's board, including Holding, or tagged for that opponent. | A tag can survive without a board assignment. A tag alone contributes no drafted reps or coverage. |
 | Game Plan · bucket | A snapshot is stored in that bucket on the selected opponent's board. | Check the renamed bucket, Holding and hidden buckets. A saved plan and a working board can differ. |
 | Game Plan · coverage tile or matrix | A drafted snapshot matches a preferred situation. | Check the saved down and distance. Rows of the matrix are actual buckets. Columns describe preferences. Clicking a tile also filters the library, which can show additional unassigned calls. |
-| Call Sheet · third and short | A call was placed manually or through a transfer or fill. | Full Playbook auto-fill includes plays outside Game Plan. Default third-and-short categories accept either third down with short distance or the Short Yardage situation. Custom criteria can change this. There is no per-cell audit trail identifying the original action. |
+| Call Sheet · third and short | A call was placed manually or through a transfer or fill. | Full Playbook auto-fill includes plays outside Game Plan. Default 3rd and Short requires down 3 and Short distance. The 2 Down box stays manual by default. Custom criteria can change this. There is no per-cell audit trail identifying the original action. |
 | Script · GP badge | The call came from a plan when added. | The stored source tracks the original board and boxes. Moving a card later does not rewrite old practice history. |
 | Scout recommendation | A play fits scouting evidence. | A recommendation is separate from a saved assignment. |
 
-**Example.** A play marked Short Yardage without a preferred down can land on a third-and-short Call Sheet after auto-fill. It will not increase the Game Plan third-and-short tile merely because it is on that sheet. The tile needs a drafted entry with both preferred values. A single drafted entry can match several situations. Each bucket placement counts toward coverage, while teaching counts the same play and personnel version once.
+## Play Editor preferences
+
+The Playbook row owns the preferences. Selecting 2nd and 3rd saves `2,3` for CSV compatibility. Both filters return that play once. Multiple values within one field are alternatives. Different fields must all match. For example, a Short play on 2nd and 3rd qualifies for both downs at Short distance. Short Yardage alone supplies no down or distance.
+
+The editor shows preference matches for the active Call Sheet rules. It does not place calls. Play types, key player priorities and explicit Game Plan destinations can add other placements during a transfer. The weekly board, sheet and saved snapshots retain their own placements. A Script or Wristband play with type Run cannot borrow the Run box’s custom destination.
+
+| Default routing | Evidence |
+| --- | --- |
+| Red Zone +20, +10, +5 | Fringe, Hi-RZ, Lo-RZ respectively, following the field zones in Vision and the coaching notes in Constraints. Green stays separate. |
+| Goal Line | Goal Line field position, 5 and in. |
+| Openers | Opener situation or legacy Opener type on the standard sheet. Motion alone can inform recommendations. |
+| P and 10 | Explicit P and 10 or the standard neutral first-down rule. |
+| G-B-O-T, Last Plays, 2 Point Plays | Explicit situation. |
+| 7-on-7 Shot Plays and Two-Point Conversion | Explicit situations in new templates. Previously saved custom rules can still use keywords. |
+
+[Preference helpers](../../js/utils.js) read comma, pipe, semicolon and slash separators and preserve original values until edited. New team terms become options after saving a play. A new term does not create a bucket. [Editor and filter tests](../../tests/specs/103-desktop-playbook-editor.spec.js) cover save, reload, independent down filters and zone placement.
 
 ## Which question is the code answering?
 
@@ -26,6 +41,6 @@ Updated for v2224. Use this guide when a call looks assigned somewhere unexpecte
 
 ## Boundaries and regression checks
 
-Keep search, similarity reports, import repair and automatic placement separate from evidence of membership. In particular, `csPlayKey` groups similar calls for duplicate detection and auto-fill. `_gpPlaySignature` still underlies board selection and some transfer operations. Neither proves which current Playbook row owns a historical placement. Changes to those write paths need separate duplicate, save, undo and restore tests. This pass does not rewrite existing assignments.
+Keep search, similarity reports, import repair and automatic placement separate from evidence of membership. Auto-fill deduplicates by source and personnel version, falling back to `csPlayKey` for unresolved legacy calls. `_gpPlaySignature` still underlies board selection and some transfer operations. Neither proves which current Playbook row owns a historical placement. Changes to those write paths need separate duplicate, save, undo and restore tests. This pass does not rewrite existing assignments.
 
 Run [identity cases](../../tests/gameplan-playbook-filter-contract.test.mjs) and the desktop specs for [teaching and cross-screen labels](../../tests/specs/153-desktop-play-readiness.spec.js), [coverage](../../tests/specs/60-desktop-gameplan-smart.spec.js), [wristband repair](../../tests/specs/144-desktop-script-wristband-controls.spec.js) and [board plus tag filters](../../tests/specs/101-desktop-playbook-filters.spec.js). Keep a same-name pair with different IDs, an old renamed copy, a missing source, ambiguous legacy copies, an isolated season, two personnel versions and a Holding-only call in the test set.

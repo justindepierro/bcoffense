@@ -81,54 +81,12 @@ const PLAYBOOK_HEALTH_CSV_GROUPS = [
   },
 ];
 
-const PLAYBOOK_HEALTH_CSV_VALUE_RULES = [
-  {
-    key: "preferredDown",
-    label: "PreferredDown",
-    allowed: ["1", "2", "3", "4"],
-    expected: "1, 2, 3, or 4",
-  },
-  {
-    key: "preferredDistance",
-    label: "PreferredDistance",
-    allowed: ["short", "medium", "long"],
-    expected: "Short, Medium, or Long",
-  },
-  {
-    key: "preferredHash",
-    label: "PreferredHash",
-    allowed: ["left", "middle", "right", "any", "l", "m", "r"],
-    expected: "Left, Middle, Right, Any, L, M, or R",
-  },
-  {
-    key: "preferredFieldPosition",
-    label: "PreferredFieldPosition",
-    allowed: [
-      "green",
-      "fringe",
-      "lo-rz",
-      "low red zone",
-      "low rz",
-      "hi-rz",
-      "high red zone",
-      "high rz",
-      "red zone",
-      "goal line",
-      "goalline",
-      "backed up",
-      "backedup",
-      "own territory",
-      "saigon",
-    ],
-    expected: "Green, Lo-RZ, Hi-RZ, Goal Line, Backed Up, or Saigon",
-  },
-  {
-    key: "preferredSituation",
-    label: "PreferredSituation",
-    allowed: ["short yardage", "2 minute", "4 minute", "opener", "openers"],
-    expected: "Short Yardage, 2 Minute, 4 Minute, or Openers",
-  },
-];
+const PLAYBOOK_HEALTH_CSV_VALUE_RULES = Object.entries(PLAY_PREFERENCES).map(([key, choices]) => ({
+  key,
+  label: key[0].toUpperCase() + key.slice(1),
+  allowed: [...choices.map((value) => value.toLowerCase()), ...Object.keys(PLAY_PREFERENCE_ALIASES[key])],
+  expected: choices.join(", "),
+}));
 
 function _pbHealthNorm(value) {
   if (typeof normalizePlayCompareValue === "function") {
@@ -353,7 +311,9 @@ function _pbHealthCategoryPage(cat) {
 }
 
 function _pbHealthCategoryIsAuto(cat) {
-  if (!cat || cat.custom) return false;
+  if (!cat) return false;
+  if (cat.criteria) return true;
+  if (cat.custom) return false;
   if (cat.playerSpecific) return true;
   return !cat.manual && Boolean(
     cat.playType ||
@@ -365,7 +325,10 @@ function _pbHealthCategoryIsAuto(cat) {
 }
 
 function _pbHealthCategoryCleanupKey(cat) {
-  if (cat?.playerSpecific) return "keyPlayerName1";
+  if (cat?.criteria?.situation?.length) return "preferredSituation";
+  if (cat?.criteria?.fieldPosition?.length) return "preferredFieldPosition";
+  if (cat?.criteria?.coverage?.length) return "practiceCoverage";
+  if (cat?.criteria?.keyPlayer || cat?.playerSpecific) return "keyPlayerName1";
   if (cat?.playType) return "type";
   if (cat?.position) return "preferredFieldPosition";
   if (cat?.situation) return "preferredSituation";
@@ -390,9 +353,9 @@ function _pbHealthCategoryLimit(cat) {
 }
 
 function _pbHealthCategoryPlayKey(play, index) {
-  if (typeof csPlayKey === "function") {
+  if (typeof callSheetAutoFillKey === "function") {
     try {
-      const key = csPlayKey(play);
+      const key = callSheetAutoFillKey(play);
       if (key) return key;
     } catch (_err) {
       // Fall through to the local identity key.
@@ -404,7 +367,7 @@ function _pbHealthCategoryPlayKey(play, index) {
 function _pbHealthAnalyzeCategories(entries) {
   const categories =
     typeof CALLSHEET_CATEGORIES !== "undefined" && Array.isArray(CALLSHEET_CATEGORIES)
-      ? CALLSHEET_CATEGORIES.filter(_pbHealthCategoryIsAuto)
+      ? getCallSheetTransferCategories().filter(_pbHealthCategoryIsAuto)
       : [];
   if (!categories.length) {
     return {
@@ -543,6 +506,8 @@ function _pbHealthCsvFormatFieldList(fields, stats) {
 function _pbHealthCsvInvalidValues(entries) {
   const issues = [];
   PLAYBOOK_HEALTH_CSV_VALUE_RULES.forEach((rule) => {
+    // Team-authored situations and zones have an open vocabulary in the editor.
+    if (rule.key === "preferredSituation" || rule.key === "preferredFieldPosition") return;
     const allowed = new Set(rule.allowed);
     const byValue = new Map();
     entries.forEach((entry) => {

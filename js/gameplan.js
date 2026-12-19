@@ -278,10 +278,6 @@ const GP_CRITERIA_FIELDS = [
   "keyword",
 ];
 
-const GP_DOWN_CHOICES = ["1", "2", "3", "4"];
-const GP_DISTANCE_CHOICES = ["short", "medium", "long"];
-const GP_SITUATION_CHOICES = ["short yardage", "2 minute", "4 minute", "opener"];
-const GP_FIELD_POSITION_CHOICES = ["green", "lo-rz", "hi-rz", "goal line", "backed up", "saigon"];
 const GP_TYPE_CHOICES = [
   "Run", "Pass", "Drop", "Screen", "Quick", "Play Action", "Play Pass",
   "RPO", "Run Option", "Movement",
@@ -411,43 +407,7 @@ function _gpKeywordMatchesPlay(play, rawKeyword) {
  */
 function _gpPlayMatchesCriteria(play, criteria) {
   if (!play || !criteria || !_gpHasCriteria(criteria)) return false;
-  const splitPV = (v) =>
-    typeof splitPreferredValues === "function"
-      ? splitPreferredValues(v)
-      : (v ? String(v).toLowerCase().split(/[,|;\/]+/).map((s) => s.trim()).filter(Boolean) : []);
-
-  // down
-  if (criteria.down.length > 0) {
-    const playDowns = splitPV(play.preferredDown);
-    if (!criteria.down.some((d) => playDowns.includes(String(d).toLowerCase()))) return false;
-  }
-  // distance
-  if (criteria.distance.length > 0) {
-    const playDist = splitPV(play.preferredDistance);
-    if (!criteria.distance.some((d) => playDist.includes(d))) return false;
-  }
-  // situation
-  if (criteria.situation.length > 0) {
-    const playSit = splitPV(play.preferredSituation);
-    if (!criteria.situation.some((s) => playSit.includes(s))) return false;
-  }
-  // field position (with simple alias support so RZ-20 ≈ Hi-RZ)
-  if (criteria.fieldPosition.length > 0) {
-    const playPos = splitPV(play.preferredFieldPosition);
-    const aliases = {
-      green: ["green", "fringe"],
-      "lo-rz": ["lo-rz", "low red zone", "low rz"],
-      "hi-rz": ["hi-rz", "high red zone", "high rz", "red zone", "rz", "rz-20"],
-      "goal line": ["goal line", "goalline"],
-      "backed up": ["backed up", "backedup", "own territory"],
-      saigon: ["saigon"],
-    };
-    const ok = criteria.fieldPosition.some((target) => {
-      const group = aliases[target] || [target];
-      return playPos.some((pv) => group.includes(pv));
-    });
-    if (!ok) return false;
-  }
+  if (matchPlayPreferenceCriteria(play, criteria) === false) return false;
   // play type (exact, case-insensitive)
   if (criteria.type.length > 0) {
     const type = GP_TYPE_ALIASES[play.type] || play.type || "";
@@ -464,7 +424,7 @@ function _gpPlayMatchesCriteria(play, criteria) {
     const coverages =
       typeof splitCoverageValues === "function"
         ? splitCoverageValues(play.practiceCoverage)
-        : splitPV(play.practiceCoverage);
+        : splitPreferredValues(play.practiceCoverage);
     if (
       !criteria.coverage.some((target) =>
         coverages.some((coverage) => _gpCoverageMatchesTarget(coverage, target)),
@@ -473,26 +433,7 @@ function _gpPlayMatchesCriteria(play, criteria) {
       return false;
     }
   }
-  // Key player matches names or position labels. "Running Back" also accepts RB.
-  if (criteria.keyPlayer && criteria.keyPlayer.trim()) {
-    const target = criteria.keyPlayer.trim().toLowerCase();
-    const names = [play.keyPlayerName1, play.keyPlayerName2, play.keyPlayerName3]
-      .map((n) => (typeof n === "string" ? n.toLowerCase().trim() : ""))
-      .filter(Boolean);
-    const positions = [play.keyPlayer1, play.keyPlayer2, play.keyPlayer3]
-      .map((position) =>
-        typeof position === "string" ? position.toLowerCase().trim() : "",
-      )
-      .filter(Boolean);
-    const targetAliases =
-      target === "running back" ? ["running back", "rb"] : [target];
-    if (
-      !names.some((name) => targetAliases.includes(name)) &&
-      !positions.some((position) => targetAliases.includes(position))
-    ) {
-      return false;
-    }
-  }
+  if (!callSheetKeyPlayerMatches(play, criteria.keyPlayer)) return false;
   if (!_gpKeywordMatchesPlay(play, criteria.keyword)) return false;
   return true;
 }
@@ -574,7 +515,7 @@ const GP_COVERAGE_SCENARIOS = [
   {
     // The single-value field selector cannot express both red zones.
     id: "rz", label: "Red Zone", filters: {},
-    match: (play) => ["Lo-RZ", "Hi-RZ"].some((zone) => _gpFilterAnyFieldMatches(play, ["preferredFieldPosition"], zone)),
+    match: (play) => ["Lo-RZ", "Hi-RZ", "Red Zone"].some((zone) => _gpFilterAnyFieldMatches(play, ["preferredFieldPosition"], zone)),
   },
   _gpCoverageScenario("goal-line", "Goal Line", { preferredFieldPosition: "Goal Line" }),
   _gpCoverageScenario("backed-up", "Backed Up", { preferredFieldPosition: "Backed Up" }),
@@ -1219,8 +1160,8 @@ function _gpFilterAnyFieldMatches(play, fields, target) {
   if (!wanted) return true;
   return fields.some((field) => {
     const value = play?.[field];
-    if (_gpFilterValueMatches(value, wanted)) return true;
-    return field.startsWith("preferred") && splitPreferredValues(String(value ?? "")).includes(wanted);
+    if (Object.hasOwn(PLAY_PREFERENCES, field) && playPreferenceMatches(play, field, [wanted])) return true;
+    return _gpFilterValueMatches(value, wanted);
   });
 }
 
@@ -1439,37 +1380,18 @@ function initGamePlan() {
 // directly, but the game plan stored a `{...play}` copy at drop time, so
 // edits to tags/notes/key players/etc. don't appear in the game plan boxes
 // until we re-hydrate. Linked snapshots resolve by immutable source ID, with
-// `_gpPlaySignature` kept only as a legacy fallback. Any snapshot that no
+// unique content matching only for unlinked legacy calls. A snapshot that no
 // longer matches any master play is left as-is (could be a deleted play).
 function refreshGamePlanFromPlaybook() {
   if (!Array.isArray(plays) || plays.length === 0) return 0;
   const boards = _gpLoadBoards();
   const board = boards[_gpActiveOpponentKey()];
   if (!board?.assignments) return 0;
-  // Keep the display-signature map for legacy snapshots, but always prefer a
-  // source ID when a Game Plan card was copied from the playbook. Editable
-  // call fields may legitimately change after a card is placed; the source
-  // identity and canonical media ID must remain the refresh authority.
-  const playBySourceId = new Map(
-    plays
-      .filter((play) => play && String(play.id || "").trim())
-      .map((play) => [String(play.id).trim(), play]),
-  );
-  // Build signature→play map once (O(n)) as the compatibility fallback.
-  const playBySignature = new Map(
-    plays.filter((p) => p?.seasonMediaIsolated !== true)
-      .map((p) => [_gpPlaySignature(p), p])
-  );
   let updated = 0;
   for (const arr of Object.values(board.assignments)) {
     if (!Array.isArray(arr)) continue;
     arr.forEach((snap, i) => {
-      const sourceId = typeof getStablePlaySourceId === "function"
-        ? getStablePlaySourceId(snap)
-        : String(snap?.playbookId || snap?.sourcePlayId || "").trim();
-      const linked = sourceId && playBySourceId.get(sourceId);
-      const fresh = (linked && (linked.seasonMediaIsolated === true) === (snap?.seasonMediaIsolated === true) && linked) ||
-        (snap?.seasonMediaIsolated !== true && playBySignature.get(_gpPlaySignature(snap)));
+      const fresh = resolveWorkflowPlay(snap);
       if (!fresh) return;
       // The variant and flags belong to this assignment, not the master play.
       const preserved = {};

@@ -272,8 +272,8 @@ test("Reports show known full counts, multi-value situation coverage, Vision slo
   await expect(downMatrix).toContainText("5 of 12 cells covered");
   await expect(downMatrix.locator("tbody tr").nth(2).locator("td strong")).toHaveText(["1", "0", "1"]);
   const zones = section(situations, "Field Zones");
-  await expect(zones).toContainText("3 of 6 core zones covered");
-  await expect(zones.locator(".pb-situation-zone").filter({ hasText: "Green" })).toContainText("1 play");
+  await expect(zones).toContainText("3 of 10 core zones covered");
+  await expect(zones.locator(".pb-situation-zone").filter({ hasText: "Fringe" })).toContainText("1 play");
   await page.screenshot({ path: info.outputPath("situation-matrix-multiple-values.png"), animations: "disabled", scale: "css" });
   await closeReport(page, situations);
 

@@ -241,3 +241,51 @@ test("Script Index Card hydrates the saved Sheet and groups both approved reps",
     .toEqual([untouched.play]);
   await page.screenshot({ path: info.outputPath("selected-script-index-card.png"), animations: "disabled", scale: "css" });
 });
+
+test("A Run type never borrows the Run box destination on a Script transfer", async ({ page }) => {
+  expect(await page.evaluate(() => {
+    const board = _gpEnsureBoard();
+    board.boxMeta.Run = { callSheetCategoryId: "3rd-short-2down" };
+    _gpSaveBoards({ [_gpActiveOpponentKey()]: board });
+    const play = plays[0];
+    const route = (entry) => planCallSheetPlayTransfer([entry]).categories.map(({ id }) => id);
+    const explicit = route({ play, sourceBoxId: "Run" });
+    const plain = route({ play });
+    callSheetSettings.hiddenCategoryIds = ["3rd-short-2down"];
+    const hidden = route({ play, sourceBoxId: "Run" });
+    callSheetSettings.hiddenCategoryIds = [];
+    return [explicit, plain, hidden].map((ids) => ids.includes("3rd-short-2down"));
+  })).toEqual([true, false, false]);
+  await openHandoff(page, "Call Sheet");
+  const review = dialog(page, "Send Script to Call Sheet");
+  await expect(review).not.toContainText("3rd and Short (2 Down)");
+  await button(review, "Append to existing").press("Enter");
+  await expect(page.locator("#callsheet")).toBeVisible();
+  expect(await page.evaluate(() => {
+    const bucket = callSheet["3rd-short-2down"];
+    return [...(bucket?.left || []), ...(bucket?.right || [])];
+  })).toEqual([]);
+});
+
+test("Roster links, duplicate names and starter changes stay distinct from manual overrides", async ({ page }) => {
+  const result = await page.evaluate(() => {
+    saveTeamRoster([{ id: "linked", name: "Lucas" }, { id: "a", name: "Marco" }, { id: "b", name: "Marco" }]);
+    const linked = { ...plays[0], keyPlayerName1: "Old", keyPlayerRosterId1: "linked" };
+    const targets = buildPlayerCategoryAutoFillTargets([
+      linked, { ...linked, id: "missing", keyPlayerName1: "Lucas", keyPlayerRosterId1: "missing" },
+      { ...linked, id: "ambiguous", keyPlayerName1: "Marco", keyPlayerRosterId1: "a" },
+      { ...linked, id: "second" },
+    ]);
+    const original = getBasePlayerAssignments;
+    try {
+      getBasePlayerAssignments = () => ({ qb: "first" });
+      const row = createScriptPlayFromPlaybook(plays[0]);
+      const manual = createScriptPlayFromPlaybook({ ...plays[0], playerAssignments: { qb: "manual" } });
+      getBasePlayerAssignments = () => ({ qb: "next" });
+      return [targets.map((set) => [...set]), getScriptPlayerAssignments(row).qb, getScriptPlayerAssignments(manual).qb];
+    } finally {
+      getBasePlayerAssignments = original;
+    }
+  });
+  expect(result).toEqual([[["player1"], [], [], ["player1"]], "next", "manual"]);
+});

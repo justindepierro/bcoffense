@@ -1686,17 +1686,9 @@ function _getCoachQuizScriptSources() {
 }
 
 function _findCoachQuizPlaybookTarget(play) {
-  if (!play || !Array.isArray(plays)) return { play: null, index: -1, match: "" };
-  const source = typeof findPlaybookSourceForPlay === "function"
-    ? findPlaybookSourceForPlay(play, plays)
-    : null;
-  if (source) return { play: source, index: plays.indexOf(source), match: "source-id" };
-
-  const matchIdx = plays.findIndex((candidate) => candidate === play ||
-    (play.seasonMediaIsolated !== true && candidate?.seasonMediaIsolated !== true &&
-      typeof playsMatch === "function" && playsMatch(candidate, play)));
-  if (matchIdx >= 0) return { play: plays[matchIdx], index: matchIdx, match: "call-match" };
-  return { play: null, index: -1, match: "" };
+  const source = resolveWorkflowPlay(play);
+  if (!source) return { play: null, index: -1, match: "" };
+  return { play: source, index: plays.indexOf(source), match: getStablePlaySourceId(play) ? "source-id" : "call-match" };
 }
 
 function _coachQuizPlayRepairIssues(play) {

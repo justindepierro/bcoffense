@@ -136,6 +136,7 @@ function _pbRelResolveRecord(play, list, index) {
   const direct = _pbRelId(play);
   if (direct && index.get(direct) === play) return play;
   const sourceId = typeof getStablePlaySourceId === "function" ? getStablePlaySourceId(play) : direct;
+  if (sourceId && list === _pbRelList()) return resolveWorkflowPlay(play);
   const isolated = play.seasonMediaIsolated === true;
   const sourceMatch = sourceId ? index.get(sourceId) : null;
   if (sourceMatch && (sourceMatch.seasonMediaIsolated === true) === isolated) return sourceMatch;

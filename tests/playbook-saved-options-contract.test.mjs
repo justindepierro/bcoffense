@@ -118,6 +118,7 @@ let periodPicker = () => 0;
 let sheetSave = true;
 let sheetPending = false;
 const transferContext = vm.createContext({
+  PB_PREFERENCE_FILTER_IDS: vm.runInContext("PB_PREFERENCE_FILTER_IDS", context),
   window: { addEventListener() {} },
   STORAGE_KEYS: { PLAY_COLLECTIONS: "collections" },
   storageManager: {
@@ -173,10 +174,12 @@ const transferContext = vm.createContext({
   console,
 });
 vm.runInContext(collectionsSource, transferContext);
+fields.pbFilterDown = { value: "3" };
 fields.pbGamePlanFilter.checked = true;
 fields.pbUnusedFilter.checked = true;
 data.collections = [];
 await transferContext.savePlayCollection();
+assert.equal(data.collections[0].filterState.preferences.pbFilterDown, "3");
 assert.equal(data.collections[0].filterState.gamePlanOnly, true);
 assert.equal(data.collections[0].filterState.unusedOnly, true);
 assert.deepEqual(data.collections[0].filterState.mediaFilters, ["hasClips"]);

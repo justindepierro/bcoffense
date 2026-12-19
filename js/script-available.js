@@ -518,7 +518,7 @@ function buildAvailMetaChips(play) {
   if (play.personnel) chips.push({ t: escapeHtml(play.personnel), c: "pers" });
   const dd = [];
   if (play.preferredDown)
-    dd.push(_AVAIL_DOWN_ORD[String(play.preferredDown)] || escapeHtml(play.preferredDown));
+    dd.push(playPreferenceLabels("preferredDown", play.preferredDown).map((down) => _AVAIL_DOWN_ORD[down] || escapeHtml(down)).join(" / "));
   if (play.preferredDistance) dd.push("&amp; " + escapeHtml(play.preferredDistance));
   if (dd.length) chips.push({ t: dd.join(" "), c: "sit" });
   else if (play.preferredSituation)
@@ -559,11 +559,11 @@ function renderAvailablePlays() {
       candidate,
     })).filter(({ candidate, score }) =>
       matchesFilter(candidate.type, scriptSelectedTypes) &&
-      matchesFilter(candidate.preferredSituation, scriptSelectedSituation) &&
-      matchesFilter(candidate.preferredDown, scriptSelectedDown) &&
-      matchesFilter(candidate.preferredDistance, scriptSelectedDistance) &&
-      matchesFilter(candidate.preferredHash, scriptSelectedHash) &&
-      matchesFilter(candidate.preferredFieldPosition, scriptSelectedFieldPos) &&
+      (!scriptSelectedSituation.length || playPreferenceMatches(candidate, "preferredSituation", scriptSelectedSituation)) &&
+      (!scriptSelectedDown.length || playPreferenceMatches(candidate, "preferredDown", scriptSelectedDown)) &&
+      (!scriptSelectedDistance.length || playPreferenceMatches(candidate, "preferredDistance", scriptSelectedDistance)) &&
+      (!scriptSelectedHash.length || playPreferenceMatches(candidate, "preferredHash", scriptSelectedHash)) &&
+      (!scriptSelectedFieldPos.length || playPreferenceMatches(candidate, "preferredFieldPosition", scriptSelectedFieldPos)) &&
       matchesFilter(candidate.personnel, scriptSelectedPersonnel) &&
       (!formation || candidate.formation === formation) &&
       (!basePlay || candidate.basePlay === basePlay) &&

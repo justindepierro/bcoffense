@@ -22,44 +22,7 @@ const SCRIPT_WRISTBAND_IDENTITY_FIELDS = [
 ];
 
 function _scriptIntegrationPlaySnapshot(scriptPlay) {
-  const playbookPlays = typeof plays !== "undefined" && Array.isArray(plays) ? plays : [];
-  const fallbackPlays = scriptPlay?.seasonMediaIsolated === true
-    ? []
-    : playbookPlays.filter((candidate) => candidate?.seasonMediaIsolated !== true);
-  const callKey = _scriptIntegrationCallIdentity(scriptPlay);
-  const scriptPlayId =
-    typeof getStablePlaySourceId === "function" ? getStablePlaySourceId(scriptPlay) : "";
-  const tagKey =
-    typeof getPlayIdentityKey === "function"
-      ? getPlayIdentityKey(scriptPlay, "tag", { trim: false })
-      : "";
-  const playbookPlay =
-    (scriptPlayId &&
-      playbookPlays.find(
-        (candidate) =>
-          (candidate?.seasonMediaIsolated === true) === (scriptPlay?.seasonMediaIsolated === true) &&
-          getStablePlaySourceId(candidate) === scriptPlayId,
-      )) ||
-    fallbackPlays.find(
-      (candidate) =>
-        callKey && _scriptIntegrationCallIdentity(candidate) === callKey,
-    ) ||
-    fallbackPlays.find(
-      (candidate) =>
-        tagKey &&
-        getPlayIdentityKey(candidate, "tag", { trim: false }) === tagKey,
-    ) ||
-    fallbackPlays.find(
-      (candidate) =>
-        tagKey &&
-        typeof getPlayCompareKey === "function" &&
-        getPlayCompareKey(candidate, "tag") ===
-          normalizePlayCompareKey(tagKey),
-    ) ||
-    fallbackPlays.find(
-      (candidate) =>
-        typeof playsMatch === "function" && playsMatch(candidate, scriptPlay),
-    );
+  const playbookPlay = resolveWorkflowPlay(scriptPlay);
   const snapshot = {
     ...(playbookPlay || {}),
     ...scriptPlay,
@@ -67,11 +30,16 @@ function _scriptIntegrationPlaySnapshot(scriptPlay) {
   if (playbookPlay?.id) {
     snapshot.id = playbookPlay.id;
   } else {
+    const sourceId = getStablePlaySourceId(scriptPlay);
+    if (sourceId) snapshot.playbookId = sourceId;
     delete snapshot.id;
   }
+  delete snapshot.oppositeId;
+  delete snapshot.sameAsIds;
+  delete snapshot.canPlayId;
   delete snapshot.isSeparator;
   delete snapshot._gpFlags;
-  return snapshot;
+  return withCurrentPlayPreferences(snapshot);
 }
 
 function _getScriptIntegrationSource() {
@@ -443,7 +411,7 @@ async function sendScriptToCallSheet(trigger = document.activeElement) {
     showToast("Open Call Sheet tab first to initialize it", { type: "warning" });
     return;
   }
-  if (typeof _gpComputeCallSheetTargets !== "function" || typeof _gpPushPlayIntoCategory !== "function") {
+  if (typeof planCallSheetPlayTransfer !== "function" || typeof applyCallSheetPlayTransfer !== "function") {
     showToast("Call sheet mapping unavailable", { type: "warning" });
     return;
   }
@@ -457,15 +425,11 @@ async function sendScriptToCallSheet(trigger = document.activeElement) {
   const sheetTransfer = _csPrepareTransfer();
   if (!sheetTransfer) return;
   const scriptRef = script;
-  const sourceState = JSON.stringify([script, getScriptRowIndices()]);
-  const boardState = JSON.stringify([_gpActiveOpponentKey(), _gpEnsureBoard()]);
-  const fanOut = source.plays.map((scriptPlay) => {
-    const play = _scriptBoardHandoffPlay(scriptPlay);
-    return { play, targets: _gpComputeCallSheetTargets(play, play.type || "") };
-  });
-  const byCat = {};
-  fanOut.forEach(({ targets }) => targets.forEach((id) => { byCat[id] = (byCat[id] || 0) + 1; }));
-  const filledCatIds = Object.keys(byCat);
+  const sourceState = JSON.stringify([script, getScriptRowIndices(), source.plays]);
+  const plan = planCallSheetPlayTransfer(
+    source.plays.map((play) => ({ play: _scriptBoardHandoffPlay(play) })),
+  );
+  const filledCatIds = plan.categories.map(({ id }) => id);
 
   if (!filledCatIds.length) {
     showToast(
@@ -476,11 +440,9 @@ async function sendScriptToCallSheet(trigger = document.activeElement) {
   }
 
   const label = source.selected ? `${source.plays.length} selected play${source.plays.length !== 1 ? "s" : ""}` : `${source.plays.length} script play${source.plays.length !== 1 ? "s" : ""}`;
-  const summaryItems = CALLSHEET_CATEGORIES.filter((c) => byCat[c.id])
-    .map((c) => {
-      const dn = typeof getCategoryDisplayName === "function" ? getCategoryDisplayName(c) : c.name;
-      return `<li>${escapeHtml(dn)}: <strong>${byCat[c.id]}</strong></li>`;
-    }).join("");
+  const summaryItems = plan.categories.map(({ name, routed }) =>
+    `<li>${escapeHtml(name)}: <strong>${routed.length}</strong></li>`,
+  ).join("");
 
   const choice = await showChoice(
     `<p>Send <strong>${label}</strong> into <strong>${filledCatIds.length}</strong> call sheet categor${filledCatIds.length !== 1 ? "ies" : "y"}?</p>
@@ -489,25 +451,18 @@ async function sendScriptToCallSheet(trigger = document.activeElement) {
   );
   if (!choice) return;
   if (!_csTransferIsCurrent(sheetTransfer) || script !== scriptRef ||
-      sourceState !== JSON.stringify([script, getScriptRowIndices()]) ||
-      boardState !== JSON.stringify([_gpActiveOpponentKey(), _gpEnsureBoard()])) {
+      sourceState !== JSON.stringify([script, getScriptRowIndices(), _getScriptIntegrationSource().plays])) {
     _csTransferChanged();
     return;
   }
 
   const csPreSnapshot = safeDeepClone(callSheet);
-  if (choice === "option2") {
-    filledCatIds.forEach((id) => {
-      if (!callSheet[id]) callSheet[id] = { left: [], right: [] };
-      callSheet[id].left = [];
-      callSheet[id].right = [];
-    });
+  const replace = choice === "option2";
+  const pushed = replace ? plan.totalEntries : plan.addedEntries;
+  if (!applyCallSheetPlayTransfer(plan, { replace })) {
+    showToast(getCallSheetPlayTransferReceipt(plan, { replace }), { type: "info" });
+    return;
   }
-
-  let pushed = 0;
-  fanOut.forEach(({ play, targets }) =>
-    targets.forEach((id) => { if (_gpPushPlayIntoCategory(play, id)) pushed++; })
-  );
 
   const saved = saveCallSheet();
   if (typeof renderCallSheet === "function") renderCallSheet();

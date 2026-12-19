@@ -13,36 +13,23 @@ function getScriptTimelinePeriodPlays(separatorIndex) {
   return periodPlays;
 }
 
-function splitScriptTimelineValues(value) {
-  return String(value || "")
-    .split(/[;,/|]+/)
-    .map((part) => part.trim())
-    .filter(Boolean);
-}
-
-function formatScriptTimelineDown(down) {
-  const normalized = String(down || "").trim();
-  const suffixMap = { 1: "1st", 2: "2nd", 3: "3rd", 4: "4th" };
-  return suffixMap[normalized] || normalized;
-}
-
 function getScriptTimelineSituationLabels(play) {
   const labels = [];
-  const situations = splitScriptTimelineValues(play?.preferredSituation);
-  const downs = splitScriptTimelineValues(play?.preferredDown);
-  const distances = splitScriptTimelineValues(play?.preferredDistance);
-  const fieldPositions = splitScriptTimelineValues(play?.preferredFieldPosition);
+  const situations = playPreferenceLabels("preferredSituation", play?.preferredSituation);
+  const downs = playPreferenceLabels("preferredDown", play?.preferredDown);
+  const distances = playPreferenceLabels("preferredDistance", play?.preferredDistance);
+  const fieldPositions = playPreferenceLabels("preferredFieldPosition", play?.preferredFieldPosition);
 
   situations.forEach((situation) => labels.push(situation));
 
   if (downs.length && distances.length) {
     downs.forEach((down) => {
       distances.forEach((distance) => {
-        labels.push(`${formatScriptTimelineDown(down)} ${distance}`);
+        labels.push(`${formatDownOrdinal(down)} ${distance}`);
       });
     });
   } else if (downs.length) {
-    downs.forEach((down) => labels.push(`${formatScriptTimelineDown(down)} Down`));
+    downs.forEach((down) => labels.push(`${formatDownOrdinal(down)} Down`));
   } else if (distances.length) {
     distances.forEach((distance) => labels.push(distance));
   }

@@ -195,7 +195,7 @@ function scoreCandidate(candidate, pos, placed, config) {
     let downScore = 0;
     if (isTargetPosition) {
       const candidateDown = (candidate.preferredDown || "").toString().trim();
-      if (candidateDown === config.downProgression.targetDown) {
+      if (playPreferenceMatches(candidate, "preferredDown", [config.downProgression.targetDown])) {
         downScore = config.downProgression.weight * 10;
       } else if (candidateDown === "") {
         downScore = config.downProgression.weight * 2;

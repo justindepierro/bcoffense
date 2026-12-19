@@ -242,7 +242,7 @@ function openGamePlanHealthDetail() {
 }
 
 function _gpTouchPlayerName(play, slot) {
-  return String(play[`keyPlayerName${slot}`] || "").trim() || String(play[`keyPlayer${slot}`] || "").trim();
+  return resolveKeyPlayerName(play, slot) || String(play[`keyPlayer${slot}`] || "").trim();
 }
 
 function _gpComputeTouchCounts(board, draftedPlays) {

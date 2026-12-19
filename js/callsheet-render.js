@@ -43,7 +43,6 @@ const CALLSHEET_FRONT = [
     color: CS_COLORS.yellow,
     down: "3",
     distance: "Short",
-    situation: "Short Yardage",
     position: null,
   },
   {
@@ -57,17 +56,13 @@ const CALLSHEET_FRONT = [
     id: "gbot",
     name: '"G-B-O-T"',
     color: CS_COLORS.purple,
-    situation: null,
-    position: null,
-    manual: true,
+    situation: "G-B-O-T",
   },
   {
     id: "3rd-short-2down",
     name: "3rd and Short (2 Down)",
     color: CS_COLORS.yellow,
-    down: "3",
-    distance: "Short",
-    situation: "Short Yardage",
+    manual: true,
     position: null,
   },
   {
@@ -75,7 +70,7 @@ const CALLSHEET_FRONT = [
     name: "Red Zone +20",
     color: CS_COLORS.green,
     situation: null,
-    position: "Green",
+    position: "Fringe",
   },
   {
     id: "4th-down",
@@ -87,7 +82,7 @@ const CALLSHEET_FRONT = [
   },
   {
     id: "3rd-medium",
-    name: "3rd and Medium (4-7)",
+    name: "3rd and Medium (4-6)",
     color: CS_COLORS.yellow,
     down: "3",
     distance: "Medium",
@@ -98,7 +93,7 @@ const CALLSHEET_FRONT = [
     name: "Red Zone +10",
     color: CS_COLORS.green,
     situation: null,
-    position: "Lo-RZ",
+    position: "Hi-RZ",
   },
   {
     id: "4-minute",
@@ -120,7 +115,7 @@ const CALLSHEET_FRONT = [
     name: "Red Zone +5",
     color: CS_COLORS.green,
     situation: null,
-    position: "Hi-RZ",
+    position: "Lo-RZ",
   },
   {
     id: "2-minute",
@@ -138,18 +133,15 @@ const CALLSHEET_FRONT = [
   },
   {
     id: "goal-line",
-    name: "Goal Line (3 and In)",
+    name: "Goal Line (5 and In)",
     color: CS_COLORS.orange,
-    situation: "Short Yardage",
     position: "Goal Line",
   },
   {
     id: "last-plays",
     name: "LAST PLAYS",
     color: CS_COLORS.red,
-    situation: null,
-    position: null,
-    manual: true,
+    situation: "Last Play",
   },
   {
     id: "saigon",
@@ -175,7 +167,7 @@ const CALLSHEET_BACK = [
     id: "openers",
     name: "Openers",
     color: CS_COLORS.green,
-    playType: "Opener",
+    situation: "Opener",
     manual: false,
   },
   {
@@ -204,7 +196,7 @@ const CALLSHEET_BACK = [
     id: "p-and-10",
     name: "P and 10",
     color: CS_COLORS.yellow,
-    situation: null,
+    situation: "P and 10",
     position: null,
     manual: false,
   },
@@ -212,9 +204,7 @@ const CALLSHEET_BACK = [
     id: "2-point",
     name: "2 Point Plays",
     color: CS_COLORS.green,
-    situation: null,
-    position: null,
-    manual: true,
+    situation: "Two-Point Conversion",
   },
   {
     id: "base-run",
@@ -485,7 +475,7 @@ const CS_SEVEN_ON_SEVEN_CATEGORIES = [
     manual: false,
     target: 4,
     note: "Explosives and deliberate downfield calls.",
-    criteria: { keyword: "shot | explosive" },
+    criteria: { situation: ["shot play"] },
   },
   {
     id: "cs-7on7-wristband-passes",
@@ -511,7 +501,7 @@ const CS_SEVEN_ON_SEVEN_CATEGORIES = [
     manual: false,
     target: 4,
     note: "Must-have two-point calls.",
-    criteria: { keyword: "2 point | 2-point | two point | two-point" },
+    criteria: { situation: ["two-point conversion"] },
   },
 ];
 

@@ -522,7 +522,7 @@ async function autoPopulateCallSheet() {
     const originalState = JSON.stringify([callSheet, callSheetSettings, CALLSHEET_CATEGORIES, plays]);
     const originalVision = typeof isVisionMode === "function" && isVisionMode();
     const ok = await showConfirm(
-      "Replace the current Call Sheet using the full Playbook, including calls outside Game Plan? Placement uses preferred fields and play types. Under the default rules, Short Yardage can put a call in both third-and-short categories.",
+      "Replace the current Call Sheet using the full Playbook, including calls outside Game Plan? Placement uses preferred fields and play types. By default, 3rd and Short requires both down 3 and Short distance. The 2 Down category is manual.",
       {
         title: "Auto-Populate Call Sheet",
         icon: "⚡",
@@ -548,9 +548,6 @@ async function autoPopulateCallSheet() {
     let unmatched = 0;
     let excluded = 0;
 
-    // Build a unique key for a play (formation + play name + personnel)
-    const playKey = (p) => csPlayKey(p);
-
     const playerTargets = buildPlayerCategoryAutoFillTargets(plays);
 
     // Go through each play and categorize
@@ -570,7 +567,7 @@ async function autoPopulateCallSheet() {
       categories.forEach((catId) => {
         // Dedup: don't add same play to same category twice
         if (!seen[catId]) seen[catId] = new Set();
-        const key = playKey(play);
+        const key = callSheetAutoFillKey(play);
         if (seen[catId].has(key)) return;
         seen[catId].add(key);
 
@@ -1615,28 +1612,13 @@ function getCallSheetUsedPlayKeys() {
  * master `plays[]` array. Mirrors `refreshGamePlanFromPlaybook()` in
  * gameplan.js — when staff edits a play in the editor or dashboard, the
  * already-placed call sheet entries are stale until re-populated. A linked
- * snapshot resolves by its immutable source ID first, then uses `csPlayKey`
- * only as a legacy fallback. Snapshots with neither match are left as-is
- * (could be a deleted play). Returns the number of entries refreshed.
+ * snapshot requires a valid source. Only unlinked legacy calls can match
+ * by unique content. Returns the number of entries refreshed.
  */
 function refreshCallSheetFromPlaybook() {
   if (!Array.isArray(plays) || plays.length === 0) return 0;
   if (!callSheet || typeof callSheet !== "object") return 0;
   if (_csHasPendingAuthoredWrites()) return 0;
-  // Keep a legacy comparison map for imported sheets, but a placed play's
-  // source ID is authoritative. Play-call fields can change after placement
-  // (or differ on a linked surface), while the source ID and media pointer do
-  // not. Matching by display fields first is how a stale snapshot survives a
-  // legitimate edit.
-  const bySourceId = new Map(
-    plays
-      .filter((play) => play && String(play.id || "").trim())
-      .map((play) => [String(play.id).trim(), play]),
-  );
-  const byKey = new Map();
-  plays.forEach((p) => {
-    if (p?.seasonMediaIsolated !== true) byKey.set(csPlayKey(p), p);
-  });
   const getLocalOverrides = (snapshot) => {
     const fields = [
       "playType", "wristbandNumber", "highlighted", "highlightColor",
@@ -1662,12 +1644,7 @@ function refreshCallSheetFromPlaybook() {
       if (!Array.isArray(arr)) return;
       arr.forEach((snap, i) => {
         if (!snap || snap._blank || snap._divider) return;
-        const sourceId = typeof getStablePlaySourceId === "function"
-          ? getStablePlaySourceId(snap)
-          : String(snap?.playbookId || snap?.sourcePlayId || "").trim();
-        const linked = sourceId && bySourceId.get(sourceId);
-        const fresh = (linked && (linked.seasonMediaIsolated === true) === (snap?.seasonMediaIsolated === true) && linked) ||
-          (snap?.seasonMediaIsolated !== true && byKey.get(csPlayKey(snap)));
+        const fresh = resolveWorkflowPlay(snap);
         if (fresh) {
           changes.push({ array: arr, index: i, oldPlay: snap, newPlay: copyPlayForCallSheet(fresh, getLocalOverrides(snap)) });
         }

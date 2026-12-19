@@ -88,12 +88,6 @@ async function _persistCatCleanupChanges(candidate, expectedJson, session, baseR
   return true;
 }
 
-function _catNormPV(v) {
-  if (typeof splitPreferredValues === "function") return splitPreferredValues(v);
-  if (!v) return [];
-  return String(v).split(/[,|;\/]+/).map((x) => x.trim().toLowerCase()).filter(Boolean);
-}
-
 function _catCategoryDisplayName(cat) {
   if (typeof getCategoryDisplayName === "function") return getCategoryDisplayName(cat);
   return cat && cat.name ? cat.name : "";
@@ -120,7 +114,7 @@ function _catPlayMatches(play, cat) {
 function _catAddToCsv(play, key, value) {
   if (!value) return false;
   const cur = String(play[key] || "");
-  const parts = _catNormPV(cur);
+  const parts = playPreferenceValues(key, cur);
   const v = String(value).toLowerCase().trim();
   if (parts.includes(v)) return false;
   // Preserve original casing for the new value
@@ -136,7 +130,7 @@ function _catRemoveFromCsv(play, key, value) {
   const remaining = String(play[key])
     .split(/[,|;\/]+/)
     .map((x) => x.trim())
-    .filter((x) => x && x.toLowerCase() !== v);
+    .filter((x) => x && playPreferenceLabel(key, x).toLowerCase() !== v);
   const next = remaining.join(",");
   if (next === play[key]) return false;
   play[key] = next;

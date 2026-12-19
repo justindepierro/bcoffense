@@ -177,7 +177,9 @@ context.saveCallSheet = () => {};
 context._csHasPendingAuthoredWrites = () => false;
 context.CALLSHEET_CELL_DISPLAY_OVERRIDE_PROPS = [];
 context._csReconcileIndexCardRefresh = () => {};
-for (const [master, row, matched] of [
+for (const [master, row, matched, extra = []] of [
+  [archived[0], { ...legacyCopy, playbookId: "removed" }, false],
+  [archived[0], legacyCopy, false, [{ ...archived[0], id: "another" }]],
   [imported, legacyCopy, false],
   [archived[0], linkedCopy, false],
   [imported, staleCopy, true],
@@ -185,7 +187,7 @@ for (const [master, row, matched] of [
   [collidingLegacy, linkedCopy, false],
   [imported, collidingLegacy, false],
 ]) {
-  context.plays = [master];
+  context.plays = [master, ...extra];
   context.callSheet = { category: { left: [structuredClone(row)], right: [] } };
   context.board = { assignments: { box: [structuredClone(row)] } };
   const originalBoard = context.board;
