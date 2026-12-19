@@ -35,6 +35,7 @@ function getLibrary(page) {
 const auditCalls = [
   {
     id: "gp-filter-alpha", play: "Audit Alpha", type: "Drop", personnel: "11", formation: " Trips ",
+    playFamily: "#Cross, Quick Game, cross", playSubfamily: "Fast, Mesh", series: "Opener, Sail", formationFamily: "3 X 1",
     basePlay: " Trail ", tempo: " Fast ", preferredDown: 3, preferredDistance: " long ",
     preferredSituation: " Third Down ", preferredFieldPosition: " Green ", preferredHash: "r",
     formTag1: "Nasty", formTag2: "Stack", under: "Under", back: "Dot", shift: "Rock",
@@ -48,6 +49,7 @@ const auditCalls = [
   },
   {
     id: "gp-filter-bravo", play: "Audit Bravo", type: "Pass", personnel: "12", formation: "Trips",
+    playFamily: "Cross Field, quick game", series: "Cross",
     basePlay: "Sail", tempo: "Huddle", preferredDown: "2", preferredDistance: "Short",
     preferredSituation: "Two Minute", preferredFieldPosition: "Goal Line", preferredHash: "L",
     goodVsMan: true, goodVsOkie: true,
@@ -100,6 +102,10 @@ test("Game Plan tests each rendered advanced filter against exact calls from leg
   await filters.getByRole("button", { name: "Advanced", exact: true }).press("Enter");
   const alpha = [all[0]];
   const selectCases = {
+    formationFamily: { "Trips (3x1)": alpha },
+    playFamily: { Cross: alpha, "Quick Game": [all[0], all[1]], "Cross Field": [all[1]] },
+    playSubfamily: { Fast: alpha, Mesh: alpha },
+    series: { Opener: alpha, Sail: alpha, Cross: [all[1]] },
     basePlay: { Trail: alpha, Sail: [all[1]], Power: [all[2]], Boot: [all[3]] },
     tempo: { Fast: [all[0], all[3]], Huddle: [all[1], all[2]] },
     preferredDown: { 1: [all[2]], 2: [all[1]], 3: alpha, 4: [all[3]] },
@@ -337,4 +343,35 @@ test("Game Plan library rejects a destination picker from a replaced board", asy
   await expect(picker).toBeHidden();
   await expect(page.locator(".toast")).toContainText("Game Plan changed");
   expect(await page.evaluate(() => _gpEnsureBoard().assignments["library-audit-box"])).toBeUndefined();
+});
+
+test("Game Plan counts independent editor groups without rewriting the board or playbook", async ({ page }) => {
+  await seedFilterAudit(page);
+  const result = await page.evaluate(async () => {
+    const snapshot = async () => JSON.stringify([await storageManager.getPlaybook(), plays, _gpLoadBoards()]);
+    const before = await snapshot();
+    const sample = [
+      { play: "A", basePlay: " Inside   Zone, Left ", playFamily: "Zone, #Power, zone", series: "Power" },
+      { play: "B", basePlay: "inside zone, left", playFamily: "Power" },
+      { play: "C", basePlay: "Inside Zone", playFamily: "Zone, Gap" },
+      { play: "D", playFamily: "Gap" },
+    ];
+    const ranked = _gpSmartRankCandidates(sample.map((play, i) => ({ play, sig: play.play, score: 10 - i })), 4);
+    showGamePlanBoxInfo("Pass");
+    return {
+      stats: _gpComputeBoxStats(sample),
+      picks: ranked.map(({ sig }) => sig),
+      missing: _gpSmartConceptLabel(sample[3]),
+      unchanged: before === await snapshot(),
+    };
+  });
+  expect(result.stats.basePlay).toEqual([["Inside Zone, Left", 2], ["Inside Zone", 1]]);
+  expect(result.stats.playFamily).toEqual([["Zone", 2], ["Power", 2], ["Gap", 2]]);
+  expect(result.stats.series).toEqual([["Power", 1]]);
+  expect(result.picks.slice(0, 2)).toEqual(["A", "C"]);
+  expect(result.missing).toBe("");
+  expect(result.unchanged).toBe(true);
+  const families = page.locator("#gpBoxInfoOverlay .gp-info-row").filter({ hasText: "Play Family" });
+  await expect(families.locator(".gp-info-chip").filter({ hasText: "Quick Game" })).toContainText("100%");
+  await expect(families.locator(".gp-info-chip").filter({ hasText: "Cross Field" })).toContainText("50%");
 });

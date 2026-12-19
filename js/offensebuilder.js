@@ -24,7 +24,7 @@ function obSaveRatings(ratings) {
  * Group all CSV rows by play name.
  * @returns {Map<string, Object>} playName → aggregated data
  */
-function obBuildPlayMap() {
+function obBuildPlayMap(concepts = playNameVocabulary({ key: "basePlay" })) {
   try {
     const map = new Map();
     if (!plays || plays.length === 0) return map;
@@ -56,7 +56,8 @@ function obBuildPlayMap() {
       }
 
       entry.rows.push(p);
-      if (p.basePlay) entry.basePlays.add(p.basePlay.trim());
+      const concept = concepts.get(playConceptKey(p.basePlay));
+      if (concept) entry.basePlays.add(concept);
       if (p.type) entry.types.add(p.type.trim());
       if (p.formation) entry.formations.add(p.formation.trim());
       if (p.personnel) entry.personnel.add(p.personnel.trim());
@@ -105,12 +106,12 @@ function obBuildPlayMap() {
  * Lightweight concept map keyed by basePlay.
  * Used to check whether constraints exist in the playbook.
  */
-function obBuildConceptMap() {
+function obBuildConceptMap(concepts = playNameVocabulary({ key: "basePlay" })) {
   const map = new Map();
   if (!plays || plays.length === 0) return map;
 
   plays.forEach((p) => {
-    const base = (p.basePlay || "").trim();
+    const base = concepts.get(playConceptKey(p.basePlay));
     if (!base) return;
 
     let entry = map.get(base);
@@ -301,8 +302,9 @@ let _obPlayMap = null;
 let _obConceptMap = null;
 
 function _obRebuildMaps() {
-  _obPlayMap = obBuildPlayMap();
-  _obConceptMap = obBuildConceptMap();
+  const concepts = playNameVocabulary({ key: "basePlay" });
+  _obPlayMap = obBuildPlayMap(concepts);
+  _obConceptMap = obBuildConceptMap(concepts);
 }
 
 // ── Filtering ──────────────────────────────────────────────────────

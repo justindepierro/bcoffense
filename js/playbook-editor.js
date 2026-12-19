@@ -443,6 +443,23 @@ function playGroupNames(value, key, vocabulary) {
   return [...names.values()];
 }
 
+// A concept is one Base Play, even when the name contains commas or #.
+function playConceptLabel(value) {
+  return String(value ?? "").trim().replace(/\s+/g, " ");
+}
+
+function playConceptKey(value) {
+  return playConceptLabel(value).toLowerCase();
+}
+
+function playClassificationValues(play, key) {
+  if (key === "basePlay") {
+    const concept = playConceptLabel(play?.basePlay);
+    return concept ? [concept] : [];
+  }
+  return playGroupNames(play?.[key], key);
+}
+
 function playNameVocabulary(field) {
   const names = new Map();
   const add = (name) => {
@@ -450,7 +467,8 @@ function playNameVocabulary(field) {
   };
   field.defaults?.forEach(add);
   for (const play of plays) {
-    if (field.key === "formation") add(String(play.formation || "").trim().replace(/\s+/g, " "));
+    if (field.key === "basePlay") add(playConceptLabel(play.basePlay));
+    else if (field.key === "formation") add(String(play.formation || "").trim().replace(/\s+/g, " "));
     else playGroupNames(play[field.key], field.key).forEach(add);
   }
   return names;
@@ -507,8 +525,7 @@ function wirePlayNameSuggestions(input, vocabulary, multi = false) {
   (input.closest("label, .pb-group-entry") || input).after(suggestions);
   const list = input.getAttribute("list");
   input.addEventListener("input", () => {
-    const query = input.id === "pe-formation" ? input.value.trim() :
-      playGroupName(multi ? input.value.split(",").pop() : input.value);
+    const query = multi ? playGroupName(input.value.split(",").pop()) : playConceptLabel(input.value);
     const matches = !query || vocabulary.has(query.toLowerCase()) ? [] :
       [...vocabulary.values()].map((name) => ({ name, score: playNameMatchScore(query, name) }))
         .filter(({ score }) => Number.isFinite(score))
@@ -560,6 +577,7 @@ function togglePlayEditorGroup(button) {
 }
 
 function _wirePlayEditorGroups(body) {
+  wirePlayNameSuggestions(body.querySelector("#pe-basePlay"), playNameVocabulary({ key: "basePlay" }));
   wirePlayNameSuggestions(body.querySelector("#pe-formation"), playNameVocabulary({ key: "formation" }));
   for (const field of PLAY_GROUP_FIELDS) {
     const value = body.querySelector(`#pe-${field.key}`);
@@ -1253,7 +1271,7 @@ function _populateEditorForm(play, isNew, options = {}) {
     html += `<div class="pb-editor-section-title pb-editor-section-toggle" data-action="toggleCollapsiblePanel" aria-expanded="${sectionOpen ? "true" : "false"}">${section.title}<span class="toggle-icon">${sectionOpen ? "▼" : "▶"}</span></div>`;
     html += `<div class="pb-editor-section-body${sectionOpen ? "" : " collapsed"}">`;
     if (section.fields === PLAY_GROUP_FIELDS) {
-      html += '<p class="pb-editor-hint">Add as many tags as you need in each category. Tap an existing tag or type a name and press Add tag or Enter. Tap a selected tag to remove it. Use a broad Formation Type like Trips (3x1) or Doubles (2x2). Keep the call name in Formation.</p>';
+      html += '<p class="pb-editor-hint">Base Play names the concept. Use Play Family for the broader group, Play Subfamily for a branch, and Series for calls you run together. Each tag matches independently. Tap an existing tag or type a name and press Add tag or Enter. Tap a selected tag to remove it. Use a broad Formation Type like Trips (3x1) or Doubles (2x2). Keep the call name in Formation.</p>';
     }
     if (section.title === "Preferences") {
       html += `<p class="pb-editor-hint">Select every down that applies. Each matches separately. Leave blank for no preference. Short is 1–3 yards, Medium 4–6 and Long 7+. Short Yardage alone leaves the down open.</p>

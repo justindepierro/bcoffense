@@ -398,7 +398,7 @@ function filterPlays(options = {}) {
       if (activeTypes.size > 0 && !activeTypes.has(candidate.type)) return false;
       if (activePersonnel.size > 0 && !activePersonnel.has(candidate.personnel)) return false;
       if (formation && candidate.formation !== formation) return false;
-      if (basePlay && candidate.basePlay !== basePlay) return false;
+      if (basePlay && playConceptKey(candidate.basePlay) !== playConceptKey(basePlay)) return false;
       if (back && candidate.back !== back) return false;
       if (motion && candidate.motion !== motion) return false;
       if (protection && candidate.protection !== protection) return false;

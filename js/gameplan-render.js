@@ -19,7 +19,9 @@ function _gpUniqueFilterValues(fields) {
   if (typeof plays === "undefined" || !Array.isArray(plays)) return [];
   plays.forEach((play) => {
     sourceFields.forEach((field) => {
-      const options = Object.hasOwn(PLAY_PREFERENCES, field)
+      const options = field === "basePlay" || PLAY_GROUP_FIELDS.some(({ key }) => key === field)
+        ? playClassificationValues(play, field)
+        : Object.hasOwn(PLAY_PREFERENCES, field)
         ? playPreferenceLabels(field, play?.[field])
         : [String(play?.[field] ?? "").trim()];
       for (const value of options) {
@@ -463,8 +465,11 @@ function _gpRenderLibraryFilters(opponent) {
   const advBadge = _gpAdvancedFilterCount();
   const advancedHtml = _gpFilters.showAdvanced ? `
     <div class="gp-toolbar-advanced">
+      ${_gpRenderAdvancedGroup("Concept, families and series", [
+        _gpRenderAdvancedSelect("basePlay", "Base Play", { title: "Base Play (concept)" }),
+        ...PLAY_GROUP_FIELDS.map(({ key, label }) => _gpRenderAdvancedSelect(key, label)),
+      ])}
       ${_gpRenderAdvancedGroup("Situation", [
-    _gpRenderAdvancedSelect("basePlay", "Base Play", { title: "Base play family" }),
     _gpRenderAdvancedSelect("tempo", "Tempo"),
     _gpRenderAdvancedSelect("preferredDown", "Down", { values: ["1", "2", "3", "4"] }),
     _gpRenderAdvancedSelect("preferredDistance", "Distance", { values: ["Short", "Medium", "Long"] }),
@@ -657,6 +662,18 @@ function _gpRenderBoxHashBar(list) {
    ------------------------------------------------------------------------- */
 
 // Aggregate stats from a list of plays — used by the info modal and (optionally) print-detail mode.
+function _gpClassificationCounts(list, field) {
+  const counts = new Map();
+  for (const play of list) {
+    for (const label of playClassificationValues(play, field)) {
+      const key = label.toLowerCase();
+      if (!counts.has(key)) counts.set(key, [label, 0]);
+      counts.get(key)[1] += 1;
+    }
+  }
+  return [...counts.values()].sort((a, b) => b[1] - a[1]);
+}
+
 function _gpComputeBoxStats(list) {
   const tally = (key) => {
     const counts = new Map();
@@ -696,7 +713,8 @@ function _gpComputeBoxStats(list) {
     type: tally("type"),
     formation: tally("formation"),
     personnel: tally("personnel"),
-    basePlay: tally("basePlay"),
+    basePlay: _gpClassificationCounts(list, "basePlay"),
+    ...Object.fromEntries(PLAY_GROUP_FIELDS.map(({ key }) => [key, _gpClassificationCounts(list, key)])),
     tempo: tally("tempo"),
     situation: tally("preferredSituation"),
     fieldPos: tally("preferredFieldPosition"),
@@ -711,7 +729,7 @@ function _gpStatRowHtml(label, entries, opts) {
   const limit = o.limit || 5;
   const onlyReal = entries.filter(([k]) => k && k !== "—");
   if (onlyReal.length === 0) return "";
-  const total = onlyReal.reduce((s, [, n]) => s + n, 0) || 1;
+  const total = o.total || onlyReal.reduce((s, [, n]) => s + n, 0) || 1;
   const top = onlyReal.slice(0, limit);
   const more = onlyReal.length - top.length;
   const chips = top.map(([k, n]) => {
@@ -802,7 +820,8 @@ function showGamePlanBoxInfo(boxId, trigger = document.activeElement) {
       _gpStatRowHtml("Situation", stats.situation, { limit: 6 }),
       _gpStatRowHtml("Field position", stats.fieldPos, { limit: 6 }),
       _gpStatRowHtml("Hash", stats.hash, { limit: 4 }),
-      _gpStatRowHtml("Base play", stats.basePlay, { limit: 8 }),
+      _gpStatRowHtml("Base Play (concept)", stats.basePlay, { limit: 8, total: list.length }),
+      ...PLAY_GROUP_FIELDS.map(({ key, label }) => _gpStatRowHtml(label, stats[key], { limit: 8, total: list.length })),
       _gpStatRowHtml("Tempo", stats.tempo, { limit: 4 }),
     ].filter(Boolean).join("");
 
@@ -1477,7 +1496,9 @@ const _GP_CHIP_LABELS = {
   type: { icon: "tag", label: () => _gpFormatChipMultiLabel("type") },
   formation: { icon: "layout-grid", label: (v) => v },
   personnel: { icon: "users", label: () => _gpFormatChipMultiLabel("personnel") },
-  basePlay: { icon: "books", label: (v) => v },
+  basePlay: { icon: "books", label: (v) => `Base Play · ${v}` },
+  ...Object.fromEntries(PLAY_GROUP_FIELDS.map(({ key, label }) =>
+    [key, { icon: "tag", label: (v) => `${label} · ${v}` }])),
   tempo: { icon: "clock", label: (v) => v },
   preferredDown: { icon: "hash", label: (v) => `Down ${v}` },
   preferredDistance: { icon: "ruler", label: (v) => v },

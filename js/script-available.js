@@ -566,7 +566,7 @@ function renderAvailablePlays() {
       (!scriptSelectedFieldPos.length || playPreferenceMatches(candidate, "preferredFieldPosition", scriptSelectedFieldPos)) &&
       matchesFilter(candidate.personnel, scriptSelectedPersonnel) &&
       (!formation || candidate.formation === formation) &&
-      (!basePlay || candidate.basePlay === basePlay) &&
+      (!basePlay || playConceptKey(candidate.basePlay) === playConceptKey(basePlay)) &&
       score !== null,
     );
     if (!matches.length) continue;

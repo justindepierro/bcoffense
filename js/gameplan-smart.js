@@ -40,7 +40,8 @@ function openGamePlanStats() {
       ${card("Type", tally("type"))}
       ${card("Personnel", tally("personnel"))}
       ${card("Formation", tally("formation"))}
-      ${card("Base Play / Family", tally("basePlay"))}
+      ${card("Base Play (concept)", _gpClassificationCounts(allPlays, "basePlay"))}
+      ${PLAY_GROUP_FIELDS.map(({ key, label }) => card(label, _gpClassificationCounts(allPlays, key))).join("")}
       ${card("Protection", tally("protection"))}
       ${card("Tempo", tally("tempo"))}
     </div>`;
@@ -538,7 +539,7 @@ function _gpSmartBaseScore(play, ctx) {
     score += 40;
   }
   if (play?.oneWord) score += 10;
-  if (play?.basePlay && (ctx.baseCounts.get(play.basePlay) || 0) >= 2) score += 8;
+  if (play?.basePlay && (ctx.baseCounts.get(playConceptKey(play.basePlay)) || 0) >= 2) score += 8;
   if (play?.keyPlayerName1 || play?.keyPlayerName2 || play?.keyPlayerName3) score += 6;
   if (play?.preferredHash) score += 3;
   score += _gpSmartTendencyBoost(play, ctx).score;
@@ -595,9 +596,9 @@ const GP_SMART_PLAN_GROUPS = [
         score += 22;
         reasons.push("one-word");
       }
-      if (play?.basePlay && (ctx.baseCounts.get(play.basePlay) || 0) >= 2) {
+      if (play?.basePlay && (ctx.baseCounts.get(playConceptKey(play.basePlay)) || 0) >= 2) {
         score += 18;
-        reasons.push(`${play.basePlay} family`);
+        reasons.push(`${playConceptLabel(play.basePlay)} concept`);
       }
       if (_gpSmartPreferredHas(play, "preferredSituation", ["short yardage", "4 minute"])) {
         score += 14;
@@ -700,10 +701,12 @@ function _gpSmartRankCandidates(candidates, limit) {
   const seenFamilies = new Set();
   sorted.forEach((item) => {
     if (selected.length >= limit) return;
-    const family = String(item.play?.basePlay || item.play?.play || "").toLowerCase();
-    if (family && seenFamilies.has(family) && selected.length < Math.ceil(limit / 2)) return;
+    const groups = playClassificationValues(item.play, "playFamily").map((tag) => "family:" + tag.toLowerCase());
+    const concept = playConceptKey(item.play?.basePlay);
+    if (!groups.length && concept) groups.push("concept:" + concept);
+    if (groups.length && groups.every((key) => seenFamilies.has(key)) && selected.length < Math.ceil(limit / 2)) return;
     selected.push(item);
-    if (family) seenFamilies.add(family);
+    groups.forEach((key) => seenFamilies.add(key));
   });
   sorted.forEach((item) => {
     if (selected.length >= limit) return;
@@ -713,11 +716,11 @@ function _gpSmartRankCandidates(candidates, limit) {
 }
 
 function _gpSmartConceptKey(value) {
-  return _gpSmartNorm(value).replace(/\s+/g, " ");
+  return playConceptKey(value);
 }
 
 function _gpSmartConceptLabel(play) {
-  return String(play?.basePlay || play?.play || "").trim();
+  return playConceptLabel(play?.basePlay);
 }
 
 function _gpSmartConceptMatchesValue(value, target) {
@@ -817,7 +820,8 @@ function _gpBuildSmartPlanRecommendations() {
   const baseCounts = new Map();
   const constraintTargets = new Set();
   (plays || []).forEach((play) => {
-    if (play?.basePlay) baseCounts.set(play.basePlay, (baseCounts.get(play.basePlay) || 0) + 1);
+    const concept = playConceptKey(play?.basePlay);
+    if (concept) baseCounts.set(concept, (baseCounts.get(concept) || 0) + 1);
     _gpSmartConstraintValues(play).forEach((value) => constraintTargets.add(value));
   });
   const ctx = {

@@ -1,6 +1,14 @@
 # How BCOffense labels a play
 
-Updated for v2226. Use this guide when a call looks assigned somewhere unexpected.
+Updated for v2227. Use this guide when a call looks assigned somewhere unexpected.
+
+## Trace a concept or group
+
+The editor stores one concept in **Base Play**. A comma in this field stays part of the name. Case and repeated spaces do not create different concepts in Game Plan, Offense Builder or the Balance report. A blank Base Play leaves the concept undeclared.
+
+Formation Type, Play Family, Play Subfamily and Series each accept multiple tags. In Game Plan, open **Filter → Advanced → Concept, families and series**. A call tagged with both Cross and Quick Game appears under either family. Selecting Cross as a family excludes Cross Field and calls that only use Cross as a series. Filters from different fields apply together.
+
+Bucket info and Variety count each distinct tag once per drafted entry. Bucket percentages use all entries in that bucket, so overlapping tags can add up to more than 100%. The board reflects drafted copies. Library filters read current Playbook values. Smart suggestions use explicit families for variety, falling back to the concept when a family is missing. These labels do not move a call.
 
 ## Trace a play type
 

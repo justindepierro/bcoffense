@@ -97,7 +97,7 @@ function _pbBalanceTypeFamily(play) {
 
 function _pbBalanceRowName(play, def) {
   const raw = play?.[def.key];
-  const value = String(raw || "").trim();
+  const value = def.key === "basePlay" ? playConceptLabel(raw) : String(raw || "").trim();
   return value || def.empty;
 }
 
@@ -105,14 +105,15 @@ function _pbBalanceRows(source, def) {
   const map = new Map();
   source.forEach((play) => {
     const name = _pbBalanceRowName(play, def);
-    if (!map.has(name)) {
-      map.set(name, {
+    const key = def.key === "basePlay" ? playConceptKey(name) : name;
+    if (!map.has(key)) {
+      map.set(key, {
         name,
         count: 0,
         families: { Run: 0, Pass: 0, RPO: 0, Other: 0 },
       });
     }
-    const row = map.get(name);
+    const row = map.get(key);
     row.count += 1;
     const family = _pbBalanceTypeFamily(play);
     row.families[family] = (row.families[family] || 0) + 1;

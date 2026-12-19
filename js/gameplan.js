@@ -42,6 +42,7 @@ let _gpFilters = {
   formation: "",
   personnel: [],
   basePlay: "",
+  formationFamily: "", playFamily: "", playSubfamily: "", series: "",
   tempo: "",
   preferredDown: "",
   preferredDistance: "",
@@ -112,6 +113,7 @@ function _gpBoxMoreToggleId(boxId) {
 
 const GP_ADVANCED_FILTER_KEYS = [
   "basePlay",
+  "formationFamily", "playFamily", "playSubfamily", "series",
   "tempo",
   "preferredDown",
   "preferredDistance",
@@ -173,6 +175,10 @@ const GP_DEBOUNCED_FILTER_FIELDS = new Set([
 const GP_EXACT_FILTER_FIELDS = {
   formation: ["formation"],
   basePlay: ["basePlay"],
+  formationFamily: ["formationFamily"],
+  playFamily: ["playFamily"],
+  playSubfamily: ["playSubfamily"],
+  series: ["series"],
   tempo: ["tempo"],
   preferredDown: ["preferredDown"],
   preferredDistance: ["preferredDistance"],
@@ -1117,6 +1123,11 @@ function _gpFilterAnyFieldMatches(play, fields, target) {
   const wanted = _gpFilterNorm(target);
   if (!wanted) return true;
   return fields.some((field) => {
+    if (field === "basePlay") return playConceptKey(play?.basePlay) === playConceptKey(wanted);
+    if (PLAY_GROUP_FIELDS.some(({ key }) => key === field)) {
+      const name = playGroupName(wanted, field);
+      return playClassificationValues(play, field).some((tag) => _gpFilterValueMatches(tag, name));
+    }
     const value = play?.[field];
     if (Object.hasOwn(PLAY_PREFERENCES, field) && playPreferenceMatches(play, field, [wanted])) return true;
     return _gpFilterValueMatches(value, wanted);
@@ -1187,6 +1198,7 @@ function _gpPlayMatchesCurrentFilters(p, board, options = {}) {
       typeof getPlaybookRuntimeIndex === "function" ? getPlaybookRuntimeIndex() : null;
     const meta = runtimeIndex && runtimeIndex.byPlay ? runtimeIndex.byPlay.get(p) : null;
     const hay = [meta ? meta.searchText : "", ..._gpPersonnelChoicesForPlay(p),
+      ...PLAY_GROUP_FIELDS.flatMap(({ key }) => playClassificationValues(p, key)),
       ...(meta ? [] : [
       p.type, p.personnel, p.formation, p.formTag1, p.formTag2,
       p.under, p.back, p.shift, p.motion, p.protection, p.lineCall,

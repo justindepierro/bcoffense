@@ -1236,7 +1236,7 @@ test("formation types normalize aliases and suggest existing calls and tags sepa
     closePlayEditor();
     plays = [
       { id: "p1", formation: "Ace", play: "Power", formationFamily: "Spread" },
-      { id: "p2", formation: "Rocket Right", play: "Mesh", formationFamily: "3 X 1", playFamily: "Quick Game" },
+      { id: "p2", formation: "Rocket Right", play: "Mesh", basePlay: "Shallow Cross", formationFamily: "3 X 1", playFamily: "Quick Game" },
     ];
     await storageManager.setPlaybook(plays);
     filteredPlays = plays.slice();
@@ -1245,6 +1245,12 @@ test("formation types normalize aliases and suggest existing calls and tags sepa
   });
   const editor = page.locator("#playEditorBody");
   const use = (name) => editor.getByRole("button", { name: "Use " + name, exact: true });
+  const concept = editor.locator("#pe-basePlay");
+  await concept.fill("Shalow Cross");
+  await expect(concept).toHaveValue("Shalow Cross");
+  await use("Shallow Cross").click();
+  await expect(concept).toHaveValue("Shallow Cross");
+  await expect(editor.locator("#pe-playFamily")).toHaveValue("");
   await editor.locator("#pe-formation").fill("Roket");
   await use("Rocket Right").click();
   await expect(editor.locator("#pe-formation")).toHaveValue("Rocket Right");
@@ -1269,7 +1275,7 @@ test("formation types normalize aliases and suggest existing calls and tags sepa
     return { saved, parsed, groups: _playEditorClipGroups(saved[0], false) };
   });
   expect(result.saved[0]).toMatchObject({
-    formation: "Rocket Right", formationFamily: "Trips (3x1),Doubles (2x2)", playFamily: "Run,Quick Game,Trips",
+    formation: "Rocket Right", basePlay: "Shallow Cross", formationFamily: "Trips (3x1),Doubles (2x2)", playFamily: "Run,Quick Game,Trips",
   });
   for (const play of result.parsed) expect(play).toMatchObject({ formation: "Trips Right", formationFamily: "Trips (3x1)" });
   expect(result.groups.filter((g) => g.targets.length)).toHaveLength(2);

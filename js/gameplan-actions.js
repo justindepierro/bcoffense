@@ -262,6 +262,7 @@ function clearGamePlanFilters() {
   _gpFilters = {
     search: "", type: [], formation: "", personnel: [],
     basePlay: "", tempo: "",
+    formationFamily: "", playFamily: "", playSubfamily: "", series: "",
     preferredDown: "", preferredDistance: "",
     preferredSituation: "", preferredFieldPosition: "", preferredHash: "",
     formTag1: "", formTag2: "", under: "", back: "",
