@@ -25,6 +25,7 @@ See the [development guide](../README.md), [coding conventions](../AGENTS.md) an
 
 ## Audits and QA
 
+- [Feature audit and proposed roadmap](audits/FEATURE_PORTFOLIO.md)
 - [Architecture & Optimization Roadmap](audits/AUDIT_ROADMAP.md)
 - [Deep Audit — Execution Plan](audits/DEEP_AUDIT_EXECUTION_PLAN.md)
 - [Cloudflare Data, Media, Sync, and Backup Architecture Audit](audits/CLOUDFLARE_DATA_SYSTEM_AUDIT.md)
