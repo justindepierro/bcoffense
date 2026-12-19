@@ -47,7 +47,7 @@ function getBuiltInCallSheetTemplates() {
           ...BASE_CALLSHEET_FRONT.map((cat) => cat.id),
           ...BASE_CALLSHEET_BACK.map((cat) => cat.id),
         ],
-        allowedPlayTypes: [...CS_PASSING_PLAY_TYPES],
+        allowedPlayTypes: [...PASSING_PLAY_TYPES],
         wristbandAutoCategoryId: "cs-7on7-wristband-passes",
       },
       notes: Object.fromEntries(

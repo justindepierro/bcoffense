@@ -2354,6 +2354,45 @@ function getPlaybookRuntimeIndex() {
 }
 
 // For labels and reports, resolve to one current Playbook row or abstain.
+// Read-only interpretation of the editor/CSV Type field. Never assign a
+// normalized value to a play or use one in place of its source identity.
+// Category is the narrower Call Sheet check. Balance is the run/pass rollup.
+const PLAY_TYPE_RULES = [
+  { name: "Run", balance: "run", category: "run", aliases: ["Base Run"] },
+  { name: "Pass", balance: "pass", category: "dropback", aliases: ["Base Pass", "Drop", "Drop Back", "Dropback"] },
+  { name: "Screen", balance: "pass", category: "screen", aliases: ["Perimeter Screen", "Perimeter Screens"] },
+  { name: "Quick", balance: "pass", category: "quick", aliases: ["Quick Game"] },
+  { name: "Play Action", balance: "pass", category: "pa", aliases: ["Play Pass", "PA", "P.A.", "PlayAction"] },
+  { name: "RPO", balance: "either", category: "rpo", aliases: [] },
+  { name: "Run Option", balance: "run", category: "run", aliases: ["Option"] },
+  { name: "Movement", balance: "pass", category: "movement",
+    aliases: ["Movement Pass", "Boot", "Bootleg", "Sprint", "Sprint Out", "Naked", "Roll", "Roll Out", "Rollout"] },
+  { name: "Tricks", balance: "either", category: "unknown", aliases: [] },
+];
+
+function playTypeLookupKey(value) {
+  return String(value ?? "").trim().toLowerCase().replace(/[\s-]+/g, " ");
+}
+
+const PLAY_TYPE_LOOKUP = new Map(PLAY_TYPE_RULES.flatMap((rule) =>
+  [rule.name, ...rule.aliases].map((name) => [playTypeLookupKey(name), rule]),
+));
+const GP_TYPE_CHOICES = PLAY_TYPE_RULES.map((rule) => rule.name);
+const PASSING_PLAY_TYPES = PLAY_TYPE_RULES.filter((rule) => rule.balance === "pass").map((rule) => rule.name);
+
+function canonicalPlayType(value) {
+  return PLAY_TYPE_LOOKUP.get(playTypeLookupKey(value))?.name ?? String(value ?? "").trim();
+}
+
+function classifyRunPass(type) {
+  return PLAY_TYPE_LOOKUP.get(playTypeLookupKey(type))?.balance ?? "either";
+}
+
+function matchesPlayType(value, choices) {
+  const actual = canonicalPlayType(value).toLowerCase();
+  return !!actual && choices.some((choice) => canonicalPlayType(choice).toLowerCase() === actual);
+}
+
 // Play Editor vocabulary. Normalize for matching only, preserving imported text
 // and keeping situations independent of down, distance and field position.
 const PLAY_PREFERENCES = {

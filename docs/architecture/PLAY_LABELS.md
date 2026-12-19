@@ -1,6 +1,26 @@
 # How BCOffense labels a play
 
-Updated for v2225. Use this guide when a call looks assigned somewhere unexpected.
+Updated for v2226. Use this guide when a call looks assigned somewhere unexpected.
+
+## Trace a play type
+
+Start with **Type** in the Play Editor. Matching reads the full label, ignoring case and extra spaces and treating hyphens as spaces. Saved labels, manual placements and existing snapshots stay as entered. Explicit box criteria and transfer destinations still apply.
+
+| Editor type or alias | Default Game Plan box | Call Sheet type | Balance |
+| --- | --- | --- | --- |
+| Run, Base Run | Run | Base run | Run |
+| Option, Run Option | Run Option | Run Options | Run |
+| Pass, Base Pass, Drop, Drop Back, Dropback | Pass | Base Pass | Pass |
+| Play Action, PlayAction, Play Pass, PA, P.A. | Play Action | Play Action | Pass |
+| Quick, Quick Game | Quick | Quick | Pass |
+| Screen, Perimeter Screen, Perimeter Screens | Screen | Screen | Pass |
+| Movement, Movement Pass, Boot, Bootleg, Sprint, Sprint Out, Naked, Roll, Roll Out, Rollout | Movement | Movement Passes | Pass |
+| RPO | RPO | RPOs | Separate |
+| Tricks, blank or unrecognized type | Holding | No automatic type match | Separate |
+
+A Screen can also match Perimeter Screens through its subtype, base play or play tags. Call Sheet checks count screens separately from throws. RPO appears in both Offense Builder browse filters and counts toward neither side of run/pass balance.
+
+For the Call Sheet shot check, select **Shot Play** under Situation. Play Action alone does not imply a shot. Notes cannot assign a type, family or player touch. A family suggestion can still come from the call or base play when the editor has no family and the type agrees.
 
 ## Trace a third-down label
 

@@ -155,9 +155,6 @@ function planCallSheetPlayTransfer(entries, { fallbackCategoryId = "", numberSou
       plays.push(item);
     }
     const targets = _gpComputeCallSheetTargets(play, sourceBoxId);
-    // A type can supply a default bucket, never an opponent's box settings.
-    const fallback = !sourceBoxId && GP_BOX_TO_CALLSHEET[play.type];
-    if (fallback) targets.add(fallback);
     [...targets, ...playerTargets[index]].forEach((id) => {
       if (visibleIds.has(id)) item.targets.add(id);
     });

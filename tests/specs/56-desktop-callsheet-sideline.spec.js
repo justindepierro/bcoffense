@@ -224,3 +224,50 @@ test("Call Sheet Constraints expands a bucket by keyboard and returns to Actions
   await expect(dialog).toBeHidden();
   await expect(actionsTrigger(page)).toBeFocused();
 });
+
+test("editor types agree across destinations and checks without changing saved calls", async ({ page }) => {
+  const result = await page.evaluate(async () => {
+    const snapshot = async () => JSON.stringify([
+      plays, await storageManager.getPlaybook(), _gpLoadBoards(), callSheet,
+      storageManager.get(STORAGE_KEYS.CALL_SHEET), wristbandCards, script,
+    ]);
+    const before = await snapshot();
+    const board = _gpCreateEmptyBoard();
+    const rows = ["Pass", "Drop", " Drop-Back ", "Play Pass", "P.A.", "Option",
+      "Base Run", "Quick Game", "Boot", "Screen", "RPO", "Bypass", "PA Custom", "Runway", "Screenwriter", ""]
+      .map((type) => {
+        const play = Object.freeze({ type, play: "Test" });
+        const check = categorizePlay(play);
+        return [_gpAutoDestinationForPlay(play, board), findMatchingCategories(play),
+          classifyRunPass(type), check.category, check.isShot,
+          _gpIsPassingPlay(play), isCallSheetPassingPlay(play)];
+      });
+    const power = categorizePlay({ type: "Run", playFamily: "Power", notes: "Do not use mesh", play: "Test" });
+    return {
+      rows, power,
+      multi: categorizePlay({ type: "Pass", playFamily: "Spacing, Cross" }).isCross,
+      across: categorizePlay({ type: "Pass", play: "Across" }).isCross,
+      boot: categorizePlay({ type: "Run", play: "Bootstrap" }).isQBRun,
+      shot: categorizePlay({ type: "Pass", preferredSituation: "Shot Play" }).isShot,
+      border: getPlayBorderColor({ type: "Pass" }, { redBorder: "playaction" }),
+      unchanged: before === await snapshot(),
+    };
+  });
+  const pass = (box, id, category) => [box, [id], "pass", category, false, true, true];
+  const drop = pass("Pass", "base-pass", "dropback");
+  const action = pass("Play Action", "play-action", "pa");
+  const unknown = ["__holding", [], "either", "unknown", false, false, false];
+  expect(result.rows).toEqual([
+    drop, drop, drop, action, action,
+    ["Run Option", ["run-options"], "run", "run", false, false, false],
+    ["Run", ["base-run"], "run", "run", false, false, false],
+    pass("Quick", "quick", "quick"), pass("Movement", "movement", "movement"),
+    pass("Screen", "screen", "screen"),
+    ["RPO", ["rpos"], "either", "rpo", false, false, false],
+    unknown, unknown, unknown, unknown, unknown,
+  ]);
+  expect(result.power).toMatchObject({ family: "Power", category: "run", touches: [], isCross: false });
+  expect(result).toMatchObject({ shot: true, multi: true, across: false, boot: false });
+  expect(result.border).toBeNull();
+  expect(result.unchanged).toBe(true);
+});

@@ -79,8 +79,8 @@ function _gpSmartDetectCriteriaFromBox(boxId, threshold = 0.5) {
     tally("distance", playPreferenceValues("preferredDistance", p.preferredDistance));
     tally("situation", playPreferenceValues("preferredSituation", p.preferredSituation));
     tally("fieldPosition", playPreferenceValues("preferredFieldPosition", p.preferredFieldPosition));
-    const type = GP_TYPE_CHOICES.find((choice) => _gpFilterValueMatches(p.type, choice));
-    if (type) tally("type", [_gpCanonicalFilterType(type)]);
+    const type = canonicalPlayType(p.type);
+    if (type) tally("type", [type]);
     tally(
       "coverage",
       splitPV(p.practiceCoverage).map(_gpCanonicalCoverage),
@@ -123,6 +123,11 @@ async function editGamePlanBoxMatching(boxId, trigger = document.activeElement) 
     const choices = new Set([...playPreferenceOptions(field).map((item) => item.toLowerCase()), ...selected]);
     return checks(name, [...choices], selected, (value) => playPreferenceLabel(field, value));
   };
+
+  // Keep saved choices visible, including old aliases and custom terms.
+  const typeChoices = [...new Set([
+    ...GP_TYPE_CHOICES, ...meta.criteria.type, ...plays.map((play) => canonicalPlayType(play.type)).filter(Boolean),
+  ])];
 
   const csOptions = ["<option value=\"\">— None (auto-detect only) —</option>"]
     .concat(
@@ -172,7 +177,7 @@ async function editGamePlanBoxMatching(boxId, trigger = document.activeElement) 
           </div>
           <div>
             <strong>Play Type</strong>
-            <div class="gp-meta-row">${checks("type", GP_TYPE_CHOICES, meta.criteria.type)}</div>
+            <div class="gp-meta-row">${checks("type", typeChoices, meta.criteria.type)}</div>
           </div>
           <div>
             <strong>Coverage</strong>
@@ -307,17 +312,6 @@ function closeGamePlanBoxMatchingModal(options = {}) {
    Smart Fill (per box) — opens picker pre-filtered to box intent
    ------------------------------------------------------------------------- */
 
-const GP_BOX_INTENT_TYPES = {
-  Run: ["Run"],
-  Pass: ["Pass", "Drop"],
-  Screen: ["Screen"],
-  Quick: ["Quick"],
-  "Play Action": ["Play Action", "Play Pass"],
-  RPO: ["RPO"],
-  "Run Option": ["Run Option"],
-  Movement: ["Movement"],
-};
-
 // Vision Mode: per-box preferred Picture order. When Vision is ON, the
 // 💡 Suggest list ranks plays whose Picture matches the box's preference
 // before plays without a Picture tag. Run-flavored boxes lead with Wide
@@ -340,7 +334,7 @@ async function gpSuggestFillBox(boxId) {
   const board = _gpEnsureBoard();
   const baseline = JSON.stringify(board);
   const inBoxSigs = new Set((board.assignments[boxId] || []).map(_gpAssignmentIdentity));
-  const intent = GP_BOX_INTENT_TYPES[boxId];
+  const intent = GP_DEFAULT_BOXES.some((box) => box.id === boxId) ? boxId : "";
   const meta = _gpGetBoxMeta(board, boxId);
   const hasCriteria = _gpHasCriteria(meta.criteria);
   let candidates = plays.filter(
@@ -352,8 +346,8 @@ async function gpSuggestFillBox(boxId) {
     candidates = candidates.filter((play) =>
       _gpPlayMatchesCriteria(play, meta.criteria),
     );
-  } else if (Array.isArray(intent) && intent.length > 0) {
-    candidates = candidates.filter((p) => intent.includes(p.type));
+  } else if (intent) {
+    candidates = candidates.filter((p) => canonicalPlayType(p.type) === intent);
   }
   // Rank: opponent-tagged first, then by base play group, then alphabetical
   const gw = typeof getGameWeek === "function" ? getGameWeek() : null;
@@ -387,7 +381,7 @@ async function gpSuggestFillBox(boxId) {
       criteriaLabel
         ? `No more plays match ${criteriaLabel}.`
         : intent
-          ? `No more ${intent.join("/")} plays available.`
+          ? `No more ${intent} plays available.`
           : "No more plays available.",
       { type: "warning" },
     );
@@ -513,7 +507,7 @@ function _gpSmartTendencyBoost(play, ctx) {
   if (coverage) add(18, `matches ${coverage.term || coverage}`);
 
   if (tendency.blitzRate >= 35) {
-    const isAnswerType = ["Screen", "Quick", "RPO", "Movement"].includes(play?.type);
+    const isAnswerType = ["Screen", "Quick", "RPO", "Movement"].includes(canonicalPlayType(play?.type));
     const tagsPressure = _gpSmartTextHas(play, ["notes", "deadVs", "practiceBlitz", "play", "basePlay"], [
       "pressure",
       "blitz",
@@ -572,7 +566,7 @@ const GP_SMART_PLAN_GROUPS = [
         score += 28;
         reasons.push("1st down");
       }
-      if (["Run", "Quick", "RPO", "Play Action", "Movement"].includes(play?.type)) {
+      if (["Run", "Quick", "RPO", "Play Action", "Movement"].includes(canonicalPlayType(play?.type))) {
         score += 12;
         reasons.push(play.type);
       }
@@ -624,7 +618,7 @@ const GP_SMART_PLAN_GROUPS = [
       let score = _gpSmartBaseScore(play, ctx);
       const reasons = [];
       reasons.push(..._gpSmartTendencyBoost(play, ctx).reasons);
-      if (["Screen", "Quick", "RPO", "Movement"].includes(play?.type)) {
+      if (["Screen", "Quick", "RPO", "Movement"].includes(canonicalPlayType(play?.type))) {
         score += 30;
         reasons.push(play.type);
       }

@@ -54,12 +54,8 @@ function getTopScriptTimelineSituations(periodPlays, maxItems = 3) {
 }
 
 function getScriptTimelinePlayFamily(play) {
-  const type = String(play?.type || "").trim().toLowerCase();
-  if (type.includes("run")) return "run";
-  if (["pass", "quick", "screen", "play action"].some((token) => type.includes(token))) {
-    return "pass";
-  }
-  return "other";
+  const balance = classifyRunPass(play?.type);
+  return balance === "either" ? "other" : balance;
 }
 
 function buildScriptTimelineBalance(periodPlays) {

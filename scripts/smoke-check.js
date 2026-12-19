@@ -3579,7 +3579,7 @@ function checkSevenOnSevenTemplate() {
   }
   if (
     !snapshots.includes('printPreset: "sevenOnSeven"') ||
-    !snapshots.includes("allowedPlayTypes: [...GP_PASSING_PLAY_TYPES]")
+    !snapshots.includes("allowedPlayTypes: [...PASSING_PLAY_TYPES]")
   ) {
     fail("7-on-7 template is missing passing-only or print-preset metadata");
   }
@@ -3645,7 +3645,7 @@ function checkSevenOnSevenTemplate() {
     !/hiddenCategoryIds:\s*\[[\s\S]*BASE_CALLSHEET_FRONT[\s\S]*BASE_CALLSHEET_BACK/.test(
       callsheetTemplates,
     ) ||
-    !/allowedPlayTypes:\s*\[\.\.\.CS_PASSING_PLAY_TYPES\]/.test(callsheetTemplates)
+    !/allowedPlayTypes:\s*\[\.\.\.PASSING_PLAY_TYPES\]/.test(callsheetTemplates)
   ) {
     fail("7-on-7 call sheet template does not isolate its passing-only categories");
   }

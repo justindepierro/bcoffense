@@ -53,7 +53,7 @@ assert.match(manageBoxes, /gp-manage-boxes-modal[\s\S]*?gp-manage-boxes-body/, "
 assertManagedDialog(manageBoxes, "Manage Boxes", "gpManageBoxesOverlay", "gp-manage-boxes-body", "data-gp-manage-boxes-close");
 assert.match(manageBoxes, /const close = \(v\) => \{[\s\S]*?if \(closed\) return;[\s\S]*?closeLayer\("gpManageBoxesOverlay"\)[\s\S]*?overlay\.classList\.remove\("visible"\)[\s\S]*?overlay\.remove\(\)/, "Manage Boxes releases the layer before its animated DOM removal");
 
-const matching = between(smart, "async function editGamePlanBoxMatching", "const GP_BOX_INTENT_TYPES");
+const matching = between(smart, "async function editGamePlanBoxMatching", "const GP_BOX_PICTURE_PREF");
 assert.match(matching, /gp-box-matching-modal[\s\S]*?gp-box-matching-body/, "Matching Rules names its dialog and body");
 assertManagedDialog(matching, "Box matching rules", "gpBoxMatchingOverlay", "gp-box-matching-body", "gpMetaCloseBtn");
 assert.match(matching, /function closeGamePlanBoxMatchingModal\(options = \{\}\)[\s\S]*?closeLayer\("gpBoxMatchingOverlay", options\)[\s\S]*?overlay\.remove\(\)/, "Matching Rules releases its registered layer before removal");

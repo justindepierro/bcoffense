@@ -20,7 +20,7 @@ const CALLSHEET_CONSTRAINTS = {
   },
 
   // ── Role → player name mapping ─────────────────────────────────────────────
-  // Keys match play.keyPlayer1/2/3 OR can match within basePlay/play strings.
+  // Keys match declared key-player positions.
   // Add new roles freely.
   roleMap: {
     X: "Marco", // X receiver → Marco
@@ -593,11 +593,14 @@ function _visionDirectionalWarnings(plays) {
 /**
  * Check a list of keyword strings against a set of text fields from a play.
  * @param {string[]} keywords
- * @param {string[]} texts - lower-cased play text fields
+ * @param {string[]} texts - lower-case, space-padded words from the call and base play
  * @returns {boolean}
  */
 function _matchesKeywords(keywords, texts) {
-  return keywords.some((kw) => texts.some((t) => t.includes(kw)));
+  return keywords.some((kw) => {
+    const phrase = _normalize(kw).replace(/[^a-z0-9]+/g, " ").trim();
+    return phrase && texts.some((text) => text.includes(` ${phrase} `));
+  });
 }
 
 /**
@@ -606,66 +609,28 @@ function _matchesKeywords(keywords, texts) {
  * @returns {Object} classification
  */
 function categorizePlay(play) {
-  const textFields = [
-    _normalize(play.play),
-    _normalize(play.basePlay),
-    _normalize(play.playTag1),
-    _normalize(play.playTag2),
-    _normalize(play.formation),
-    _normalize(play.notes),
-  ];
+  // Resolve the declared type first. A name can refine a compatible family,
+  // but notes, tags and formations cannot turn a call into another type.
+  const rule = PLAY_TYPE_LOOKUP.get(playTypeLookupKey(play.type));
+  const matchedCategory = rule?.category || "unknown";
+  const isRun = rule?.balance === "run";
+  const isPass = rule?.balance === "pass";
+  const isScreen = matchedCategory === "screen";
+  const isPA = matchedCategory === "pa";
+  const isQuick = matchedCategory === "quick";
+  const isRPO = matchedCategory === "rpo";
+  const isShot = playPreferenceMatches(play, "preferredSituation", ["Shot Play"]);
 
-  const typeRaw = _normalize(play.type || "");
-
-  // ── Determine family ───────────────────────────────────────────────────────
-  let matchedFamily = "unknown";
-  let matchedCategory = "unknown";
-  for (const entry of _activeFamilyMap()) {
-    if (_matchesKeywords(entry.keywords, textFields)) {
-      matchedFamily = entry.family;
-      matchedCategory = entry.category;
-      break;
-    }
-  }
-
-  // Fallback to play.type if family still unknown
-  if (matchedCategory === "unknown") {
-    if (typeRaw.includes("run")) matchedCategory = "run";
-    else if (typeRaw.includes("screen")) matchedCategory = "screen";
-    else if (typeRaw.includes("quick")) matchedCategory = "quick";
-    else if (typeRaw.includes("rpo")) matchedCategory = "rpo";
-    else if (typeRaw.includes("play action") || typeRaw.includes("pa"))
-      matchedCategory = "pa";
-    else if (typeRaw.includes("pass") || typeRaw.includes("drop"))
-      matchedCategory = "dropback";
-  }
-
-  // ── Is it a run? ───────────────────────────────────────────────────────────
-  const isRun = matchedCategory === "run" || typeRaw.includes("run");
-  const isScreen = matchedCategory === "screen" || typeRaw.includes("screen");
-  const isPA =
-    matchedCategory === "pa" ||
-    typeRaw.includes("play action") ||
-    typeRaw.includes("p.a.");
-  const isQuick = matchedCategory === "quick" || typeRaw.includes("quick");
-  const isRPO = matchedCategory === "rpo" || typeRaw.includes("rpo");
-  const isShot =
-    isPA ||
-    (typeRaw.includes("drop") &&
-      textFields.some(
-        (t) =>
-          t.includes("pirate") ||
-          t.includes("4 vert") ||
-          t.includes("seam") ||
-          t.includes("post") ||
-          t.includes("go") ||
-          t.includes("corner shot"),
-      ));
-
-  // ── Is it a QB run? ───────────────────────────────────────────────────────
-  const isQBRun = CALLSHEET_CONSTRAINTS.qbRunKeywords.some((kw) =>
-    textFields.some((t) => t.includes(kw)),
+  const textFields = [play.play, play.basePlay].map((value) =>
+    ` ${_normalize(value).replace(/[^a-z0-9]+/g, " ")} `,
   );
+  const declaredFamilies = playGroupNames(play.playFamily, "playFamily");
+  const matchedFamily = declaredFamilies[0] || _activeFamilyMap().find((entry) =>
+    entry.category === matchedCategory && _matchesKeywords(entry.keywords, textFields),
+  )?.family || "unknown";
+
+  const families = declaredFamilies.length ? declaredFamilies : [matchedFamily];
+  const isQBRun = isRun && _matchesKeywords(CALLSHEET_CONSTRAINTS.qbRunKeywords, textFields);
 
   // ── Touch inference ───────────────────────────────────────────────────────
   // Look at keyPlayer1/2/3 and map to role names via roleMap
@@ -677,15 +642,8 @@ function categorizePlay(play) {
     if (roleMap[k]) touches.add(roleMap[k]);
     // Also accept direct player names
     Object.values(roleMap).forEach((v) => {
-      if (_normalize(kp).includes(_normalize(v))) touches.add(v);
+      if (_normalize(kp) === _normalize(v)) touches.add(v);
     });
-  });
-
-  // Also scan play name for role keywords
-  Object.entries(roleMap).forEach(([role, player]) => {
-    if (textFields.some((t) => t.includes(role.toLowerCase()))) {
-      touches.add(player);
-    }
   });
 
   // Mark QB touch
@@ -714,13 +672,15 @@ function categorizePlay(play) {
   }
 
   // ── Is it a Cross / Cover-0 answer? ───────────────────────────────────────
-  const isCross = matchedFamily === "Cross";
-  const isCover0Ans = matchedFamily === "Smaug" || isQuick;
+  const isCross = isPass && families.some((family) => _normalize(family) === "cross");
+  const isCover0Ans = (isPass && families.some((family) => _normalize(family) === "smaug")) || isQuick;
 
   return {
     family: matchedFamily,
+    families,
     category: matchedCategory,
     isRun,
+    isPass,
     isScreen,
     isPA,
     isQuick,
@@ -760,7 +720,7 @@ function evaluateBucket(bucketKey, bucketObj) {
   // Counts
   const runCount = cats.filter((c) => c.isRun && !c.isScreen).length;
   const screenCount = cats.filter((c) => c.isScreen).length;
-  const throwCount = total - runCount - screenCount; // throw = everything except runs and screens
+  const throwCount = cats.filter((c) => c.isPass && !c.isScreen).length;
   const paCount = cats.filter((c) => c.isPA).length;
   const shotCount = cats.filter((c) => c.isShot).length;
   const crossCount = cats.filter((c) => c.isCross).length;
@@ -853,11 +813,14 @@ function evaluateBucket(bucketKey, bucketObj) {
   const targetThrow = rules.targetThrow ?? 5;
   const targetTotal = targetRun + targetThrow;
 
-  // Tolerate ±2 of the expected ratio (scaled to actual total)
-  const expectedRun = Math.round((targetRun / targetTotal) * total);
+  // Screens have a separate check. RPO and unclassified calls stay outside this ratio.
+  const balanceTotal = runCount + throwCount;
+  const expectedRun = Math.round((targetRun / targetTotal) * balanceTotal);
   const runDiff = Math.abs(runCount - expectedRun);
 
-  if (runDiff <= 2) {
+  if (!balanceTotal) {
+    warnings.push("No runs or non-screen passes to compare.");
+  } else if (runDiff <= 2) {
     successes.push(`✅ Run/Throw ratio: ${runCount}R / ${throwCount}T`);
   } else if (runCount > expectedRun) {
     warnings.push(
@@ -930,11 +893,11 @@ function evaluateBucket(bucketKey, bucketObj) {
       (c) =>
         c.isShot &&
         CALLSHEET_CONSTRAINTS.shotPartnerFamilies.some((f) =>
-          cats.some((r) => r.family === f),
+          cats.some((r) => r !== c && r.isRun && r.families.some((family) => _normalize(family) === _normalize(f))),
         ),
     );
     if (shotCount === 0) {
-      errors.push(`🚨 No shot play — need PA or deep concept for explosives`);
+      errors.push(`🚨 No shot play — mark Shot Play in the editor’s Situation field`);
     } else if (paired.length === 0) {
       warnings.push(
         `⚠️ Shot exists but not married to ${CALLSHEET_CONSTRAINTS.shotPartnerFamilies.join(" or ")}`,
@@ -1159,7 +1122,7 @@ function suggestFixesForBucket(report, playbookPlays) {
 
   // Shot play
   if (allErrors.some((e) => e.includes("shot play") || e.includes("Shot"))) {
-    suggest("Shot / PA Concept", (cat) => cat.isShot);
+    suggest("Shot Play", (cat) => cat.isShot);
   }
 
   return suggestions;

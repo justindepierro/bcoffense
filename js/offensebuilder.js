@@ -143,11 +143,11 @@ function obRatedPlayNames(playMap, ratings) {
 }
 
 function obIsRunType(type) {
-  return ["run", "option", "run option", "rpo"].includes(type.toLowerCase());
+  return classifyRunPass(type) === "run";
 }
 
 function obIsPassType(type) {
-  return CS_PASSING_PLAY_TYPES.includes(getCanonicalCallSheetPlayType(type));
+  return classifyRunPass(type) === "pass";
 }
 
 function obAnalyzeGaps(playMap, conceptMap, ratings) {
@@ -324,11 +324,11 @@ function obGetFilteredPlays() {
 
   if (obFilterType === "run") {
     entries = entries.filter((e) =>
-      Array.from(e.types).some(obIsRunType),
+      Array.from(e.types).some((type) => obIsRunType(type) || canonicalPlayType(type) === "RPO"),
     );
   } else if (obFilterType === "pass") {
     entries = entries.filter((e) =>
-      Array.from(e.types).some((type) => obIsPassType(type) || type.toLowerCase() === "rpo"),
+      Array.from(e.types).some((type) => obIsPassType(type) || canonicalPlayType(type) === "RPO"),
     );
   }
 

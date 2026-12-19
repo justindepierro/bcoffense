@@ -81,10 +81,10 @@ function generateSmartInstallReport() {
 
         // ── Dimension 5: Run/Pass balance contribution ──
         const runCount = affectedPlays.filter(
-          (r) => r.play.type === "Run",
+          (r) => classifyRunPass(r.play.type) === "run",
         ).length;
         const passCount = affectedPlays.filter(
-          (r) => r.play.type === "Pass",
+          (r) => classifyRunPass(r.play.type) === "pass",
         ).length;
 
         // ── Dimension 6: Cluster synergy ──
@@ -212,11 +212,11 @@ function generateSmartInstallReport() {
       .sort((a, b) => a.pct - b.pct);
 
     // Section H: Run/Pass readiness balance
-    const readyRuns = gameReady.filter((r) => r.play.type === "Run").length;
-    const readyPasses = gameReady.filter((r) => r.play.type === "Pass").length;
-    const totalRuns = playRatings.filter((r) => r.play.type === "Run").length;
+    const readyRuns = gameReady.filter((r) => classifyRunPass(r.play.type) === "run").length;
+    const readyPasses = gameReady.filter((r) => classifyRunPass(r.play.type) === "pass").length;
+    const totalRuns = playRatings.filter((r) => classifyRunPass(r.play.type) === "run").length;
     const totalPasses = playRatings.filter(
-      (r) => r.play.type === "Pass",
+      (r) => classifyRunPass(r.play.type) === "pass",
     ).length;
 
     return {
@@ -518,9 +518,9 @@ function showSmartInstallReport() {
     report.gameReadySummary.plays.forEach((p) => {
       const subtitle = [p.personnel, p.formation].filter(Boolean).join(" · ");
       const typeClass =
-        p.type === "Run"
+        classifyRunPass(p.type) === "run"
           ? "sir-type-run"
-          : p.type === "Pass"
+          : classifyRunPass(p.type) === "pass"
             ? "sir-type-pass"
             : "";
       html += `
@@ -754,13 +754,13 @@ function printSmartInstallReport() {
         <div class="sirp-section-title">✅ Game Ready Roster — ${report.gameReadySummary.count} Play${report.gameReadySummary.count !== 1 ? "s" : ""} Fully Installed</div>
         <div class="sirp-roster">`;
       const runs = report.gameReadySummary.plays.filter(
-        (p) => p.type === "Run",
+        (p) => classifyRunPass(p.type) === "run",
       );
       const passes = report.gameReadySummary.plays.filter(
-        (p) => p.type === "Pass",
+        (p) => classifyRunPass(p.type) === "pass",
       );
       const other = report.gameReadySummary.plays.filter(
-        (p) => p.type !== "Run" && p.type !== "Pass",
+        (p) => classifyRunPass(p.type) === "either",
       );
       if (runs.length > 0) {
         html += `<div class="sirp-roster-group"><div class="sirp-roster-heading">🏃 Run (${runs.length})</div><div class="sirp-roster-items">${runs.map((p) => `<span class="sirp-roster-item">${escapeHtml(p.name)} <span class="sirp-roster-sub">${escapeHtml(p.formation)}</span></span>`).join("")}</div></div>`;

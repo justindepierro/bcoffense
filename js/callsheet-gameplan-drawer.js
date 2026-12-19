@@ -102,7 +102,7 @@ function _gpDrawerFilterAndSort(source, usageMap) {
 
   // Type chip filter
   if (_gpDrawerState.type) {
-    out = out.filter((p) => (p.type || "") === _gpDrawerState.type);
+    out = out.filter((p) => canonicalPlayType(p.type) === _gpDrawerState.type);
   }
 
   if (_gpDrawerState.notOnSheetOnly) {
@@ -178,7 +178,7 @@ function _gpDrawerUseCount(play, usageMap) {
 function _gpDrawerTypeCounts(source) {
   const counts = { "": source.length };
   source.forEach((p) => {
-    const t = p.type || "";
+    const t = canonicalPlayType(p.type);
     if (!t) return;
     counts[t] = (counts[t] || 0) + 1;
   });

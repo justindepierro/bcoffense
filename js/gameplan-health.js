@@ -44,7 +44,7 @@ function _gpComputePlanHealth(board, draftedPlays) {
   // 3. Type balance (20%)
   const typeCounts = {};
   drafted.forEach((p) => {
-    const t = GP_TYPE_ALIASES[p.type] || p.type || "Other";
+    const t = canonicalPlayType(p.type) || "Other";
     typeCounts[t] = (typeCounts[t] || 0) + 1;
   });
   const typesPresent = Object.keys(typeCounts).length;

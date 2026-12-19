@@ -429,9 +429,9 @@ function _gpBuiltInTemplates() {
           },
         ]),
     ),
-    allowedPlayTypes: [...GP_PASSING_PLAY_TYPES],
+    allowedPlayTypes: [...PASSING_PLAY_TYPES],
     filterPreset: {
-      type: [...GP_PASSING_FILTER_TYPES],
+      type: [...PASSING_PLAY_TYPES],
       density: "compact",
     },
     printPreset: "sevenOnSeven",

@@ -299,23 +299,6 @@ const CALLSHEET_CATEGORIES = [...CALLSHEET_FRONT, ...CALLSHEET_BACK];
 const BASE_CALLSHEET_FRONT = CALLSHEET_FRONT.slice();
 const BASE_CALLSHEET_BACK = CALLSHEET_BACK.slice();
 
-// Passing-oriented play types + aliases (consumed by callsheet-filters.js and
-// callsheet-templates.js). Restored after commit 942f0ec dropped them.
-const CS_PASSING_PLAY_TYPES = [
-  "Pass",
-  "Quick",
-  "Screen",
-  "Play Action",
-  "Movement",
-];
-const CS_PLAY_TYPE_ALIASES = {
-  "base pass": "Pass",
-  drop: "Pass",
-  "drop back": "Pass",
-  "play pass": "Play Action",
-  "play-action": "Play Action",
-};
-
 // Header color choices for category color pickers (consumed by
 // callsheet-categories.js and callsheet-layout.js). Restored after 942f0ec.
 const CS_HEADER_COLOR_OPTIONS = [
@@ -1630,23 +1613,17 @@ function getCallSheetPlayDisplayOptions(play, baseOptions) {
  * Check if a play matches a border type
  */
 function getPlayBorderColor(play, options) {
-  const playType = String(play.playType || play.type || "").toLowerCase();
+  const playType = canonicalPlayType(play.playType || play.type);
   const isHighlighted = play.highlighted || false;
   const personnel = (play.personnel || "").toLowerCase();
 
   const checkMatch = (type) => {
-    if (type === "run" && playType.includes("run")) return true;
-    if (type === "pass" && playType.includes("pass")) return true;
-    if (type === "rpo" && playType.includes("rpo")) return true;
-    if (type === "screen" && playType.includes("screen")) return true;
-    if (
-      type === "playaction" &&
-      (playType.includes("play action") ||
-        playType.includes("pa") ||
-        playType.includes("play-action"))
-    )
-      return true;
-    if (type === "quick" && playType.includes("quick")) return true;
+    if (type === "run" && classifyRunPass(playType) === "run") return true;
+    if (type === "pass" && playType === "Pass") return true;
+    if (type === "rpo" && playType === "RPO") return true;
+    if (type === "screen" && playType === "Screen") return true;
+    if (type === "playaction" && playType === "Play Action") return true;
+    if (type === "quick" && playType === "Quick") return true;
     if (type === "highlighted" && isHighlighted) return true;
     return false;
   };

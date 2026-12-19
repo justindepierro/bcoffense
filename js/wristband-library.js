@@ -548,11 +548,9 @@ function updateWbStats() {
     cells.forEach((cell) => {
       if (cell) {
         totalPlays += 1;
-        const type = (cell.type || "").toLowerCase();
-        if (type === "run") runCount += 1;
-        else if (type === "pass" || type === "play action" || type === "screen") {
-          passCount += 1;
-        }
+        const balance = classifyRunPass(cell.type);
+        if (balance === "run") runCount += 1;
+        else if (balance === "pass") passCount += 1;
       } else {
         totalEmpty += 1;
       }

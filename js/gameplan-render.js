@@ -1577,7 +1577,7 @@ function _gpRenderDistributionStrip(board, draftedPlays) {
     RPO: 0, "Run Option": 0, Movement: 0,
   };
   drafted.forEach((p) => {
-    const t = GP_TYPE_ALIASES[p.type] || p.type || "Other";
+    const t = canonicalPlayType(p.type) || "Other";
     if (t in buckets) buckets[t] += 1;
     else buckets[t] = (buckets[t] || 0) + 1;
   });

@@ -267,10 +267,10 @@ function getSavedScriptStats(savedScript) {
     0,
   );
   const runCount = plays.filter(
-    (play) => !play.isSeparator && play.type === "Run",
+    (play) => !play.isSeparator && classifyRunPass(play.type) === "run",
   ).length;
   const passCount = plays.filter(
-    (play) => !play.isSeparator && play.type === "Pass",
+    (play) => !play.isSeparator && classifyRunPass(play.type) === "pass",
   ).length;
   const periods = plays
     .filter((play) => play.isSeparator)

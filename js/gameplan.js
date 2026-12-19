@@ -19,23 +19,6 @@ const GP_DEFAULT_BOXES = [
   { id: "Movement", label: "Movement" },
 ];
 
-const GP_PASSING_PLAY_TYPES = [
-  "Pass",
-  "Quick",
-  "Screen",
-  "Play Action",
-  "Movement",
-];
-const GP_PASSING_FILTER_TYPES = [
-  "Pass",
-  "Drop",
-  "Quick",
-  "Screen",
-  "Play Action",
-  "Play Pass",
-  "Movement",
-];
-
 // Special holding box — always present, shown first, excluded from Push to Call Sheet
 const GP_HOLDING_ID = "__holding";
 const GP_HOLDING_BOX = { id: GP_HOLDING_ID, label: "📥 Holding" };
@@ -249,12 +232,6 @@ function requestRenderGamePlan(opts = {}) {
   queue();
 }
 
-// Type-alias map (used by Send to Game Plan + Holding auto-route)
-const GP_TYPE_ALIASES = {
-  "Play Pass": "Play Action",
-  "Drop": "Pass",
-};
-
 // Per-box matching metadata schema. Each box can have:
 //   criteria: {
 //     down:        ["1", "2", "3", "4"]            // multi-select
@@ -278,10 +255,6 @@ const GP_CRITERIA_FIELDS = [
   "keyword",
 ];
 
-const GP_TYPE_CHOICES = [
-  "Run", "Pass", "Drop", "Screen", "Quick", "Play Action", "Play Pass",
-  "RPO", "Run Option", "Movement",
-];
 const GP_COVERAGE_CHOICES = [
   "cover 0",
   "cover 1",
@@ -408,18 +381,7 @@ function _gpKeywordMatchesPlay(play, rawKeyword) {
 function _gpPlayMatchesCriteria(play, criteria) {
   if (!play || !criteria || !_gpHasCriteria(criteria)) return false;
   if (matchPlayPreferenceCriteria(play, criteria) === false) return false;
-  // play type (exact, case-insensitive)
-  if (criteria.type.length > 0) {
-    const type = GP_TYPE_ALIASES[play.type] || play.type || "";
-    if (
-      !criteria.type.some((candidate) => {
-        const wanted = GP_TYPE_ALIASES[candidate] || candidate || "";
-        return wanted.toLowerCase() === type.toLowerCase();
-      })
-    ) {
-      return false;
-    }
-  }
+  if (criteria.type.length && !matchesPlayType(play.type, criteria.type)) return false;
   if (criteria.coverage.length > 0) {
     const coverages =
       typeof splitCoverageValues === "function"
@@ -734,7 +696,7 @@ function _gpAutoDestinationForPlay(play, board) {
   const visibleIds = new Set(
     _gpGetBoardBoxes(board, { includeHolding: false }).map((box) => box.id),
   );
-  const mappedType = GP_TYPE_ALIASES[play?.type] || play?.type;
+  const mappedType = canonicalPlayType(play?.type);
   return visibleIds.has(mappedType) ? mappedType : GP_HOLDING_ID;
 }
 
@@ -742,14 +704,11 @@ function _gpPlayAllowedOnBoard(play, board) {
   const allowed = Array.isArray(board?.allowedPlayTypes)
     ? board.allowedPlayTypes
     : [];
-  if (allowed.length === 0) return true;
-  const type = GP_TYPE_ALIASES[play?.type] || play?.type || "";
-  return allowed.includes(type);
+  return !allowed.length || matchesPlayType(play?.type, allowed);
 }
 
 function _gpIsPassingPlay(play) {
-  const type = GP_TYPE_ALIASES[play?.type] || play?.type || "";
-  return GP_PASSING_PLAY_TYPES.includes(type);
+  return classifyRunPass(play?.type) === "pass";
 }
 
 function _gpSyncLoadedWristbandBox(board, wristbandPlays) {
@@ -1129,8 +1088,7 @@ function _gpFilterMatchesAny(value, filterValue) {
 }
 
 function _gpCanonicalFilterType(value) {
-  const type = String(value ?? "").trim();
-  return GP_TYPE_ALIASES[type] || type;
+  return canonicalPlayType(value);
 }
 
 // Game Plan filters discover every approved personnel package without changing

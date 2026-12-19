@@ -89,12 +89,10 @@ function _pbBalanceScope() {
 }
 
 function _pbBalanceTypeFamily(play) {
-  const type = String(play?.type || "").trim().toLowerCase();
-  if (!type) return "Other";
-  if (type === "run" || type === "run option") return "Run";
-  if (["pass", "quick", "screen", "play action"].includes(type)) return "Pass";
-  if (type === "rpo") return "RPO";
-  return play.type || "Other";
+  const balance = classifyRunPass(play?.type);
+  if (balance === "run") return "Run";
+  if (balance === "pass") return "Pass";
+  return canonicalPlayType(play?.type) || "Other";
 }
 
 function _pbBalanceRowName(play, def) {

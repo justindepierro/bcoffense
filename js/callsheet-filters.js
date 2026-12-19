@@ -157,32 +157,18 @@ function splitPreferredValues(value) {
 }
 
 function getCanonicalCallSheetPlayType(value) {
-  const normalized = String(value || "").trim().toLowerCase();
-  if (!normalized) return "";
-  if (CS_PLAY_TYPE_ALIASES[normalized]) {
-    return CS_PLAY_TYPE_ALIASES[normalized];
-  }
-  return CS_PASSING_PLAY_TYPES.find(
-    (type) => type.toLowerCase() === normalized,
-  ) || String(value || "").trim();
+  return canonicalPlayType(value);
 }
 
 function isCallSheetPlayAllowed(play, settings = callSheetSettings) {
   const allowed = Array.isArray(settings?.allowedPlayTypes)
     ? settings.allowedPlayTypes
     : [];
-  if (allowed.length === 0) return true;
-  const playType = getCanonicalCallSheetPlayType(play?.type);
-  return allowed.some(
-    (type) =>
-      getCanonicalCallSheetPlayType(type).toLowerCase() ===
-      playType.toLowerCase(),
-  );
+  return !allowed.length || matchesPlayType(play?.type, allowed);
 }
 
 function isCallSheetPassingPlay(play) {
-  const playType = getCanonicalCallSheetPlayType(play?.type);
-  return CS_PASSING_PLAY_TYPES.includes(playType);
+  return classifyRunPass(play?.type) === "pass";
 }
 
 function getCallSheetCoverageAliases(target) {
@@ -319,8 +305,8 @@ function callSheetPlayMatchesCriteria(play, criteria) {
  *
  * BACK page matching logic:
  *   Categories with a `playType` field match against the play's `type` column.
- *   Substring matching handles variations (e.g., "Run" matches "Run", "Run Option" matches "Run Option").
- *   "Perimeter Screens" only matches plays whose basePlay/notes/tags suggest perimeter.
+ *   Only declared types and whole-label aliases select a type bucket.
+ *   A Screen can also match Perimeter Screens by subtype, base play or tag.
  */
 function findMatchingCategories(play) {
   const matches = [];
@@ -332,7 +318,7 @@ function findMatchingCategories(play) {
   const downs = playPreferenceValues("preferredDown", play.preferredDown);
   const distances = playPreferenceValues("preferredDistance", play.preferredDistance);
   const positions = playPreferenceValues("preferredFieldPosition", play.preferredFieldPosition);
-  const playType = (play.type || "").toLowerCase().trim();
+  const playType = canonicalPlayType(play.type);
 
   CALLSHEET_CATEGORIES.forEach((cat) => {
     if (hiddenIds.has(cat.id)) return;
@@ -344,7 +330,7 @@ function findMatchingCategories(play) {
     }
     if (cat.manual) return; // Skip manual-only categories
 
-    if (cat.id === "openers" && playType === "opener") {
+    if (cat.id === "openers" && playType.toLowerCase() === "opener") {
       matches.push(cat.id);
       return;
     }
@@ -376,86 +362,12 @@ function findMatchingCategories(play) {
 
     // ─── BACK PAGE: Play-type matching ───
     if (cat.playType) {
-      const catType = cat.playType.toLowerCase();
-
-      // Special: "Perimeter Screens" — only screens tagged as perimeter
-      if (cat.id === "perimeter-screens") {
-        if (playType.includes("screen")) {
-          const tags = [play.basePlay, play.playTag1, play.playTag2, play.notes]
-            .join(" ")
-            .toLowerCase();
-          if (
-            tags.includes("perimeter") ||
-            tags.includes("bubble") ||
-            tags.includes("tunnel") ||
-            tags.includes("swing") ||
-            tags.includes("jailbreak")
-          ) {
-            matches.push(cat.id);
-          }
+      if (playType === canonicalPlayType(cat.playType)) {
+        if (cat.id === "perimeter-screens") {
+          const tags = [play.type, play.basePlay, play.playTag1, play.playTag2].join(" ");
+          if (!/\b(perimeter|bubble|tunnel|swing|jailbreak)\b/i.test(tags)) return;
         }
-        return;
-      }
-
-      // The general Screen bucket also includes perimeter screens.
-      if (cat.id === "screen") {
-        if (playType.includes("screen")) {
-          matches.push(cat.id);
-        }
-        return;
-      }
-
-      // General play-type match (exact or substring)
-      // "Run" should NOT match "Run Option" — use exact word matching
-      if (catType === "run") {
-        if (playType === "run" || playType === "base run") {
-          matches.push(cat.id);
-        }
-      } else if (catType === "run option") {
-        if (playType === "run option" || playType.includes("run option")) {
-          matches.push(cat.id);
-        }
-      } else if (catType === "pass") {
-        if (
-          playType === "pass" ||
-          playType === "base pass" ||
-          playType === "drop back"
-        ) {
-          matches.push(cat.id);
-        }
-      } else if (catType === "quick") {
-        if (playType === "quick" || playType.includes("quick")) {
-          matches.push(cat.id);
-        }
-      } else if (catType === "play action") {
-        if (
-          playType === "play action" ||
-          playType === "pa" ||
-          playType.includes("play action") ||
-          playType.includes("play-action")
-        ) {
-          matches.push(cat.id);
-        }
-      } else if (catType === "rpo") {
-        if (playType === "rpo" || playType.includes("rpo")) {
-          matches.push(cat.id);
-        }
-      } else if (catType === "movement") {
-        if (
-          playType.includes("movement") ||
-          playType.includes("boot") ||
-          playType.includes("bootleg") ||
-          playType.includes("sprint") ||
-          playType.includes("naked") ||
-          playType.includes("roll")
-        ) {
-          matches.push(cat.id);
-        }
-      } else {
-        // Fallback: general substring match for any future types
-        if (playType.includes(catType)) {
-          matches.push(cat.id);
-        }
+        matches.push(cat.id);
       }
 
       // Play-type categories that also have down (like "1st Down") fall through below

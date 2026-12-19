@@ -506,7 +506,7 @@ const _AVAIL_TYPE_SLUGS = {
 };
 
 function availTypeSlug(type) {
-  return _AVAIL_TYPE_SLUGS[String(type || "").trim().toLowerCase()] || "default";
+  return _AVAIL_TYPE_SLUGS[canonicalPlayType(type).toLowerCase()] || "default";
 }
 
 const _AVAIL_DOWN_ORD = { 1: "1st", 2: "2nd", 3: "3rd", 4: "4th" };

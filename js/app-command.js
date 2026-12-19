@@ -427,10 +427,7 @@ function _getCommandPlayMasterIndex(play) {
 
 function _getCommandGamePlanBoxId(play) {
   if (typeof GP_DEFAULT_BOXES === "undefined") return "";
-  const mappedType =
-    typeof GP_TYPE_ALIASES !== "undefined"
-      ? GP_TYPE_ALIASES[play?.type] || play?.type
-      : play?.type;
+  const mappedType = canonicalPlayType(play?.type);
   const defaultIds = new Set(GP_DEFAULT_BOXES.map((box) => box.id));
   if (mappedType && defaultIds.has(mappedType)) return mappedType;
   return typeof GP_HOLDING_ID !== "undefined" ? GP_HOLDING_ID : "";
