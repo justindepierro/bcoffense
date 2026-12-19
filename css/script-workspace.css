@@ -1,0 +1,2614 @@
+/* ── Script discussion badge ──────────────────────────────────────── */
+.script-disc-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 1px 5px;
+  border-radius: var(--radius-pill);
+  border: 1px solid transparent;
+  background: transparent;
+  font-size: 11px;
+  cursor: pointer;
+  color: var(--color-text-muted);
+  transition:
+    color var(--transition-fast),
+    border-color var(--transition-fast),
+    background var(--transition-fast);
+  line-height: 1.5;
+}
+.script-disc-badge:hover {
+  color: var(--color-primary);
+  border-color: var(--color-primary);
+  background: color-mix(in srgb, var(--color-primary) 8%, transparent);
+}
+.script-disc-badge.has-activity {
+  color: var(--color-text);
+  border-color: var(--color-border);
+  background: var(--color-bg-light);
+}
+.script-disc-badge.has-open-q {
+  color: var(--color-warning);
+  border-color: color-mix(in srgb, var(--color-warning) 40%, transparent);
+  background: var(--color-warning-light);
+}
+.script-disc-count {
+  font-size: 10px;
+  font-weight: 700;
+}
+/* Standalone discussion button in play-controls action row */
+.script-disc-btn {
+  color: var(--color-text-muted);
+  transition: color var(--transition-fast);
+}
+.script-disc-btn:hover {
+  color: var(--color-primary);
+}
+
+/* Player card discussion button */
+.script-player-disc-btn {
+  padding: 6px 10px;
+  border: 1px solid rgb(255 255 255 / 20%);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: rgba(255, 255, 255, 0.75);
+  font-size: var(--font-size-sm);
+  cursor: pointer;
+  transition:
+    background var(--transition-fast),
+    color var(--transition-fast);
+}
+.script-player-disc-btn:hover {
+  background: rgb(255 255 255 / 12%);
+  color: var(--color-text-inverse);
+}
+
+/* ── Coach spreadsheet rows ───────────────────────────────────────────────
+   The Script is a working document, not a deck of cards. On desktop, reduce
+   visual nesting and let each operational field read as a single grid cell.
+   Mobile keeps the existing touch-friendly layout below. */
+@media (min-width: 821px) {
+  #script .script-container {
+    padding: 0;
+    border: 1px solid var(--color-border-med);
+    border-radius: 0;
+    background: var(--color-surface);
+    box-shadow: none;
+  }
+
+  #script .script-column-headers {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    display: grid;
+    grid-template-columns:
+      48px 36px minmax(280px, 1.7fr) 58px minmax(280px, 1fr)
+      minmax(238px, 0.92fr);
+    gap: 0;
+    min-height: 30px;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    border-bottom: 1px solid var(--color-border-med);
+    border-radius: 0;
+    background: var(--color-surface-muted);
+    box-shadow: none;
+    color: var(--color-text-muted);
+    font-size: 10px;
+    font-weight: 800;
+    letter-spacing: 0.07em;
+  }
+
+  #script .script-column-headers > div {
+    display: flex;
+    align-items: center;
+    min-width: 0;
+    padding: 4px 6px;
+    border-right: 1px solid var(--color-border-light);
+  }
+
+  #script .script-column-headers > div:last-child {
+    border-right: 0;
+  }
+
+  #script .sch-num,
+  #script .sch-hash {
+    justify-content: center;
+  }
+
+  #script .sch-controls {
+    justify-content: flex-end;
+    text-align: right;
+  }
+
+  #script .script-item:not(.period-header):not(.script-item--player),
+  #script .script-item--detail,
+  #script .script-item--compact {
+    display: grid;
+    grid-template-columns:
+      48px 36px minmax(280px, 1.7fr) 58px minmax(280px, 1fr)
+      minmax(238px, 0.92fr);
+    align-items: stretch;
+    gap: 0;
+    min-height: 46px;
+    margin: 0 0 6px;
+    padding: 0;
+    border: 1px solid
+      color-mix(
+        in srgb,
+        var(--script-row-accent, var(--color-border-med)) 35%,
+        var(--color-border-med)
+      );
+    border-left: 3px solid var(--script-row-accent, var(--color-border-med));
+    border-radius: 0;
+    background: var(
+      --script-row-bg,
+      color-mix(in srgb, var(--color-surface) 92%, var(--color-bg-body))
+    );
+    box-shadow: none;
+    transition:
+      background var(--transition-fast),
+      box-shadow var(--transition-fast);
+  }
+
+  #script .script-item:not(.period-header):not(.script-item--player):hover {
+    background: var(--color-bg-hover-row);
+    box-shadow: none;
+  }
+
+  #script .script-item > .script-select-tools,
+  #script .script-item > .play-num,
+  #script .script-item > .play-call,
+  #script .script-item > .hash-input,
+  #script .script-item > .defense-inputs,
+  #script .script-item > .play-controls {
+    align-self: stretch;
+    min-width: 0;
+    padding: 5px 6px;
+    border-right: 1px solid var(--color-border-light);
+  }
+
+  #script .script-item > .play-controls {
+    border-right: 0;
+  }
+
+  #script .script-item .script-select-tools,
+  #script .script-item .play-num,
+  #script .script-item .hash-input {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  #script .script-item .script-select-tools {
+    gap: 4px;
+  }
+
+  #script .script-item .script-move-menu-btn {
+    width: 24px;
+    height: 24px;
+    border-radius: 2px;
+    border-color: transparent;
+    background: transparent;
+    box-shadow: none;
+  }
+
+  #script .script-item .play-num {
+    padding: 0;
+    font-family: var(--font-mono);
+    font-size: var(--font-size-sm);
+    color: var(--color-text-secondary);
+  }
+
+  #script .script-item .play-num::before {
+    display: none;
+  }
+
+  #script .script-item .play-num-badge {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 24px;
+    min-width: 24px;
+    height: 24px;
+    padding: 0;
+    border-radius: 1px;
+    background: var(--script-row-accent, var(--color-secondary));
+    color: var(--script-row-accent-text, var(--color-text-inverse));
+    font-family: var(--font-mono);
+    font-size: var(--font-size-xs);
+    font-weight: 800;
+    line-height: 1;
+  }
+
+  #script .script-item .play-call .full-call {
+    font-size: var(--font-size-sm);
+    line-height: 1.3;
+  }
+
+  #script .script-item .play-call .call-meta {
+    gap: 4px;
+    margin-top: 3px;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    font-size: 10px;
+    letter-spacing: 0.035em;
+  }
+
+  #script .script-item .script-type-chip,
+  #script .script-item .script-gp-source-badge,
+  #script .script-item .script-gp-jv-badge,
+  #script .script-item .script-pb-chip,
+  #script .script-item .script-disc-badge,
+  #script .script-item .wb-badge,
+  #script .script-item .play-readiness-badge {
+    min-height: 0;
+    padding: 1px 4px;
+    border-radius: 1px;
+    box-shadow: none;
+  }
+
+  #script .script-item .script-call-edits {
+    grid-template-columns: minmax(72px, 0.8fr) minmax(72px, 0.8fr) minmax(
+        126px,
+        1.35fr
+      );
+    gap: 4px;
+    margin-top: 3px;
+    max-width: none;
+  }
+
+  #script .script-item .script-call-edit-field--notes {
+    grid-column: auto;
+  }
+
+  #script .script-item .script-call-edit-field {
+    gap: 4px;
+  }
+
+  #script .script-item .script-call-edit-field input[type="text"],
+  #script .script-item .hash-input select,
+  #script .script-item .defense-inputs .def-input,
+  #script .script-item input[type="number"],
+  #script .script-item input[type="text"] {
+    border-radius: 1px;
+    box-shadow: none;
+  }
+
+  /* These are desktop worksheet fields, not touch controls. Keep the calls
+     readable while reducing the Shift/Motion and scouting row height. */
+  #script .script-item .script-call-edit-field input[type="text"],
+  #script .script-item .hash-input select,
+  #script .script-item .defense-inputs .def-input,
+  #script .script-item input[type="number"],
+  #script .script-item .play-control-fields input[type="text"] {
+    min-height: var(--coach-grid-inline-field-height);
+    height: var(--coach-grid-inline-field-height);
+    padding-block: 2px;
+    line-height: 1.15;
+  }
+
+  #script .script-item .hash-input select {
+    width: 46px;
+    padding: 3px 2px;
+    text-align: center;
+    background: transparent;
+  }
+
+  #script .script-item .defense-inputs {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 4px;
+    align-items: center;
+  }
+
+  #script .script-item .defense-inputs .def-input {
+    padding: 3px 5px;
+    background: var(--color-surface);
+    text-align: left;
+  }
+
+  #script .script-item .play-controls,
+  #script .script-item--detail .play-controls,
+  #script .script-item--compact .play-controls {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 5px;
+    background: transparent;
+    border-radius: 0;
+    border: 0;
+  }
+
+  #script .script-item .play-control-fields {
+    grid-template-columns: 38px minmax(0, 1fr);
+    gap: 4px;
+  }
+
+  #script .script-item .play-control-fields input {
+    width: 100%;
+    padding: 3px 5px;
+    background: var(--color-surface);
+  }
+
+  #script .script-item .play-control-actions {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    flex-wrap: wrap;
+    gap: 3px 0;
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  /* Keep related row actions together. The controls retain their individual
+     shortcuts, but the separators make the workflow scan as study, discuss,
+     personnel, edit, then remove instead of one undifferentiated icon run. */
+  #script .script-item .script-play-action-group {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    min-height: 24px;
+    padding: 0 3px;
+  }
+
+  #script .script-item .script-play-action-group + .script-play-action-group {
+    border-left: 1px solid var(--color-border-light);
+  }
+
+  #script .script-item .script-play-action-group--study {
+    padding-left: 0;
+  }
+
+  #script .script-item .script-play-action-group--remove {
+    padding-right: 0;
+  }
+
+  #script .script-item .script-call-override-btn {
+    width: 28px;
+    color: var(--color-primary);
+    font-size: 10px;
+    font-weight: 900;
+  }
+
+  #script .script-item .script-call-override-btn.is-customized {
+    border-color: color-mix(
+      in srgb,
+      var(--color-primary) 52%,
+      var(--color-border-med)
+    );
+    background: var(--color-primary-light);
+  }
+
+  #script .script-item .play-control-actions button,
+  #script .script-item .dup-btn,
+  #script .script-item .remove {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 24px;
+    min-height: 24px;
+    width: 24px;
+    height: 24px;
+    padding: 0;
+    border: 1px solid transparent;
+    border-radius: 1px;
+    background: transparent;
+    color: var(--color-text-secondary);
+    box-shadow: none;
+  }
+
+  #script .script-item .play-control-actions button:hover {
+    border-color: var(--color-border-med);
+    background: var(--color-surface-muted);
+    color: var(--color-text);
+  }
+
+  #script .script-item .play-control-actions .remove:hover {
+    border-color: var(--color-danger);
+    background: var(--color-danger-light);
+    color: var(--color-danger);
+  }
+
+  #script .script-item.bulk-selected {
+    background: var(--color-bg-blue-tint) !important;
+    box-shadow: none;
+  }
+
+  #script
+    .script-item--alternate:not(.period-header):not(.script-item--player) {
+    --script-row-bg: color-mix(
+      in srgb,
+      var(--color-bg-body) 72%,
+      var(--color-surface)
+    );
+  }
+
+  #script .script-item.period-header,
+  #script .period-header-wrapper {
+    border-radius: 0;
+  }
+
+  #script[data-controls-mode="basic"] .script-column-headers {
+    grid-template-columns: 48px 36px minmax(280px, 1fr) 58px minmax(
+        190px,
+        0.7fr
+      );
+  }
+
+  #script[data-controls-mode="basic"] .script-column-headers .sch-scouting {
+    display: none;
+  }
+
+  #script[data-controls-mode="basic"] .script-item--detail,
+  #script[data-controls-mode="basic"] .script-item--compact {
+    grid-template-columns: 48px 36px minmax(280px, 1fr) 58px minmax(
+        190px,
+        0.7fr
+      );
+    min-height: 42px;
+  }
+
+  #script .script-list {
+    gap: 0;
+  }
+
+  /* Personnel is an exception panel, not a second full-size row. The summary
+     keeps substitutions visible while the 11-slot editor opens only on demand. */
+  #script .script-player-grid {
+    grid-column: 1 / -1;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
+  }
+
+  #script .script-player-assignment-details {
+    border-top: 1px solid var(--color-border-light);
+    background: var(--color-surface-muted);
+  }
+
+  #script .script-player-assignment-summary {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    min-height: 32px;
+    padding: 5px 8px;
+    color: var(--color-text-secondary);
+    cursor: pointer;
+    list-style: none;
+    user-select: none;
+  }
+
+  #script .script-player-assignment-summary::-webkit-details-marker {
+    display: none;
+  }
+
+  #script .script-player-assignment-summary::before {
+    content: "▸";
+    flex: 0 0 auto;
+    color: var(--color-text-muted);
+    font-size: 11px;
+    transition: transform var(--transition-fast);
+  }
+
+  #script
+    .script-player-assignment-details[open]
+    .script-player-assignment-summary::before {
+    transform: rotate(90deg);
+  }
+
+  #script .script-player-assignment-summary-main,
+  #script .script-player-assignment-summary-end {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    min-width: 0;
+  }
+
+  #script .script-player-assignment-summary-main {
+    flex: 1 1 auto;
+  }
+
+  #script .script-player-assignment-summary-lineup {
+    overflow: hidden;
+    color: var(--color-text);
+    font-size: var(--font-size-xs);
+    font-weight: 700;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  #script .script-player-assignment-summary-end {
+    flex: 0 0 auto;
+    color: var(--color-text-muted);
+    font-family: var(--font-mono);
+    font-size: 10px;
+  }
+
+  #script .script-player-assignment-summary-action {
+    padding-left: 7px;
+    border-left: 1px solid var(--color-border-light);
+    color: var(--color-primary);
+    font-family: var(--font-sans);
+    font-weight: 700;
+  }
+
+  #script
+    .script-player-assignment-details[open]
+    .script-player-assignment-summary {
+    border-bottom: 1px solid var(--color-border-light);
+    background: var(--color-surface);
+  }
+
+  #script .script-player-assignment-body {
+    display: grid;
+    gap: 5px;
+    padding: 6px 8px 8px;
+    background: var(--color-surface-muted);
+  }
+
+  #script .script-player-grid-head {
+    min-height: 28px;
+    padding-bottom: 5px;
+  }
+
+  #script .script-player-swap-group {
+    gap: 4px;
+  }
+
+  #script .script-player-swap-select,
+  #script .script-player-reset-btn {
+    min-height: 28px;
+    padding: 3px 7px;
+    border-radius: 1px;
+  }
+
+  #script .script-player-group {
+    gap: 4px;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
+  }
+
+  #script .script-player-row {
+    gap: 4px;
+  }
+
+  #script .script-player-slot {
+    gap: 3px;
+    padding: 4px;
+    border-radius: 1px;
+    box-shadow: none;
+  }
+
+  #script .script-player-slot-select {
+    min-height: 24px;
+    padding: 2px 20px 2px 5px;
+    border-radius: 1px;
+  }
+
+  #script .script-player-depth-list {
+    flex-wrap: nowrap;
+    gap: 2px;
+    overflow-x: auto;
+    padding-bottom: 1px;
+    scrollbar-width: thin;
+  }
+
+  #script .script-player-depth-chip,
+  #script .script-player-current-pill {
+    min-width: max-content;
+    padding: 1px 3px;
+    border-radius: 1px;
+    font-size: 9px;
+  }
+
+  #script .script-player-slot-empty {
+    padding: 1px 3px;
+    border-radius: 1px;
+    font-size: 9px;
+  }
+
+  #script .script-item + .print-preview-row {
+    margin: -6px 0 6px;
+    padding: 3px 8px;
+    border: 1px solid var(--color-border-med);
+    border-top: 0;
+    border-radius: 0;
+    background: var(--color-surface-muted);
+  }
+
+  #script .script-section-head {
+    margin-bottom: 8px;
+    padding-bottom: 8px;
+  }
+
+  #script .period-header-wrapper {
+    margin-top: 3px;
+  }
+
+  #script .script-item.period-header {
+    padding: 8px 10px;
+  }
+
+  #script .period-actions-toolbar {
+    gap: 4px;
+    padding: 6px 10px;
+  }
+
+  /* Match the coach-row density in the supporting command components. */
+  #script .script-section-head .script-stats-bar {
+    gap: 3px;
+  }
+
+  #script .script-section-head .script-stats-bar .stat-item,
+  #script .script-section-head .stat-health-btn {
+    min-height: 22px;
+    padding: 1px 6px;
+    border-radius: 1px;
+  }
+
+  #script .script-section-head .period-buttons {
+    gap: 4px;
+  }
+
+  #script .script-section-head .period-buttons .btn,
+  #script .script-section-head .period-template-quickpick {
+    min-height: 30px;
+    padding-block: 3px;
+  }
+
+  #script .script-toolbar {
+    gap: 5px;
+    padding-bottom: 3px;
+  }
+
+  #script .script-toolbar-left,
+  #script .script-toolbar-center,
+  #script .script-toolbar-right {
+    gap: 4px;
+  }
+
+  #script .script-toolbar .btn,
+  #script .script-toolbar .bulk-select-label,
+  #script .script-toolbar .toolbar-sort-select,
+  #script .script-toolbar .script-search-input {
+    min-height: 30px;
+    padding-block: 3px;
+  }
+
+  #script .script-toolbar .toolbar-btn-xs {
+    flex-basis: 30px;
+    min-width: 30px;
+    min-height: 30px;
+  }
+
+  #script .script-play-rail .script-sidebar-tabs {
+    padding-bottom: 4px;
+    margin-bottom: 2px;
+  }
+
+  #script .script-play-rail .play-item {
+    padding: 4px 6px;
+    margin-bottom: 2px;
+  }
+}
+
+@media (min-width: 821px) and (max-width: 1400px) {
+  #script .script-column-headers,
+  #script .script-item:not(.period-header):not(.script-item--player),
+  #script .script-item--detail,
+  #script .script-item--compact {
+    grid-template-columns: 48px 36px minmax(0, 1fr) 58px;
+  }
+
+  #script .script-column-headers .sch-scouting,
+  #script .script-column-headers .sch-controls {
+    grid-column: 3 / -1;
+    border-top: 1px solid var(--color-border-light);
+  }
+
+  #script .script-item > .defense-inputs,
+  #script .script-item > .play-controls {
+    grid-column: 3 / -1;
+    border-top: 1px solid var(--color-border-light);
+    border-right: 0;
+  }
+
+  #script[data-controls-mode="basic"] .script-column-headers,
+  #script[data-controls-mode="basic"] .script-item--detail,
+  #script[data-controls-mode="basic"] .script-item--compact {
+    grid-template-columns: 48px 36px minmax(0, 1fr) 58px;
+  }
+
+  #script[data-controls-mode="basic"] .script-column-headers .sch-controls,
+  #script[data-controls-mode="basic"] .script-item > .play-controls {
+    grid-column: 3 / -1;
+  }
+}
+
+/* Staff tablets use a dedicated editing workspace instead of inheriting the
+   coach-phone run mode. Device state comes from app-shell; this Script-owned
+   block is the only tablet layout authority for the Script page. */
+body.shell-tablet.is-staff-mobile-shell #script .script-builder {
+  grid-template-columns: minmax(220px, 0.48fr) minmax(0, 1.52fr);
+  grid-template-rows: minmax(0, 1fr);
+  align-items: stretch;
+  gap: 12px;
+}
+
+body.shell-tablet.is-staff-mobile-shell #script .script-play-rail.play-list {
+  position: relative;
+  inset: auto;
+  order: 1;
+  width: auto;
+  max-width: none;
+  height: auto;
+  min-height: 0;
+  max-height: calc(
+    (var(--app-vh, 1vh) * 100) - var(--app-header-height, 50px) -
+      var(--app-tabs-height, 44px) - 24px
+  );
+  transform: none;
+  overflow: auto;
+  border: 1px solid var(--color-border-light);
+  border-radius: var(--radius-md);
+  box-shadow: none;
+}
+
+body.shell-tablet.is-staff-mobile-shell #script.script-rail-collapsed .script-builder {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+body.shell-tablet.is-staff-mobile-shell #script.script-rail-collapsed .script-play-rail.play-list {
+  display: none;
+}
+
+body.shell-tablet.is-staff-mobile-shell #script .script-list {
+  order: 2;
+  min-width: 0;
+  overflow: visible;
+}
+
+body.shell-tablet.is-staff-mobile-shell #script .script-item--detail,
+body.shell-tablet.is-staff-mobile-shell #script .script-item--compact {
+  grid-template-columns: 40px minmax(0, 1fr) 56px;
+  gap: 8px;
+  padding: 8px;
+}
+
+body.shell-tablet.is-staff-mobile-shell #script .script-select-tools {
+  grid-column: 1;
+  grid-row: 1 / span 2;
+  flex-direction: column;
+  justify-content: flex-start;
+}
+
+body.shell-tablet.is-staff-mobile-shell #script .play-num {
+  display: none;
+}
+
+body.shell-tablet.is-staff-mobile-shell #script .play-call {
+  grid-column: 2;
+  grid-row: 1;
+}
+
+body.shell-tablet.is-staff-mobile-shell #script .hash-input {
+  grid-column: 3;
+  grid-row: 1;
+  justify-content: flex-end;
+}
+
+body.shell-tablet.is-staff-mobile-shell #script .defense-inputs,
+body.shell-tablet.is-staff-mobile-shell #script .play-controls {
+  grid-column: 2 / -1;
+}
+
+body.shell-tablet.is-staff-mobile-shell #script .play-controls {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+body.shell-tablet.is-staff-mobile-shell #script .play-control-actions {
+  grid-auto-flow: unset;
+  grid-template-columns: repeat(auto-fit, minmax(40px, 1fr));
+  justify-content: stretch;
+}
+
+body.shell-tablet.is-staff-mobile-shell #script .play-control-actions button {
+  min-height: 44px;
+}
+
+body.shell-tablet.is-staff-mobile-shell #script .script-column-headers {
+  display: none;
+}
+
+body.shell-tablet.is-staff-mobile-shell
+  #script[data-controls-mode="basic"]
+  .script-item--detail,
+body.shell-tablet.is-staff-mobile-shell
+  #script[data-controls-mode="basic"]
+  .script-item--compact {
+  grid-template-columns: 40px minmax(0, 1fr) 56px;
+}
+
+body.shell-tablet.is-staff-mobile-shell #script .script-rail-backdrop {
+  display: none !important;
+}
+
+/* ============================================================
+   Tablet LANDSCAPE Script workspace
+   Mirror the desktop workspace shell so the builder fills the panel, each
+   pane owns its own scroll, and the header collapses to a slim single bar
+   instead of a ~200px stack. Portrait keeps the base tablet block above.
+   ============================================================ */
+body.shell-tablet.is-staff-mobile-shell.is-landscape-screen
+  #script.panel.active {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+/* Slim single-row header: title + date + workbench actions on one line. */
+body.shell-tablet.is-staff-mobile-shell.is-landscape-screen
+  #script
+  .script-header-panel {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 5px 10px;
+  margin-bottom: 6px;
+}
+body.shell-tablet.is-staff-mobile-shell.is-landscape-screen
+  #script
+  .script-header-top {
+  flex: 1 1 260px;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+body.shell-tablet.is-staff-mobile-shell.is-landscape-screen #script .script-label,
+body.shell-tablet.is-staff-mobile-shell.is-landscape-screen
+  #script
+  .script-workbench-group-label {
+  display: none;
+}
+body.shell-tablet.is-staff-mobile-shell.is-landscape-screen
+  #script
+  .script-title-group {
+  flex: 1 1 200px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+body.shell-tablet.is-staff-mobile-shell.is-landscape-screen
+  #script
+  .script-name-input {
+  flex: 0 1 220px;
+  width: auto;
+  min-width: 120px;
+  padding: 4px 8px;
+  font-size: var(--font-size-sm);
+  font-weight: 700;
+}
+body.shell-tablet.is-staff-mobile-shell.is-landscape-screen
+  #script
+  .script-date-group {
+  flex: 0 0 auto;
+}
+body.shell-tablet.is-staff-mobile-shell.is-landscape-screen
+  #script
+  .script-workbench-controls {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  grid-template-columns: none;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  padding: 0;
+}
+body.shell-tablet.is-staff-mobile-shell.is-landscape-screen
+  #script
+  .script-workbench-control-block {
+  flex: 0 1 auto;
+  min-width: 0;
+  flex-wrap: wrap;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  border-radius: 0;
+  gap: 6px;
+}
+body.shell-tablet.is-staff-mobile-shell.is-landscape-screen
+  #script
+  .script-workbench-primary-actions {
+  display: flex;
+  flex-wrap: wrap;
+  grid-template-columns: none;
+  width: auto;
+  gap: 5px;
+}
+/* Buttons keep their intrinsic width and wrap as whole units — never shrink
+   below their label (which would let text overflow onto the next button, the
+   overlap seen with iOS larger-text / zoom). */
+body.shell-tablet.is-staff-mobile-shell.is-landscape-screen
+  #script
+  .script-workbench-primary-actions .btn {
+  flex: 0 0 auto;
+  width: auto;
+  min-width: max-content;
+  min-height: 34px;
+  white-space: nowrap;
+}
+
+/* Keep the sort/search toolbar contained in the section head so it can't
+   overflow onto the period list below it. */
+body.shell-tablet.is-staff-mobile-shell.is-landscape-screen
+  #script
+  .script-section-head {
+  flex: 0 0 auto;
+  height: auto;
+  min-height: 0;
+  align-content: flex-start;
+  row-gap: 6px;
+}
+body.shell-tablet.is-staff-mobile-shell.is-landscape-screen
+  #script
+  .script-toolbar {
+  flex: 0 0 100%;
+  order: 20;
+  margin-top: 2px;
+  grid-template-columns: max-content minmax(160px, 1fr) minmax(170px, 0.9fr);
+  gap: 6px;
+  padding: 0 0 4px;
+}
+body.shell-tablet.is-staff-mobile-shell.is-landscape-screen
+  #script
+  .script-toolbar-left,
+body.shell-tablet.is-staff-mobile-shell.is-landscape-screen
+  #script
+  .script-toolbar-center,
+body.shell-tablet.is-staff-mobile-shell.is-landscape-screen
+  #script
+  .script-toolbar-right {
+  flex-wrap: nowrap;
+  gap: 5px;
+}
+body.shell-tablet.is-staff-mobile-shell.is-landscape-screen
+  #script
+  .script-toolbar .toolbar-sort-select {
+  flex: 1 1 140px;
+  min-width: 100px;
+}
+body.shell-tablet.is-staff-mobile-shell.is-landscape-screen
+  #script
+  .script-toolbar .script-search-input {
+  min-width: 120px;
+}
+
+/* Builder fills the remaining height; each pane scrolls internally. */
+body.shell-tablet.is-staff-mobile-shell.is-landscape-screen
+  #script
+  .script-builder {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+  align-items: stretch;
+}
+body.shell-tablet.is-staff-mobile-shell.is-landscape-screen
+  #script
+  .script-play-rail.play-list {
+  height: 100%;
+  max-height: none;
+  overflow: auto;
+}
+body.shell-tablet.is-staff-mobile-shell.is-landscape-screen
+  #script
+  .script-list {
+  height: 100%;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+/* Script-owned responsive layout: shared responsive.css must not decide
+   this workspace's rail, action, or packet geometry. */
+@media (max-width: 1024px) {
+  #script .script-builder {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  #script .play-list {
+    max-width: 100%;
+  }
+}
+
+@media (max-width: 768px) {
+  body.is-mobile-screen .quick-tools .script-display-fab {
+    height: 46px;
+  }
+
+  body.is-mobile-screen[data-auth-role="player"] #script.panel {
+    overflow: visible;
+  }
+
+  body.is-phone-screen[data-auth-role="player"] #script.panel {
+    padding-top: 10px;
+  }
+}
+
+@media (max-width: 720px) {
+  #script .script-packet-settings,
+  #script .script-packet-print-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  #script .script-packet-layout-choices,
+  #script .script-packet-print-toggles {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  #script .script-packet-selection-summary {
+    white-space: normal;
+  }
+}
+
+/* Coach phones and compact touch devices retain a Script-owned stacked
+   workspace. Global responsive CSS owns shared touch behavior only. */
+@media (max-width: 640px),
+  (pointer: coarse) and (max-width: 820px),
+  (pointer: coarse) and (max-height: 640px) {
+  body.is-mobile-screen #script .script-item,
+  body.is-mobile-screen #script .period-header-wrapper,
+  body.is-mobile-screen #script .available-plays-container {
+    contain: none;
+    content-visibility: visible;
+    contain-intrinsic-size: none;
+  }
+
+  body.shell-phone.is-staff-mobile-shell #script .script-builder,
+  body.shell-compact.is-staff-mobile-shell:not(.shell-tablet)
+    #script
+    .script-builder {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 14px;
+  }
+
+  body.shell-phone.is-staff-mobile-shell #script .script-list,
+  body.shell-compact.is-staff-mobile-shell:not(.shell-tablet)
+    #script
+    .script-list {
+    order: 1;
+    overflow: visible;
+  }
+
+  body.shell-phone.is-staff-mobile-shell #script .play-list,
+  body.shell-compact.is-staff-mobile-shell:not(.shell-tablet)
+    #script
+    .play-list {
+    order: 2;
+    position: static;
+    height: auto;
+    max-height: none;
+    overflow: visible;
+  }
+
+  body.is-mobile-screen.is-staff-mobile-shell #script .script-player-grid {
+    display: none;
+  }
+
+  body.is-phone-screen.is-staff-mobile-shell #script .script-item--detail,
+  body.is-phone-screen.is-staff-mobile-shell #script .script-item--compact {
+    grid-template-columns: 34px minmax(0, 1fr);
+    gap: 8px;
+    padding: 10px;
+  }
+
+  body.is-phone-screen.is-staff-mobile-shell #script .script-list {
+    order: 1;
+  }
+
+  body.is-phone-screen.is-staff-mobile-shell #script .play-list {
+    order: 2;
+  }
+
+  /* Coach run mode hides editing chrome but keeps the current practice call
+     immediately readable. This belongs to the Script surface, not global CSS. */
+  body.is-phone-screen.is-staff-mobile-shell:not(.mobile-script-editing)
+    #script
+    :is(
+      .script-header-panel,
+      .play-list,
+      .script-library-toggle-btn,
+      .period-buttons,
+      .script-toolbar,
+      .script-timeline,
+      .period-actions-toolbar,
+      .script-tools-drawer:not(.open),
+      .script-rail-backdrop,
+      .script-select-tools,
+      .script-call-edits,
+      .script-pb-chip,
+      .script-column-headers,
+      .play-readiness-widget,
+      .print-preview-row,
+      .ph-top,
+      .ph-drag-handle,
+      .ph-collapse-btn,
+      .ph-color-input,
+      .ph-color-palette-btn,
+      .ph-label-input,
+      .ph-minutes-input,
+      .ph-right
+    ) {
+    display: none !important;
+  }
+
+  body.is-phone-screen.is-staff-mobile-shell:not(.mobile-script-editing)
+    #script
+    .script-builder {
+    gap: 8px;
+  }
+
+  body.is-phone-screen.is-staff-mobile-shell:not(.mobile-script-editing)
+    #script
+    .script-list {
+    padding: 10px;
+  }
+
+  body.is-phone-screen.is-staff-mobile-shell:not(.mobile-script-editing)
+    #script
+    .script-item.period-header {
+    padding: 10px 12px;
+  }
+
+  body.is-phone-screen.is-staff-mobile-shell:not(.mobile-script-editing)
+    #script
+    .ph-main {
+    display: block;
+  }
+
+  body.is-phone-screen.is-staff-mobile-shell:not(.mobile-script-editing)
+    #script
+    .ph-left {
+    display: grid;
+    gap: 4px;
+  }
+
+  body.is-phone-screen.is-staff-mobile-shell:not(.mobile-script-editing)
+    #script
+    .ph-meta-span {
+    font-size: var(--font-size-xs);
+  }
+
+  body.is-phone-screen.is-staff-mobile-shell:not(.mobile-script-editing)
+    #script
+    .ph-ratio-bar {
+    max-width: 120px;
+  }
+
+  body.is-phone-screen.is-staff-mobile-shell:not(.mobile-script-editing)
+    #script
+    :is(.script-item--detail, .script-item--compact) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  body.is-phone-screen.is-staff-mobile-shell:not(.mobile-script-editing)
+    #script
+    .play-call {
+    grid-column: 1 / -1;
+  }
+
+  body.is-phone-screen.is-staff-mobile-shell #script .script-select-tools {
+    grid-row: span 2;
+  }
+
+  body.is-phone-screen.is-staff-mobile-shell #script .play-num {
+    display: none;
+  }
+
+  body.is-phone-screen.is-staff-mobile-shell
+    #script
+    :is(
+      .hash-input,
+      .defense-inputs,
+      .play-controls,
+      .script-player-grid,
+      .play-readiness-actions
+    ) {
+    display: none;
+  }
+
+  body.is-phone-screen.is-staff-mobile-shell #script .play-readiness-widget {
+    grid-column: 1 / -1;
+    display: block;
+    margin-top: 6px;
+    padding: 8px;
+  }
+}
+
+/* ── Practice Script working-grid refinements ─────────────────────────────
+   These rules intentionally sit after the base Script styles so the
+   coach worksheet has one clear final authority over older card-era rules. */
+
+/* The deeper filter stack is optional on every viewport. Desktop adds the
+   Coach Grid surface treatment below; this rule keeps state and accessibility
+   behavior aligned on the compact staff shell too. */
+#script #scriptFiltersContainer.collapsed {
+  display: none;
+}
+
+/* Keep the type color on the live working grid, including Print-style Rows.
+   Actual print output is rendered by .script-preview in print.css, so this
+   never introduces color into the packet itself. */
+@media (min-width: 821px) {
+  #script .script-item--printlike .play-num-badge {
+    border: 0;
+    background: var(--script-row-accent, var(--color-secondary));
+    color: var(--script-row-accent-text, var(--color-text-inverse));
+  }
+
+  /* One narrow command strip: title, date, workspace controls, then view. */
+  body:not(.is-mobile-screen):not([data-auth-role="player"])
+    #script
+    .script-header-panel {
+    gap: 6px;
+    padding: 3px 6px;
+  }
+
+  body:not(.is-mobile-screen):not([data-auth-role="player"])
+    #script
+    .script-name-input,
+  body:not(.is-mobile-screen):not([data-auth-role="player"])
+    #script
+    .script-date-input {
+    min-height: var(--coach-grid-control-height);
+    padding-block: 3px;
+    border-radius: var(--coach-grid-radius);
+  }
+
+  body:not(.is-mobile-screen):not([data-auth-role="player"])
+    #script
+    .script-workbench-pill,
+  body:not(.is-mobile-screen):not([data-auth-role="player"])
+    #script
+    .script-controls-mode-select,
+  body:not(.is-mobile-screen):not([data-auth-role="player"])
+    #script
+    .script-workbench-primary-actions
+    .btn {
+    min-height: var(--coach-grid-control-height);
+    border-radius: var(--coach-grid-radius);
+  }
+
+  /* Run View keeps the live practice list readable without exposing editing
+     chrome. Coach Grid is always one select change away for adjustments. */
+  #script[data-controls-mode="run"] .script-column-headers {
+    grid-template-columns: 36px minmax(280px, 1fr) 58px minmax(180px, 0.72fr);
+  }
+
+  #script[data-controls-mode="run"] .script-column-headers .sch-select,
+  #script[data-controls-mode="run"] .script-column-headers .sch-scouting,
+  #script[data-controls-mode="run"] .script-item .script-select-tools,
+  #script[data-controls-mode="run"] .script-item .defense-inputs,
+  #script[data-controls-mode="run"] .script-item .script-player-grid,
+  #script[data-controls-mode="run"] .script-item .play-readiness-widget,
+  #script[data-controls-mode="run"] .script-item .script-call-edits,
+  #script[data-controls-mode="run"] .script-item .play-control-actions {
+    display: none;
+  }
+
+  #script[data-controls-mode="run"]
+    .script-item:not(.period-header):not(.script-item--player),
+  #script[data-controls-mode="run"] .script-item--detail,
+  #script[data-controls-mode="run"] .script-item--compact {
+    grid-template-columns: 36px minmax(280px, 1fr) 58px minmax(180px, 0.72fr);
+    min-height: 40px;
+  }
+
+  #script[data-controls-mode="run"] .script-item .play-controls {
+    display: block;
+    padding: 5px 6px;
+  }
+
+  #script[data-controls-mode="run"] .script-item .play-control-fields {
+    display: grid;
+    grid-template-columns: 38px minmax(0, 1fr);
+    gap: var(--coach-grid-gap);
+  }
+
+  #script[data-controls-mode="run"] .script-item .play-call .call-meta {
+    margin-top: 2px;
+  }
+
+  /* The library is a command rail, not a stack of soft cards. Its controls
+     follow the same compact, square worksheet language as the play grid. */
+  #script .script-sidebar-panel.coach-grid-library-controls {
+    gap: var(--coach-grid-gap);
+  }
+
+  #script .script-play-rail .coach-grid-library-find {
+    margin: 0;
+  }
+
+  #script .script-play-rail .coach-grid-library-refine {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  #script .script-play-rail #toggleFiltersBtn {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+  }
+
+  #script .script-play-rail .script-sidebar-tabs {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 28px auto;
+    align-items: center;
+    gap: 4px;
+    margin: 0 0 5px;
+    padding: 4px;
+    border: 1px solid var(--coach-grid-border);
+    border-radius: var(--coach-grid-toolbar-radius);
+    background: var(--coach-grid-surface-muted);
+  }
+
+  #script .script-play-rail .script-sidebar-title {
+    padding: 3px 5px;
+    color: var(--color-text);
+    font-size: 10px;
+    font-weight: 900;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+  }
+
+  #script .script-play-rail .script-sidebar-collapse,
+  #script .script-play-rail .script-library-pin-toggle {
+    min-height: var(--coach-grid-compact-control-height);
+    height: var(--coach-grid-compact-control-height);
+    padding: 3px 6px;
+    border: 1px solid var(--coach-grid-border);
+    border-radius: var(--coach-grid-radius);
+    background: var(--coach-grid-surface);
+    box-shadow: var(--coach-grid-shadow);
+    font-size: 10px;
+  }
+
+  #script .script-play-rail .script-sidebar-collapse {
+    width: var(--coach-grid-compact-control-height);
+    padding-inline: 0;
+  }
+
+  #script .script-play-rail .script-sidebar-panel > h3 {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: var(--coach-grid-gap);
+    min-height: var(--coach-grid-control-height);
+    margin: 0;
+    padding: 3px 0 5px;
+    border-bottom: 1px solid var(--coach-grid-divider);
+    color: var(--color-text-secondary);
+    font-size: 10px;
+    font-weight: 900;
+    letter-spacing: 0.045em;
+    text-transform: uppercase;
+  }
+
+  #script .script-play-rail .script-sidebar-panel > h3 .play-count,
+  #script .script-play-rail .active-filter-badge {
+    min-width: 24px;
+    min-height: 22px;
+    padding: 2px 5px;
+    border-radius: var(--coach-grid-radius);
+    font-family: var(--font-mono);
+    font-size: 10px;
+    line-height: 1;
+  }
+
+  #script .script-play-rail #toggleFiltersBtn .active-filter-badge {
+    min-width: 16px;
+    padding: 0 4px;
+  }
+
+  #script .script-play-rail #toggleFiltersBtn,
+  #script .script-play-rail .filter-actions-row .btn,
+  #script .script-play-rail .available-plays-actions .btn,
+  #script .script-play-rail .available-plays-actions .select-all-label,
+  #script .script-play-rail .available-load-btn {
+    min-height: var(--coach-grid-compact-control-height);
+    border-radius: var(--coach-grid-radius);
+    box-shadow: var(--coach-grid-shadow);
+    font-size: 10px;
+    font-weight: 800;
+  }
+
+  #script .script-play-rail #toggleFiltersBtn {
+    padding: 3px 7px;
+  }
+
+  #script .script-play-rail .filter-actions-row {
+    align-items: center;
+    min-height: var(--coach-grid-compact-control-height);
+    padding: 2px 0;
+  }
+
+  #script .script-play-rail .coach-grid-library-advanced:not(.collapsed) {
+    margin: 0;
+    max-height: 34%;
+  }
+
+  #script .script-play-rail .filter-actions-row .btn {
+    padding: 3px 7px;
+  }
+
+  #script .script-play-rail .filters.filters-compact {
+    margin-bottom: 4px;
+  }
+
+  #script .script-play-rail .filters.filters-compact input,
+  #script .script-play-rail .filters.filters-compact select {
+    min-height: var(--coach-grid-control-height);
+    padding: 3px 7px;
+    border-radius: var(--coach-grid-radius);
+    box-shadow: var(--coach-grid-shadow);
+    font-size: var(--font-size-xs);
+  }
+
+  #script .script-play-rail .script-gp-filters {
+    gap: 3px;
+    margin-top: 4px;
+  }
+
+  #script .script-play-rail .pb-gp-filter-toggle {
+    min-height: var(--coach-grid-mini-control-height);
+    padding: 2px 5px;
+    border: 1px solid var(--coach-grid-divider);
+    border-radius: var(--coach-grid-radius);
+    background: var(--coach-grid-surface-muted);
+  }
+
+  #script .script-play-rail .available-plays-actions {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 3px;
+    padding: 4px 0 2px;
+  }
+
+  #script .script-play-rail .available-plays-actions .btn,
+  #script .script-play-rail .available-plays-actions .available-load-menu,
+  #script .script-play-rail .available-plays-actions .select-all-label {
+    width: auto;
+    min-width: 0;
+    margin: 0;
+  }
+
+  #script .script-play-rail .available-plays-actions .btn,
+  #script .script-play-rail .available-plays-actions .available-load-btn {
+    padding: 3px 6px;
+    white-space: nowrap;
+  }
+
+  #script .script-play-rail .available-plays-actions .select-all-label {
+    justify-content: flex-start;
+    padding: 3px 6px;
+  }
+
+  #script .script-play-rail .checkbox-filters-title {
+    padding: 4px 6px;
+    border-left: 2px solid var(--coach-grid-border);
+    border-radius: var(--coach-grid-toolbar-radius);
+    background: var(--coach-grid-surface-muted);
+    font-weight: 800;
+  }
+}
+
+/* Period-level commands are available, but they no longer form a second
+   toolbar under every period. Native details keeps keyboard behavior simple. */
+#script .period-actions-toolbar {
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  min-height: 0;
+  padding: 4px 8px;
+  background: var(--color-surface-muted);
+  border-top: 1px solid var(--color-border-light);
+}
+
+/* Expand in the scrolling practice so actions never hang outside the rail. */
+#script .period-actions-menu[open] {
+  flex: 1 1 100%;
+  min-width: 0;
+}
+
+#script .period-actions-menu > summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 26px;
+  padding: 3px 8px;
+  border: 1px solid var(--color-border-med);
+  border-radius: 1px;
+  background: var(--color-surface);
+  color: var(--color-text-secondary);
+  cursor: pointer;
+  font-size: var(--font-size-xs);
+  font-weight: 800;
+  list-style: none;
+}
+
+#script .period-actions-menu > summary::-webkit-details-marker {
+  display: none;
+}
+
+#script .period-actions-menu[open] > summary {
+  border-color: var(--color-primary);
+  color: var(--color-primary);
+}
+
+#script .period-personnel-menu > summary {
+  border-color: color-mix(
+    in srgb,
+    var(--color-primary) 35%,
+    var(--color-border-med)
+  );
+  color: var(--color-primary);
+}
+
+#script .period-personnel-menu.is-hidden > summary {
+  border-color: color-mix(
+    in srgb,
+    var(--color-text-secondary) 50%,
+    var(--color-border-med)
+  );
+  color: var(--color-text-secondary);
+}
+
+#script .period-personnel-menu.is-mixed > summary {
+  border-color: color-mix(
+    in srgb,
+    var(--color-warning) 55%,
+    var(--color-border-med)
+  );
+  color: var(--color-warning-hover);
+}
+
+#script .period-personnel-summary {
+  color: inherit;
+  font-weight: 700;
+}
+
+#script .period-actions-menu:not([open]) .period-actions-menu-panel {
+  display: none;
+}
+
+#script .period-actions-menu-panel {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 105px), 1fr));
+  gap: 4px;
+  margin-top: 4px;
+  padding: 6px;
+  border: 1px solid var(--color-border-med);
+  background: var(--color-surface);
+}
+
+#script .period-actions-menu-panel .pat-btn {
+  justify-content: flex-start;
+  min-width: 0;
+  min-height: 28px;
+  padding: 4px 7px;
+  border-radius: 1px;
+  white-space: normal;
+}
+
+#script .script-library-pin-toggle {
+  flex: 0 0 auto;
+  min-height: 26px;
+  padding: 3px 6px;
+  border: 1px solid var(--color-border-light);
+  border-radius: 1px;
+  background: var(--color-surface);
+  color: var(--color-text-secondary);
+  cursor: pointer;
+  font-size: 10px;
+  font-weight: 800;
+}
+
+#script .script-library-pin-toggle.is-active {
+  border-color: var(--color-primary);
+  background: var(--color-primary-light);
+  color: var(--color-primary);
+}
+
+/* ── Desktop Coach Grid finish: one command plane, not stacked floating cards ── */
+@media (min-width: 821px) {
+  body:not(.is-mobile-screen):not([data-auth-role="player"])
+    #script
+    .script-header-panel,
+  body:not(.is-mobile-screen):not([data-auth-role="player"])
+    #script
+    .script-list,
+  body:not(.is-mobile-screen):not([data-auth-role="player"])
+    #script
+    .script-play-rail.play-list {
+    border-color: var(--coach-grid-border);
+    border-radius: var(--coach-grid-toolbar-radius);
+    box-shadow: var(--coach-grid-shadow);
+  }
+
+  body:not(.is-mobile-screen):not([data-auth-role="player"])
+    #script
+    .script-builder {
+    gap: 8px;
+  }
+
+  body:not(.is-mobile-screen):not([data-auth-role="player"])
+    #script
+    .script-section-head {
+    min-height: 34px;
+    padding: 3px 6px;
+    border: 1px solid var(--coach-grid-border);
+    border-bottom: 0;
+    background: var(--coach-grid-surface-muted);
+    column-gap: 6px;
+  }
+
+  body:not(.is-mobile-screen):not([data-auth-role="player"])
+    #script
+    .script-section-head
+    .script-stats-bar {
+    gap: 0;
+    border-left: 1px solid var(--coach-grid-divider);
+  }
+
+  body:not(.is-mobile-screen):not([data-auth-role="player"])
+    #script
+    .script-section-head
+    .script-stats-bar
+    .stat-item {
+    min-height: var(--coach-grid-compact-control-height);
+    padding: 2px 6px;
+    border: 0;
+    border-left: 1px solid var(--coach-grid-divider);
+    border-radius: 0;
+    background: transparent;
+  }
+
+  body:not(.is-mobile-screen):not([data-auth-role="player"])
+    #script
+    .script-section-head
+    .script-stats-bar
+    .stat-item:first-child {
+    border-left: 0;
+  }
+
+  body:not(.is-mobile-screen):not([data-auth-role="player"])
+    #script
+    .script-section-head
+    .period-buttons
+    .btn,
+  body:not(.is-mobile-screen):not([data-auth-role="player"])
+    #script
+    .script-section-head
+    .period-template-quickpick,
+  body:not(.is-mobile-screen):not([data-auth-role="player"])
+    #script
+    .script-section-head
+    .script-library-toggle-btn {
+    min-height: var(--coach-grid-control-height);
+    border-radius: var(--coach-grid-radius);
+    box-shadow: var(--coach-grid-shadow);
+  }
+
+  /* The personnel line is the actual working surface for a script override.
+     Keep its color control beside the line-up state, not hidden in call meta. */
+  body:not(.is-mobile-screen):not([data-auth-role="player"])
+    #script
+    .script-player-grid
+    >
+    .script-personnel-override-btn {
+    min-height: 22px;
+    margin: 0;
+    padding: 1px 6px;
+    border-color: var(--coach-grid-divider);
+    border-radius: var(--coach-grid-radius);
+    background: var(--coach-grid-surface);
+    color: var(--color-primary);
+    font-size: 10px;
+    font-weight: 800;
+    letter-spacing: 0.02em;
+    text-transform: uppercase;
+  }
+
+  body:not(.is-mobile-screen):not([data-auth-role="player"])
+    #script
+    .script-player-grid
+    >
+    .script-personnel-override-btn.is-overridden {
+    border-color: color-mix(
+      in srgb,
+      var(--color-primary) 56%,
+      var(--coach-grid-border)
+    );
+    background: var(--color-primary-light);
+  }
+}
+
+/* Script header and worksheet form one continuous grid surface. Earlier
+   responsive rules tried to keep every command in one row at intermediate
+   desktop widths, which let the sort/search controls overflow behind the
+   column header. Keep a deliberately compact second command line instead. */
+@media (min-width: 821px) {
+  body:not(.is-mobile-screen):not([data-auth-role="player"])
+    #script
+    .script-list {
+    gap: 0;
+    padding: 6px;
+    background: var(--coach-grid-surface-muted);
+  }
+
+  body:not(.is-mobile-screen):not([data-auth-role="player"])
+    #script
+    .script-section-head {
+    margin: 0;
+    /* The toolbar may intentionally occupy a second grid row at intermediate
+       desktop widths.  Do not let the surrounding flex worksheet shrink this
+       header back to a single-row height, or those controls bleed underneath
+       the column labels below. */
+    flex: 0 0 auto;
+    border-radius: var(--coach-grid-toolbar-radius)
+      var(--coach-grid-toolbar-radius) 0 0;
+  }
+
+  body:not(.is-mobile-screen):not([data-auth-role="player"])
+    #script
+    .script-section-head
+    .script-toolbar {
+    min-width: 0;
+    overflow: visible;
+  }
+
+  /* The Library narrows the worksheet independently of the window width. */
+  body:not(.is-mobile-screen):not([data-auth-role="player"])
+    #script:not(.script-rail-collapsed)
+    .script-list > .script-section-head {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-start;
+  }
+
+  body:not(.is-mobile-screen):not([data-auth-role="player"])
+    #script:not(.script-rail-collapsed)
+    .script-section-head .script-toolbar {
+    flex: 1 0 100%;
+  }
+
+  body:not(.is-mobile-screen):not([data-auth-role="player"])
+    #script
+    .script-container {
+    margin: 0;
+    /* Match the specificity of the older desktop density rule. Without this,
+       it restores 6px of inner padding and leaves the sticky worksheet labels
+       floating in a white moat when the play list scrolls. */
+    padding: 0;
+    position: relative;
+    isolation: isolate;
+    border-color: var(--coach-grid-border);
+    border-radius: 0 0 var(--coach-grid-toolbar-radius)
+      var(--coach-grid-toolbar-radius);
+    box-shadow: none;
+  }
+
+  /* This is the fixed worksheet edge while rows move underneath it. Keep the
+     background fully opaque and its stacking context above every row control
+     so a select/input can never peek through the Front/Coverage heading. */
+  body:not(.is-mobile-screen):not([data-auth-role="player"])
+    #script
+    .script-column-headers {
+    z-index: 4;
+    isolation: isolate;
+    background: var(--coach-grid-surface-muted);
+  }
+}
+
+@media (min-width: 1440px) and (max-width: 1840px) {
+  body:not(.is-mobile-screen):not([data-auth-role="player"])
+    #script
+    .script-section-head {
+    grid-template-columns: max-content max-content minmax(0, 1fr) max-content;
+    grid-template-rows: auto minmax(var(--coach-grid-control-height), auto);
+  }
+
+  body:not(.is-mobile-screen):not([data-auth-role="player"])
+    #script
+    .script-section-head
+    .script-toolbar {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    width: 100%;
+  }
+}
+
+/* The worksheet labels belong to the first period, not to a floating card
+   above it. Fuse the first period to the column strip; later periods keep
+   their small separation so repeated practice blocks remain scannable. */
+@media (min-width: 821px) {
+  body:not(.is-mobile-screen):not([data-auth-role="player"])
+    #script
+    .script-column-headers
+    + .period-header-wrapper {
+    margin-top: 0;
+    border-top-width: 0;
+  }
+}
+
+/* At wide desktop widths the section header has room for its five actual
+   groups. Explicit columns prevent the toolbar from becoming an implicit,
+   visually detached second row. Narrow desktop keeps the existing wrap. */
+@media (min-width: 1500px) {
+  body:not(.is-mobile-screen):not([data-auth-role="player"])
+    #script
+    .script-section-head {
+    grid-template-columns: max-content max-content minmax(
+        300px,
+        1fr
+      ) max-content minmax(280px, auto);
+    grid-template-rows: minmax(var(--coach-grid-control-height), auto);
+  }
+
+  body:not(.is-mobile-screen):not([data-auth-role="player"])
+    #script
+    .script-section-head
+    .script-toolbar {
+    grid-column: 5;
+    grid-row: 1;
+    min-width: 280px;
+    margin: 0;
+  }
+}
+
+/* ── Script Coach Grid refinement: library + period bands ────────────────
+   The Script workspace is an operational worksheet. Keep the play library
+   and period controls in the same square, scan-first grid language as its
+   play rows instead of letting either read as a stack of detached cards. */
+@media (min-width: 821px) {
+  body:not(.is-mobile-screen):not([data-auth-role="player"])
+    #script
+    .script-play-rail.play-list {
+    padding: 6px;
+    background: var(--coach-grid-surface-muted);
+  }
+
+  body:not(.is-mobile-screen):not([data-auth-role="player"])
+    #script
+    .available-plays-container {
+    border-top: 1px solid var(--coach-grid-border);
+    background: var(--coach-grid-surface);
+  }
+
+  body:not(.is-mobile-screen):not([data-auth-role="player"])
+    #script
+    .script-library-row {
+    grid-template-columns: 26px minmax(0, 1fr);
+    min-height: 40px;
+    margin: 0;
+    padding: 3px 6px;
+    gap: 5px;
+    border: 0;
+    border-bottom: 1px solid var(--coach-grid-divider);
+    border-left: 2px solid var(--color-border-med);
+    border-radius: 0;
+    background: var(--coach-grid-surface);
+    box-shadow: none;
+  }
+
+  body:not(.is-mobile-screen):not([data-auth-role="player"])
+    #script
+    .script-library-row:nth-child(even) {
+    background: color-mix(
+      in srgb,
+      var(--coach-grid-surface-muted) 58%,
+      var(--coach-grid-surface)
+    );
+  }
+
+  body:not(.is-mobile-screen):not([data-auth-role="player"])
+    #script
+    .script-library-row:hover,
+  body:not(.is-mobile-screen):not([data-auth-role="player"])
+    #script
+    .script-library-row.selected {
+    box-shadow: inset 2px 0 0 var(--color-primary);
+  }
+
+  body:not(.is-mobile-screen):not([data-auth-role="player"])
+    #script
+    .script-library-row
+    .play-item-controls {
+    align-content: center;
+    gap: 2px;
+  }
+
+  body:not(.is-mobile-screen):not([data-auth-role="player"])
+    #script
+    .script-library-row
+    .available-play-cb {
+    width: 14px;
+    height: 14px;
+  }
+
+  body:not(.is-mobile-screen):not([data-auth-role="player"])
+    #script
+    .script-library-row
+    .available-add-menu-btn {
+    width: 20px;
+    height: 20px;
+    border-radius: var(--coach-grid-radius);
+    box-shadow: none;
+    font-size: 14px;
+  }
+
+  body:not(.is-mobile-screen):not([data-auth-role="player"])
+    #script
+    .script-library-row
+    .play-info {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas: "call meta";
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+  }
+
+  body:not(.is-mobile-screen):not([data-auth-role="player"])
+    #script
+    .script-library-row
+    .play-name-row {
+    grid-area: call;
+    gap: 4px;
+  }
+
+  body:not(.is-mobile-screen):not([data-auth-role="player"])
+    #script
+    .script-library-row
+    .play-meta-row {
+    grid-area: meta;
+    gap: 2px;
+    margin: 0;
+    max-width: 130px;
+  }
+
+  body:not(.is-mobile-screen):not([data-auth-role="player"])
+    #script
+    .script-library-row
+    .play-meta-tag,
+  body:not(.is-mobile-screen):not([data-auth-role="player"])
+    #script
+    .script-library-row
+    .play-type-chip,
+  body:not(.is-mobile-screen):not([data-auth-role="player"])
+    #script
+    .script-library-row
+    .in-script-badge {
+    min-height: 18px;
+    padding: 1px 4px;
+    border-radius: var(--coach-grid-radius);
+    font-size: 9px;
+    line-height: 1.1;
+  }
+
+  body:not(.is-mobile-screen):not([data-auth-role="player"])
+    #script
+    .period-header-wrapper {
+    margin-top: 4px;
+    border: 1px solid var(--coach-grid-border);
+    border-left-width: 3px;
+    box-shadow: none;
+  }
+
+  body:not(.is-mobile-screen):not([data-auth-role="player"])
+    #script
+    .script-item.period-header {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(190px, 0.42fr);
+    grid-template-areas: "identity notes";
+    align-items: center;
+    gap: 6px;
+    min-height: 48px;
+    padding: 6px 8px;
+  }
+
+  body:not(.is-mobile-screen):not([data-auth-role="player"])
+    #script
+    .period-header
+    .ph-main {
+    grid-area: identity;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) max-content;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+  }
+
+  body:not(.is-mobile-screen):not([data-auth-role="player"])
+    #script
+    .period-header
+    .ph-top {
+    grid-area: notes;
+    min-width: 0;
+  }
+
+  body:not(.is-mobile-screen):not([data-auth-role="player"])
+    #script
+    .period-header
+    .ph-left,
+  body:not(.is-mobile-screen):not([data-auth-role="player"])
+    #script
+    .period-header
+    .ph-right {
+    min-width: 0;
+    gap: 4px;
+  }
+
+  body:not(.is-mobile-screen):not([data-auth-role="player"])
+    #script
+    .period-header
+    .ph-left {
+    overflow: hidden;
+  }
+
+  body:not(.is-mobile-screen):not([data-auth-role="player"])
+    #script
+    .period-header
+    .ph-notes-input {
+    display: block;
+    height: 34px;
+    min-height: 34px;
+    padding: 6px 8px;
+    border-radius: var(--coach-grid-radius);
+    resize: none;
+  }
+
+  body:not(.is-mobile-screen):not([data-auth-role="player"])
+    #script
+    .period-header
+    .ph-drag-handle,
+  body:not(.is-mobile-screen):not([data-auth-role="player"])
+    #script
+    .period-header
+    .ph-collapse-btn,
+  body:not(.is-mobile-screen):not([data-auth-role="player"])
+    #script
+    .period-header
+    .ph-btn,
+  body:not(.is-mobile-screen):not([data-auth-role="player"])
+    #script
+    .period-header
+    .remove {
+    width: 28px;
+    min-width: 28px;
+    height: 28px;
+    min-height: 28px;
+    padding: 0;
+    border-radius: var(--coach-grid-radius);
+  }
+
+  body:not(.is-mobile-screen):not([data-auth-role="player"])
+    #script
+    .period-header
+    .period-header-more-panel
+    :is(.ph-period-setting, .remove) {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    width: auto;
+    padding-inline: 8px;
+    white-space: nowrap;
+  }
+
+  body:not(.is-mobile-screen):not([data-auth-role="player"])
+    #script
+    .period-header
+    .ph-color-palette-btn {
+    width: 22px;
+    min-width: 22px;
+    height: 28px;
+    padding: 1px;
+    border: 1px solid var(--color-white-alpha-50);
+    border-radius: var(--coach-grid-radius);
+  }
+
+  body:not(.is-mobile-screen):not([data-auth-role="player"])
+    #script
+    .period-header
+    .ph-label-input {
+    width: 126px;
+    min-height: 28px;
+    padding: 4px 7px;
+  }
+
+  body:not(.is-mobile-screen):not([data-auth-role="player"])
+    #script
+    .period-header
+    .ph-minutes-input {
+    width: 44px;
+    min-height: 28px;
+    padding: 4px;
+  }
+
+  body:not(.is-mobile-screen):not([data-auth-role="player"])
+    #script
+    .period-header
+    .ph-meta-span {
+    overflow: hidden;
+    font-size: 10px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  body:not(.is-mobile-screen):not([data-auth-role="player"])
+    #script
+    .period-header
+    .ph-ratio-bar {
+    width: 64px;
+    min-width: 64px;
+  }
+
+  body:not(.is-mobile-screen):not([data-auth-role="player"])
+    #script
+    .period-actions-toolbar {
+    min-height: 30px;
+    padding: 2px 6px;
+  }
+}
+
+body.is-phone-screen.is-staff-mobile-shell #script .script-column-headers {
+  display: none;
+}
+
+body.is-mobile-screen #script :is(.period-actions-menu > summary, .period-actions-menu-panel .pat-btn, .period-header-more > summary) {
+  min-height: var(--tap-min);
+}
+
+body.is-phone-screen.mobile-script-editing #script .period-header .ph-label-input {
+  flex: 1 1 200px;
+  min-width: min(100%, 200px);
+  max-width: 100%;
+}
+
+body.is-phone-screen.mobile-script-editing #script .period-header .ph-meta-span {
+  flex: 1 1 140px;
+  white-space: normal;
+}
+
+body.is-mobile-screen #script .period-header :is(.ph-collapse-btn, .ph-color-palette-btn, .ph-btn, .period-header-more-panel .remove) {
+  min-width: var(--tap-min);
+  min-height: var(--tap-min);
+}
+
+body.is-mobile-screen #script .period-header-more[open] .period-header-more-panel {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 4px;
+}
+
+body.is-mobile-screen #script .period-header-more > summary {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  cursor: pointer;
+}
+
+body.is-mobile-screen #script .period-header-more > summary::after {
+  content: "▾";
+}
+
+body.is-mobile-screen #script .period-header-more[open] > summary::after {
+  transform: rotate(180deg);
+}
+
+/* Player scripts do not render the coach library rail. The desktop workspace
+   rule above intentionally creates two columns for coaches, but it is more
+   specific than the earlier player layout rule. Without this override the
+   player script list is auto-placed into the 340px library column, leaving an
+   empty main pane beside it. */
+@media (min-width: 821px) {
+  body:not(.is-mobile-screen)[data-auth-role="player"] #script .script-builder {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  body:not(.is-mobile-screen)[data-auth-role="player"] #script .script-list {
+    grid-column: 1 / -1;
+    width: 100%;
+  }
+
+  /* The launcher is a short list, not a constrained dashboard grid. A grid
+     track could collapse to zero after a script loads, leaving a 22px action
+     strip on top of the current-practice card. */
+  body:not(.is-mobile-screen)[data-auth-role="player"]
+    #script
+    .player-script-launcher,
+  body:not(.is-mobile-screen)[data-auth-role="player"]
+    #script
+    .player-script-launcher-list {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+  }
+
+  body:not(.is-mobile-screen)[data-auth-role="player"]
+    #script
+    .player-script-launcher {
+    flex: 0 0 auto;
+  }
+
+  body:not(.is-mobile-screen)[data-auth-role="player"]
+    #script
+    .player-script-launcher-list {
+    flex: 0 0 auto;
+  }
+
+  body:not(.is-mobile-screen)[data-auth-role="player"]
+    #script
+    .player-script-card {
+    flex: 0 0 auto;
+  }
+
+  /* Player practice context is useful, but it should behave like the compact
+     command strips used elsewhere in the app—not push the actual play list
+     below the fold. Keep the richer card treatment on phones. */
+  body:not(.is-mobile-screen)[data-auth-role="player"]
+    #script
+    .player-script-launcher {
+    gap: 4px;
+  }
+
+  body:not(.is-mobile-screen)[data-auth-role="player"]
+    #script
+    .player-script-launcher-header
+    h4 {
+    font-size: var(--font-size-sm);
+  }
+
+  body:not(.is-mobile-screen)[data-auth-role="player"]
+    #script
+    .player-script-launcher-header
+    p,
+  body:not(.is-mobile-screen)[data-auth-role="player"]
+    #script
+    .player-script-now__hint {
+    display: none;
+  }
+
+  body:not(.is-mobile-screen)[data-auth-role="player"]
+    #script
+    .player-script-card {
+    gap: 12px;
+    border-left-width: 4px;
+  }
+
+  body:not(.is-mobile-screen)[data-auth-role="player"]
+    #script
+    .player-script-card__eyebrow,
+  body:not(.is-mobile-screen)[data-auth-role="player"]
+    #script
+    .player-script-now__eyebrow {
+    font-size: var(--font-size-3xs);
+  }
+
+  body:not(.is-mobile-screen)[data-auth-role="player"]
+    #script
+    .player-script-card__title-row {
+    margin-top: 1px;
+  }
+
+  body:not(.is-mobile-screen)[data-auth-role="player"]
+    #script
+    .player-script-card__meta,
+  body:not(.is-mobile-screen)[data-auth-role="player"]
+    #script
+    .player-script-now__meta {
+    gap: 7px;
+    margin-top: 3px;
+    font-size: var(--font-size-2xs);
+  }
+
+  body:not(.is-mobile-screen)[data-auth-role="player"]
+    #script
+    .player-script-card__quiz-progress {
+    gap: 4px;
+    margin-top: 4px;
+    padding: 2px 6px;
+    font-size: var(--font-size-2xs);
+  }
+
+  body:not(.is-mobile-screen)[data-auth-role="player"]
+    #script
+    .player-script-card__actions,
+  body:not(.is-mobile-screen)[data-auth-role="player"]
+    #script
+    .player-script-now__actions {
+    gap: 5px;
+  }
+
+  body:not(.is-mobile-screen)[data-auth-role="player"]
+    #script
+    .player-script-card__actions
+    .btn,
+  body:not(.is-mobile-screen)[data-auth-role="player"]
+    #script
+    .player-script-now__actions
+    .btn {
+    font-size: var(--font-size-xs);
+  }
+
+  body:not(.is-mobile-screen)[data-auth-role="player"]
+    #script
+    .player-script-now {
+    gap: 12px;
+    border-radius: var(--radius-md);
+  }
+
+  /* Desktop run view: squeeze published/current practice context into utility
+     rows so the play list owns the screen. Full card detail stays on phone. */
+  body:not(.is-mobile-screen)[data-auth-role="player"]
+    #script
+    .player-script-launcher {
+    padding: 4px;
+  }
+
+  body:not(.is-mobile-screen)[data-auth-role="player"]
+    #script
+    .player-script-launcher-header {
+    display: none;
+  }
+
+  body:not(.is-mobile-screen)[data-auth-role="player"]
+    #script
+    .player-script-card {
+    min-height: 50px;
+    padding: 4px 8px;
+    align-items: center;
+  }
+
+  body:not(.is-mobile-screen)[data-auth-role="player"]
+    #script
+    .player-script-card__body,
+  body:not(.is-mobile-screen)[data-auth-role="player"]
+    #script
+    .player-script-now__body {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+  }
+
+  body:not(.is-mobile-screen)[data-auth-role="player"]
+    #script
+    .player-script-card__eyebrow,
+  body:not(.is-mobile-screen)[data-auth-role="player"]
+    #script
+    .player-script-now__eyebrow {
+    display: none;
+  }
+
+  body:not(.is-mobile-screen)[data-auth-role="player"]
+    #script
+    .player-script-card__title-row {
+    flex: 0 1 auto;
+    margin: 0;
+  }
+
+  body:not(.is-mobile-screen)[data-auth-role="player"]
+    #script
+    .player-script-card__title,
+  body:not(.is-mobile-screen)[data-auth-role="player"]
+    #script
+    .player-script-now__title {
+    white-space: nowrap;
+    font-size: var(--font-size-sm);
+  }
+
+  body:not(.is-mobile-screen)[data-auth-role="player"]
+    #script
+    .player-script-card__meta,
+  body:not(.is-mobile-screen)[data-auth-role="player"]
+    #script
+    .player-script-now__meta {
+    flex: 0 1 auto;
+    flex-wrap: nowrap;
+    margin: 0;
+    white-space: nowrap;
+  }
+
+  body:not(.is-mobile-screen)[data-auth-role="player"]
+    #script
+    .player-script-card__quiz-progress {
+    flex: 0 0 auto;
+    flex-wrap: nowrap;
+    margin: 0;
+    white-space: nowrap;
+  }
+
+  body:not(.is-mobile-screen)[data-auth-role="player"]
+    #script
+    .player-script-card__actions
+    .btn,
+  body:not(.is-mobile-screen)[data-auth-role="player"]
+    #script
+    .player-script-now__actions
+    .btn {
+    min-height: 28px;
+    padding: 3px 8px;
+  }
+
+  body:not(.is-mobile-screen)[data-auth-role="player"]
+    #script
+    .player-script-now {
+    min-height: 48px;
+    padding: 5px 8px;
+  }
+
+  /* Final player-only override: shared coach stat rules are declared earlier
+     and give these chips a 44px control height. Keep them compact so the
+     practice-picker begins below, never through, the Script summary row. */
+  body:not(.is-mobile-screen)[data-auth-role="player"]
+    #script
+    .script-section-head {
+    display: flex;
+    align-items: center;
+    min-height: 40px;
+    margin-bottom: 10px;
+    padding: 2px;
+    gap: 10px;
+  }
+
+  body:not(.is-mobile-screen)[data-auth-role="player"]
+    #script
+    .script-section-head
+    .script-stats-bar {
+    flex: 1 1 auto;
+    min-height: 34px;
+    padding: 0;
+    border: 0;
+  }
+
+  body:not(.is-mobile-screen)[data-auth-role="player"]
+    #script
+    .script-section-head
+    .script-stats-bar
+    .stat-item {
+    min-height: 32px;
+    padding: 3px 8px;
+  }
+}
+
+/* Tablet command strip: the desktop one-row header is efficient on wide
+   screens, but at tablet widths the save status, date, and action cluster
+   began competing for the same pixels. Keep the identity/status row readable
+   and place the compact workspace controls on their own command line. */
+@media (min-width: 821px) and (max-width: 1180px) {
+  body:not(.is-mobile-screen):not([data-auth-role="player"])
+    #script
+    .script-header-panel {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    align-items: center;
+    gap: 4px;
+  }
+
+  body:not(.is-mobile-screen):not([data-auth-role="player"])
+    #script
+    .script-header-top {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) max-content;
+    width: 100%;
+    min-width: 0;
+    gap: 8px;
+  }
+
+  body:not(.is-mobile-screen):not([data-auth-role="player"])
+    #script
+    .script-title-group {
+    min-width: 0;
+  }
+
+  body:not(.is-mobile-screen):not([data-auth-role="player"])
+    #script
+    .script-save-status {
+    min-width: 0;
+    max-width: min(34vw, 300px);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  body:not(.is-mobile-screen):not([data-auth-role="player"])
+    #script
+    .script-workbench-controls {
+    width: 100%;
+    justify-content: flex-end;
+    padding-top: 4px;
+    border-top: 1px solid var(--coach-grid-divider);
+  }
+}
+
+/* Practice Timeline: this is a jump rail, not a second workbench. Keep it to
+   one compact command row and let additional periods scroll sideways so play
+   rows retain the vertical space coaches use most. */
+#script .script-timeline {
+  grid-template-rows: 22px 58px;
+  gap: 3px;
+  max-height: 92px;
+  padding: 4px 6px;
+}
+
+#script .script-timeline-head > div {
+  display: flex;
+  align-items: baseline;
+  min-width: 0;
+  gap: 6px;
+}
+
+#script .script-timeline-head p,
+#script .script-timeline-hint {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+#script .script-timeline-track {
+  min-height: 58px;
+  max-height: 58px;
+  scroll-snap-type: x proximity;
+  overscroll-behavior-inline: contain;
+  -webkit-overflow-scrolling: touch;
+}
+
+#script .script-timeline-card {
+  min-height: 56px;
+  height: 56px;
+  padding: 3px 5px;
+}
+
+#script .script-timeline-card-main {
+  grid-template-columns: minmax(0, 1fr) 48px;
+  gap: 5px;
+}
+
+#script .script-timeline-action {
+  min-height: 21px;
+  padding: 2px 3px;
+  font-size: var(--font-size-3xs);
+}
+
+@media (max-width: 640px) {
+  #script .script-timeline-head h4 {
+    display: none;
+  }
+
+  #script .script-timeline-hint {
+    display: none;
+  }
+}

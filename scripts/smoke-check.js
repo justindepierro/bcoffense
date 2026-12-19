@@ -13,17 +13,13 @@ const root = path.resolve(__dirname, "..");
 const LEGACY_AUDIT_ADVISORIES = new Set([
   "uppercase call rendering is not wired through all display surfaces",
   "Meat personnel marker is not wired through wristband, script, and game plan calls",
-  "Script lineup controls no longer preserve personnel markers while hiding player assignments",
   "responsive audit fixes are missing the compact timeline or player search/filter entry point",
   "Script coach rows no longer have compact fields and scannable type accents",
   "Coach Grid Team Workspace contract is missing",
   "script-only personnel visual override is incomplete",
   "player auth shell or tab permissions are incomplete",
-  "mobile practice script run mode is incomplete",
   "player portal styling is incomplete",
-  "coach spreadsheet style authority contract is incomplete",
   "phone run mode is not reversible via the Edit Sheet toggle",
-  "signal selector styling is incomplete",
   "signal clips are not lazy, viewport-gated muted loops",
   "player publish metadata does not route through workspace sync queue",
   "play image readiness API is incomplete",
@@ -1068,22 +1064,22 @@ function checkPersonnelMarkerContracts() {
 function checkScriptPersonnelWorkspaceContract() {
   const players = read("js/script-players.js");
   const render = read("js/script-render.js");
-  const timeline = read("js/script-timeline.js");
   const shared = read("js/script-shared.js");
   const presentation = read("js/play-presentation.js");
   const css = read("css/script.css");
-  const quizCss = read("css/script-quiz.css");
+  const workspaceCss = read("css/script-workspace.css");
 
   if (
-    !/<details class="script-player-assignment-details">/.test(players) ||
+    !/<details class="script-player-assignment-details"(?:\$\{[^\n]+\})?>/.test(players) ||
     !/script-player-assignment-summary/.test(players) ||
     !/assignedSlotCount/.test(players) ||
     !/assignmentDetailsWasOpen/.test(players) ||
     !/replacementDetails\.open = true/.test(players) ||
-    !/script-player-assignment-details \{[\s\S]*border-top/.test(quizCss) ||
-    !/script-player-assignment-summary \{[\s\S]*min-height:\s*32px/.test(quizCss) ||
+    !/script-player-assignment-details \{[\s\S]*border-top/.test(workspaceCss) ||
+    !/script-player-assignment-summary \{[\s\S]*min-height:\s*32px/.test(workspaceCss) ||
     !/#script \.play-item\s*\{[\s\S]*border-left:\s*3px solid/.test(css) ||
-    !/Lineup On/.test(timeline) ||
+    !/getPeriodPersonnelVisibilityState\(index\)/.test(render) ||
+    !/data-action="hidePeriodPersonnel"/.test(render) ||
     !/Show all lineups/.test(render) ||
     !/Show lineup assignment \(sub package and players\)/.test(shared) ||
     /scriptHidePersonnel\s*\?\s*\{\s*\.\.\.displayPlay,\s*personnel:\s*""\s*\}/.test(shared) ||
@@ -2339,7 +2335,8 @@ function checkPlayReadinessContracts() {
     !/\.pr-hist-main/.test(css) ||
     !/\.play-readiness-badge/.test(css) ||
     !/\.play-readiness-rollup/.test(css) ||
-    !/\.play-readiness-quick-score/.test(css) ||
+    !/class="pr-score-row"[\s\S]*?class="play-readiness-score-grid play-readiness-score-grid--large"/.test(readiness) ||
+    !/\.play-readiness-widget \.play-readiness-score-grid--large\s*\{/.test(css) ||
     !/\.pr-last-result\s*\{[\s\S]*display:\s*grid/.test(css) ||
     !/\.pr-last-result strong\s*\{[\s\S]*text-overflow:\s*ellipsis/.test(css) ||
     !/\.pr-score-row\s*\{[\s\S]*grid-template-columns:\s*minmax\(76px,\s*max-content\)\s*minmax\(220px,\s*1fr\)\s*minmax\(\s*26px,\s*max-content\s*\)/.test(css) ||
@@ -2393,7 +2390,7 @@ function checkPlayerPortalContracts() {
   const responsiveCss = read("css/responsive.css");
   const playbookCss = read("css/playbook.css");
   const dashboardCss = read("css/dashboard.css");
-  const scriptCss = read("css/script.css");
+  const scriptCss = [read("css/script.css"), read("css/script-workspace.css")].join("\n");
   const scriptRender = read("js/script-render.js");
   const scriptDisplayOptions = read("js/script-display-options.js");
   const scriptStyleArchitecture = read("docs/architecture/SCRIPT_STYLE_ARCHITECTURE.md");
@@ -5700,7 +5697,7 @@ function checkSignalPlayIntegrationContracts() {
   const appEvents = read("js/app-events.js");
   const auth = read("js/auth.js");
   const signalsCss = read("css/signals.css");
-  const scriptCss = read("css/script.css");
+  const quizCss = read("css/script-quiz.css");
   const playbookEditor = read("js/playbook-editor.js");
   const clipManifest = read("functions/clips/manifest.js");
   const clipBatchManifest = read("functions/clips/batch-manifest.js");
@@ -5935,19 +5932,19 @@ function checkSignalPlayIntegrationContracts() {
     !/\.signal-availability-action/.test(signalsCss) ||
     !/z-index:\s*calc\(var\(--z-skip-link\) \+ 2\)/.test(signalsCss) ||
     !/\.pp-signals-btn/.test(presentationCss) ||
-    !/\.player-quiz-source-card--signals/.test(scriptCss) ||
-    !/\.sq-signal-prompt/.test(scriptCss) ||
-    !/\.sq-answer-flash/.test(scriptCss) ||
-    !/\.sq-game-pill--timer/.test(scriptCss) ||
-    !/\.sq-result-sprint/.test(scriptCss) ||
-    !/\.signal-sprint-leader-row/.test(scriptCss) ||
-    !/\.signal-leaderboard-tabs/.test(scriptCss) ||
-    !/\.signal-game-category-panel/.test(scriptCss) ||
-    !/\.signal-game-category-chip/.test(scriptCss) ||
-    !/\.sq-signal-sequence-prompt/.test(scriptCss) ||
-    !/\.sq-signal-sequence-grid/.test(scriptCss) ||
-    !/\.sq-signal-prompt\.is-hidden/.test(scriptCss) ||
-    !/\.script-quiz-choices\.is-battle-locked/.test(scriptCss)
+    !/\.player-quiz-source-card--signals/.test(quizCss) ||
+    !/\.sq-signal-prompt/.test(quizCss) ||
+    !/\.sq-answer-flash/.test(quizCss) ||
+    !/\.sq-game-pill--timer/.test(quizCss) ||
+    !/\.sq-result-sprint/.test(quizCss) ||
+    !/\.signal-sprint-leader-row/.test(quizCss) ||
+    !/\.signal-leaderboard-tabs/.test(quizCss) ||
+    !/\.signal-game-category-panel/.test(quizCss) ||
+    !/\.signal-game-category-chip/.test(quizCss) ||
+    !/\.sq-signal-sequence-prompt/.test(quizCss) ||
+    !/\.sq-signal-sequence-grid/.test(quizCss) ||
+    !/\.sq-signal-prompt\.is-hidden/.test(quizCss) ||
+    !/\.script-quiz-choices\.is-battle-locked/.test(quizCss)
   ) {
     fail("signal selector styling is incomplete");
   }

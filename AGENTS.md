@@ -31,7 +31,8 @@ css/
   components.css        ← Buttons, modals, toast, badges, utilities
   playbook.css          ← Playbook table, collections, print panel
   signals.css           ← Signal collection tab and component clip UI
-  script.css            ← Practice script Coach Grid workbench
+  script.css            ← Practice Script controls, cards, readiness, and Field View
+  script-workspace.css  ← Practice Script worksheet, library rail, and device layouts
   script-quiz.css       ← Quiz and homework presentation styles
   play-presentation.css ← Shared landscape play presenter for Playbook and Script
   wristband.css         ← Wristband maker, cards, grid

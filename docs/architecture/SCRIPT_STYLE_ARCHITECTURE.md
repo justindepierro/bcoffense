@@ -26,11 +26,13 @@ styles consume these markers; they must not recreate their own device state.
 
 | Concern | Owner | Rule |
 | --- | --- | --- |
-| Script workspace, header, library rail, coach rows, player rows, and Script-only responsive behavior | `css/script.css` | Add coach-facing visual rules here, scoped below `#script`. |
+| Script controls, cards, readiness, Field View, and base layout | `css/script.css` | Keep component styles with their own responsive rules. |
+| Quiz, homework, and leaderboards | `css/script-quiz.css` | Keep Practice Script workspace selectors out of this file. |
+| Script worksheet, library rail, and device layouts | `css/script-workspace.css` | Load after Quiz to preserve the existing cascade. Scope worksheet rules below `#script`. |
 | Shared tokens, buttons, panels, and generic controls | `css/base.css`, `css/components.css` | Change only when at least two product areas need the behavior. |
 | Global page shell and tab-panel geometry | `css/layout.css` | Do not place Script row styling here. |
 | Print and packet output | `css/print.css` | Print is an explicit visual exception. |
-| Global device-shell behavior | `css/responsive.css` | Do not add Script-local layout rules here. Script has no selectors in this shared stylesheet; staff-tablet, coach-phone, packet, and player-panel Script behavior live in `css/script.css`. |
+| Global device-shell behavior | `css/responsive.css` | Keep this file free of Script selectors. Use `css/script-workspace.css` for Script device layouts. |
 
 The Script library rail is part of the coach worksheet surface. Its header,
 filters, and add controls use the same compact square treatment as the grid;
@@ -47,7 +49,7 @@ coach's later choice.
 The shared Coach Grid density language is an opt-in layer: `css/base.css`
 owns the `--coach-grid-*` tuning tokens and `css/components.css` owns the
 `.coach-grid-command-strip` and `.coach-grid-library-*` primitives. Script
-keeps its worksheet geometry in `css/script.css`, but uses those shared values
+keeps its worksheet geometry in `css/script-workspace.css`, but uses those shared values
 so the approved coach surfaces can move together without flattening player,
 print, and legacy UI. The cross-workspace ownership and next waves live in
 [Coach Grid Roadmap](../roadmaps/COACH_GRID_ROADMAP.md).
@@ -90,11 +92,9 @@ signal; it must not become a second editing grid.
 
 ## Migration Boundary
 
-The current stylesheet is historical and intentionally being consolidated in
-small, behavior-preserving slices. Coach worksheet rules belong in the named
-`Practice Script working-grid refinements` section at the end of
-`css/script.css`; do not add a second late “polish” block. Move a superseded
-rule into that authority when its visual contract is proven, and extend
-`scripts/smoke-check.js` for every new Script state contract.
+Keep coach worksheet rules together in the `Practice Script working-grid refinements`
+section of `css/script-workspace.css`. Before moving a rule, check the affected
+layouts across device sizes and roles. Extend `scripts/smoke-check.js` for every
+new Script state contract.
 `css/responsive.css` is now a hard boundary: it must remain free of Script
 selectors.

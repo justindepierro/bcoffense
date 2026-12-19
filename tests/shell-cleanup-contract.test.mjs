@@ -29,13 +29,14 @@ const panelScrollSources = [
   "js/wristband-search.js",
 ];
 
-const [indexHtml, serviceWorker, identitySource, playbookSource, scriptCss, scriptQuizCss, appShell, appEvents, pageActions, playerPlaybookFilters, appNotifications, playerPortal, panelScrollOwners, jsEntries, cssEntries] = await Promise.all([
+const [indexHtml, serviceWorker, identitySource, playbookSource, scriptCss, scriptQuizCss, workspaceCss, appShell, appEvents, pageActions, playerPlaybookFilters, appNotifications, playerPortal, panelScrollOwners, jsEntries, cssEntries] = await Promise.all([
   source("index.html"),
   source("sw.js"),
   source("js/playbook-identity.js"),
   source("js/playbook.js"),
   source("css/script.css"),
   source("css/script-quiz.css"),
+  source("css/script-workspace.css"),
   source("js/app-shell.js"),
   source("js/app-events.js"),
   source("js/page-actions.js"),
@@ -60,6 +61,16 @@ const deferredScripts = [
 const shellStyles = [...indexHtml.matchAll(/href="(css\/[^"?]+\.css)(?:\?[^\"]*)?"/g)].map((match) => match[1]);
 const staffStyles = [...indexHtml.matchAll(/data-staff-stylesheet="(css\/[^"?]+\.css)"/g)].map((match) => match[1]);
 const cachedStyles = [...serviceWorker.matchAll(/["']\.\/(css\/[^"']+\.css)["']/g)].map((match) => match[1]);
+const scriptStart = shellStyles.indexOf("css/script.css");
+assert.deepEqual(
+  shellStyles.slice(scriptStart, scriptStart + 3),
+  ["css/script.css", "css/script-quiz.css", "css/script-workspace.css"],
+  "Script workspace rules retain their cascade position after Quiz",
+);
+assert.match(workspaceCss, /#script \.script-column-headers/);
+assert.doesNotMatch(scriptQuizCss, /#script\b(?!-)/, "Quiz CSS should not control Practice Script layout");
+assert.match(scriptQuizCss, /\.quiz-assignment-modal/);
+assert.doesNotMatch(scriptCss, /\.quiz-assignment-modal/);
 const runtimeStyles = cssEntries.filter((name) => name.endsWith(".css")).map((name) => `css/${name}`);
 
 assert.equal(new Set(shellScripts).size, shellScripts.length, "index.html loads each global runtime script once");
@@ -204,6 +215,8 @@ for (const [source, layerId, closeCall] of [
   );
 }
 for (const selector of [
+  "play-readiness-quick-score",
+  "player-leaderboard-quiz-launcher",
   "play-readiness-badge--trusted",
   "play-readiness-badge--ready",
   "pr-confidence--trusted",
@@ -216,9 +229,9 @@ for (const selector of [
   "play-readiness-widget--risk",
 ]) {
   assert.equal(
-    `${scriptCss}\n${scriptQuizCss}`.includes(selector),
+    `${scriptCss}\n${scriptQuizCss}\n${workspaceCss}`.includes(selector),
     false,
-    `${selector} was a proven-unused readiness alias and stays retired`,
+    `${selector} is retired and should stay out of the Script and Quiz styles`,
   );
 }
 

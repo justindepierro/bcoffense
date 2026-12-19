@@ -1693,9 +1693,6 @@ body.shell-tablet .player-notify-btn {
     flex-direction: column;
     align-items: stretch;
   }
-  .pb-actions-left {
-    flex-wrap: wrap;
-  }
   .pb-action-collections {
     margin-left: 0;
   }
