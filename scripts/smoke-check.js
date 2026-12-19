@@ -2833,7 +2833,7 @@ function checkPlayerPortalContracts() {
   if (
     !/grid-auto-flow:\s*column/.test(scriptCss) ||
     !/scroll-snap-type:\s*x proximity/.test(scriptCss) ||
-    !/\.script-timeline-note[\s\S]*-webkit-line-clamp:\s*2/.test(scriptCss)
+    !/\.script-timeline-meta\s*\{[^}]*text-overflow:\s*ellipsis;[^}]*white-space:\s*nowrap/.test(scriptCss)
   ) {
     fail("mobile script timeline does not preserve dense period context");
   }

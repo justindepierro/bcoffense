@@ -196,37 +196,6 @@ function saveGamePlanSnapshotAsNew() {
   return saveGamePlanSnapshot({ asNew: true });
 }
 
-async function openGamePlanSnapshotsMenu() {
-  const snaps = _gpSnapshotsForOpponent();
-  if (snaps.length === 0) {
-    showToast("No saved plans yet for this opponent. Use 💾 Save Plan first.", { type: "info", duration: 3500 });
-    return;
-  }
-  const items = snaps.slice().reverse().map((s) => {
-    const when = new Date(s.savedAt).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
-    const total = Object.values(s.board?.assignments || {}).reduce((n, a) => n + (Array.isArray(a) ? a.length : 0), 0);
-    return { value: s.id, label: `${s.name} • ${total} plays • ${when}` };
-  });
-  const choice = await showListPicker(
-    "Pick a saved plan:",
-    items,
-    { title: "Saved Plans", iconName: "folder-open" },
-  );
-  if (!choice) return;
-  const action = await showChoice(
-    "What do you want to do with this plan?",
-    {
-      title: "Saved Plan",
-      icon: "📂",
-      option1: "Load (replaces current board)",
-      option2: "Delete",
-    },
-  );
-  if (!action) return;
-  if (action === "option1") await _gpLoadSnapshot(choice);
-  else if (action === "option2") await _gpDeleteSnapshot(choice);
-}
-
 async function _gpLoadSnapshot(snapId) {
   const key = _gpActiveOpponentKey();
   const snap = _gpSnapshotsForOpponent().find((s) => s.id === snapId);

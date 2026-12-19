@@ -626,6 +626,85 @@ function renderScriptPrintPreviewRow(play, playNumber, fullCall, playerSummary, 
       </div>`;
 }
 
+function renderPlayerScriptPlayRow(play, index, playNumber, {
+  opts, fullCall, playLabel, playerSummary, showPrintPreview, reps, signalCount, wbBadge,
+}) {
+  const metaItems = getPlayerScriptMetaItems(play, reps);
+  const focusText = String(play.respNotes || play.notes || "").trim();
+  const signalAvailability =
+    signalCount && typeof renderSignalAvailabilityForPlay === "function"
+      ? renderSignalAvailabilityForPlay(play, {
+        className: "signal-availability--script-player",
+        title: "Signals for this play",
+        action: "openScriptSignalSelector",
+        arg: index,
+        buttonLabel: "Watch",
+      })
+      : "";
+  const playerItemClasses = [
+    "script-item",
+    "script-item--player",
+    opts.printStyle ? "script-item--printlike" : "",
+  ].filter(Boolean).join(" ");
+
+  return `
+    <article class="${playerItemClasses}" data-idx="${index}" role="group"
+      aria-label="Play ${playNumber}: ${escapeHtml(playLabel)}">
+      <div class="script-player-card-head">
+        <div class="script-player-card-badge">Play ${playNumber}${wbBadge}</div>
+        <div class="script-player-card-actions">
+          ${signalCount
+      ? `<button class="script-player-signal-btn" data-action="openScriptSignalSelector"
+          data-arg="${index}" title="Watch signals" aria-label="Watch ${signalCount} signal clips for ${escapeHtml(playLabel)}">Signals</button>`
+      : ""
+    }
+          ${typeof window.playClips !== "undefined" &&
+      typeof window.playClips.hasForPlay === "function" &&
+      window.playClips.hasForPlay(play)
+      ? `<button class="script-player-clip-btn" data-action="openScriptClipViewer"
+          data-arg="${index}" title="Watch video clips" aria-label="Watch video clips for ${escapeHtml(playLabel)}">${communicationIcon("video")} Watch</button>`
+      : ""
+    }
+          ${typeof window.playVideos !== "undefined" &&
+      typeof window.playVideos.hasForPlay === "function" &&
+      window.playVideos.hasForPlay(play)
+      ? `<button class="script-player-clip-btn script-player-tutorial-btn" data-action="openScriptTutorialViewer"
+          data-arg="${index}" title="Watch tutorial video" aria-label="Watch tutorial video for ${escapeHtml(playLabel)}">${communicationIcon("books")} Tutorial</button>`
+      : ""
+    }
+          ${(() => {
+      const discPlayId = typeof getPlayThreadId === "function" ? getPlayThreadId(play) : null;
+      return discPlayId
+        ? `<button class="script-player-disc-btn" data-action="openScriptDiscussion" data-arg="${index}" data-disc-play-id="${escapeHtml(discPlayId)}" title="Discussion" aria-label="View discussion for ${escapeHtml(playLabel)}">${communicationIcon("message-circle")}</button>`
+        : "";
+    })()}
+          <button class="script-player-open-btn" data-action="openScriptPresentation"
+            data-idx="${index}" title="Open ${escapeHtml(playLabel)} in swipe view"
+            aria-label="Open ${escapeHtml(playLabel)} in swipe view">
+            Open Rules
+          </button>
+        </div>
+      </div>
+      <div class="script-player-card-call">${fullCall}</div>
+      ${metaItems.length
+      ? `<div class="script-player-card-meta">${metaItems
+        .map((item) => `<span class="script-player-card-chip">${escapeHtml(item)}</span>`)
+        .join("")}</div>`
+      : ""
+    }
+      ${focusText
+      ? `<div class="script-player-card-note">
+              <strong>Focus</strong>
+              <span>${escapeHtml(focusText)}</span>
+            </div>`
+      : ""
+    }
+      ${signalAvailability}
+    </article>
+    ${showPrintPreview ? renderScriptPrintPreviewRow(play, playNumber, fullCall, playerSummary, reps) : ""}
+  `;
+}
+
 function renderScriptPlayRow(play, index, playNumber, renderContext, profile = null) {
   const {
     opts,
@@ -642,11 +721,31 @@ function renderScriptPlayRow(play, index, playNumber, renderContext, profile = n
     playbookSigSet,
   } = renderContext;
   const fullCall = getCachedFullCall(play, Boolean(callOptions?.hideProtection));
+  const playLabel = getCachedSummaryText(play);
+  const playerSummary = showPrintPreview ? getCachedPlayerSummary(play) : "";
+  const reps = play.reps ?? 1;
+  const signalCount =
+    !opts.printStyle && typeof getSignalCountForPlay === "function"
+      ? getSignalCountForPlay(play)
+      : 0;
+  let wbBadge = "";
+  if (scriptWristband && opts.showWbNum) {
+    const wbNum = getCachedWristbandNumber(play);
+    if (wbNum !== null) {
+      wbBadge = `<span class="wb-badge">#${wbNum}</span>`;
+    }
+  }
+
+  // Player cards do not use the staff lineup, scouting or readiness controls.
+  if (isPlayerScriptRole()) {
+    return renderPlayerScriptPlayRow(play, index, playNumber, {
+      opts, fullCall, playLabel, playerSummary, showPrintPreview, reps, signalCount, wbBadge,
+    });
+  }
+
   const isSelected = selectedRows.has(play);
   const hashOptions = getCachedHashOptions(play);
-  const playLabel = getCachedSummaryText(play);
   const shouldRenderAssignmentGrid = !opts.hidePersonnel && !play.scriptHidePersonnel;
-  const playerSummary = showPrintPreview ? getCachedPlayerSummary(play) : "";
   const playerAssignmentStartedAt = profile ? performance.now() : 0;
   const playerPersonnelMarkup = shouldRenderAssignmentGrid
     ? buildScriptPlayerAssignmentGrid(play, index, playLabel, opts, scriptPlayerRenderCache)
@@ -682,11 +781,6 @@ function renderScriptPlayRow(play, index, playNumber, renderContext, profile = n
     !opts.printStyle && typeof renderPlaySourceStatusBadge === "function"
       ? renderPlaySourceStatusBadge(play)
       : "";
-  const reps = play.reps ?? 1;
-  const signalCount =
-    !opts.printStyle && typeof getSignalCountForPlay === "function"
-      ? getSignalCountForPlay(play)
-      : 0;
   const itemClasses = [
     "script-item",
     `script-item--${availTypeSlug(play.type)}`,
@@ -696,91 +790,6 @@ function renderScriptPlayRow(play, index, playNumber, renderContext, profile = n
     opts.printStyle ? "script-item--printlike" : "",
     readinessOpen ? "script-item--readiness-open" : "",
   ].filter(Boolean).join(" ");
-
-  let wbBadge = "";
-  if (scriptWristband && opts.showWbNum) {
-    const wbNum = getCachedWristbandNumber(play);
-    if (wbNum !== null) {
-      wbBadge = `<span class="wb-badge">#${wbNum}</span>`;
-    }
-  }
-
-  if (isPlayerScriptRole()) {
-    const metaItems = getPlayerScriptMetaItems(play, reps);
-    const focusText = String(play.respNotes || play.notes || "").trim();
-    const signalAvailability =
-      signalCount && typeof renderSignalAvailabilityForPlay === "function"
-        ? renderSignalAvailabilityForPlay(play, {
-          className: "signal-availability--script-player",
-          title: "Signals for this play",
-          action: "openScriptSignalSelector",
-          arg: index,
-          buttonLabel: "Watch",
-        })
-        : "";
-    const playerItemClasses = [
-      "script-item",
-      "script-item--player",
-      opts.printStyle ? "script-item--printlike" : "",
-    ].filter(Boolean).join(" ");
-
-    return `
-      <article class="${playerItemClasses}" data-idx="${index}" role="group"
-        aria-label="Play ${playNumber}: ${escapeHtml(playLabel)}">
-        <div class="script-player-card-head">
-          <div class="script-player-card-badge">Play ${playNumber}${wbBadge}</div>
-          <div class="script-player-card-actions">
-            ${signalCount
-        ? `<button class="script-player-signal-btn" data-action="openScriptSignalSelector"
-            data-arg="${index}" title="Watch signals" aria-label="Watch ${signalCount} signal clips for ${escapeHtml(playLabel)}">Signals</button>`
-        : ""
-      }
-            ${typeof window.playClips !== "undefined" &&
-        typeof window.playClips.hasForPlay === "function" &&
-        window.playClips.hasForPlay(play)
-        ? `<button class="script-player-clip-btn" data-action="openScriptClipViewer"
-            data-arg="${index}" title="Watch video clips" aria-label="Watch video clips for ${escapeHtml(playLabel)}">${communicationIcon("video")} Watch</button>`
-        : ""
-      }
-            ${typeof window.playVideos !== "undefined" &&
-        typeof window.playVideos.hasForPlay === "function" &&
-        window.playVideos.hasForPlay(play)
-        ? `<button class="script-player-clip-btn script-player-tutorial-btn" data-action="openScriptTutorialViewer"
-            data-arg="${index}" title="Watch tutorial video" aria-label="Watch tutorial video for ${escapeHtml(playLabel)}">${communicationIcon("books")} Tutorial</button>`
-        : ""
-      }
-            ${(() => {
-        const discPlayId = typeof getPlayThreadId === "function" ? getPlayThreadId(play) : null;
-        return discPlayId
-          ? `<button class="script-player-disc-btn" data-action="openScriptDiscussion" data-arg="${index}" data-disc-play-id="${escapeHtml(discPlayId)}" title="Discussion" aria-label="View discussion for ${escapeHtml(playLabel)}">${communicationIcon("message-circle")}</button>`
-          : "";
-      })()}
-            <button class="script-player-open-btn" data-action="openScriptPresentation"
-              data-idx="${index}" title="Open ${escapeHtml(playLabel)} in swipe view"
-              aria-label="Open ${escapeHtml(playLabel)} in swipe view">
-              Open Rules
-            </button>
-          </div>
-        </div>
-        <div class="script-player-card-call">${fullCall}</div>
-        ${metaItems.length
-        ? `<div class="script-player-card-meta">${metaItems
-          .map((item) => `<span class="script-player-card-chip">${escapeHtml(item)}</span>`)
-          .join("")}</div>`
-        : ""
-      }
-        ${focusText
-        ? `<div class="script-player-card-note">
-                <strong>Focus</strong>
-                <span>${escapeHtml(focusText)}</span>
-              </div>`
-        : ""
-      }
-        ${signalAvailability}
-      </article>
-      ${showPrintPreview ? renderScriptPrintPreviewRow(play, playNumber, fullCall, playerSummary, reps) : ""}
-    `;
-  }
 
   return `
     <div class="${itemClasses}" draggable="true" data-drag="scriptStart" data-idx="${index}" role="group" aria-label="Draggable play ${playNumber}: ${escapeHtml(playLabel)}">
@@ -1466,10 +1475,6 @@ function wireScriptLongPressMenus(container) {
 }
 
 const _scheduleRenderScript = createRAFRenderer(renderScript);
-
-function scheduleRenderScript() {
-  _scheduleRenderScript();
-}
 
 function requestRenderScript() {
   _scheduleRenderScript();

@@ -236,3 +236,28 @@ test("The editor creates a separate related copy and deletes only that confirmed
   await expect(row(page, second)).toBeVisible();
   expect(await page.evaluate(async (id) => (await storageManager.getPlaybook()).find((play) => play.id === id)?.sameAsIds, second.id)).toBeUndefined();
 });
+
+test("Closing before fullscreen entry finishes returns focus to Playbook", async ({ page }) => {
+  const present = page.getByRole("button", { name: "Present selected play", exact: true });
+  await present.focus();
+  const result = await page.evaluate(async () => {
+    const overlay = document.getElementById("playPresentationOverlay");
+    let active = null;
+    let finishEntry;
+    Object.defineProperty(document, "fullscreenElement", { get: () => active });
+    overlay.requestFullscreen = () => new Promise((resolve) => {
+      finishEntry = () => { active = overlay; resolve(); };
+    });
+    document.exitFullscreen = async () => { active = null; };
+    openSelectedPlaybookPresentation();
+    const closed = new Promise((resolve) => {
+      document.addEventListener("play-presentation-closed", (event) => resolve(event.detail.fullscreenExit), { once: true });
+    });
+    closePlayPresentation();
+    finishEntry();
+    await closed;
+    return document.fullscreenElement === null;
+  });
+  expect(result).toBe(true);
+  await expect(present).toBeFocused();
+});

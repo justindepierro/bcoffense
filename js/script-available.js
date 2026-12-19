@@ -307,12 +307,6 @@ function normalizeScriptSearchText(value) {
     .trim();
 }
 
-function devowelScriptSearchText(value) {
-  return normalizeScriptSearchText(value)
-    .replace(/[aeiou]/g, "")
-    .replace(/\s+/g, "");
-}
-
 // WeakMap cache for haystack objects — keyed by play object reference.
 // Stores { hash, result } where hash is a quick content fingerprint so
 // in-place edits (same object, changed fields) are detected and refreshed.
@@ -486,10 +480,6 @@ function scoreScriptPlaySearchQuery(play, query) {
 
 function scoreScriptPlaySearch(play, search) {
   return scoreScriptPlaySearchQuery(play, parseScriptSearchQuery(search));
-}
-
-function playMatchesScriptSearch(play, search) {
-  return scoreScriptPlaySearch(play, search) !== null;
 }
 
 function availPagePrev() {

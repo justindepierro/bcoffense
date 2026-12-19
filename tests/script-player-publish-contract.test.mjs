@@ -208,7 +208,7 @@ assert.match(
 );
 assert.match(
   playbookRender,
-  /const playerCardCall = isStudyPortal && typeof getFullCall === "function"[\s\S]*?getFullCall\(play, \{ showEmoji: false, showLineCall: false \}\)[\s\S]*?pb-card-play--study/,
+  /function _renderPlaybookCard\(item, view\)[\s\S]*?const cardTitleCall = typeof getFullCall === "function"[\s\S]*?getFullCall\(play, \{ showEmoji: false, showLineCall: false \}\)[\s\S]*?pb-card-play--study/,
   "player Playbook cards preserve the full call—including tags and motion—before opening Swipe View",
 );
 assert.match(

@@ -856,10 +856,6 @@ function _gpRenderBox(box, board, renderCtx) {
   const accent = GP_BOX_ACCENTS[box.id] || "";
   const note = (board.notes && board.notes[box.id]) || "";
   const sortMode = (board.sort && board.sort[box.id]) || "manual";
-  const rawIndexByPlay = new Map();
-  list.forEach((play, idx) => rawIndexByPlay.set(play, idx));
-  const displayList = _gpSortedBoxList(visibleList, sortMode);
-
   // Per-box variety (unique formations + personnel)
   const uniqForms = new Set();
   const uniqPers = new Set();
@@ -923,7 +919,86 @@ function _gpRenderBox(box, board, renderCtx) {
   }
 
   const accentStyle = accent ? `style="--gp-box-accent:${accent}"` : "";
-  const holdingAutoBtn = isHolding && list.length > 0
+  const countTitle = boxFilterActive
+    ? `${visibleList.length} visible of ${list.length} total plays`
+    : `${list.length} play${list.length === 1 ? "" : "s"}`;
+  const countText = boxFilterActive
+    ? `${visibleList.length}/${list.length}`
+    : `${list.length}${target > 0 ? `/${target}` : ""}`;
+  const filterNote = boxFilterActive && list.length > 0
+    ? `<div class="gp-box-filter-note">${visibleList.length} of ${list.length} shown by filters</div>`
+    : "";
+  const boxTitleId = `gpBoxTitle-${encodeURIComponent(box.id)}`;
+
+  const headerHtml = `
+    <div class="gp-box-header">
+      <button type="button" class="gp-box-title" id="${escapeAttr(boxTitleId)}" data-action="toggleGamePlanBoxCollapse" data-arg="${escapeAttr(box.id)}" aria-expanded="${!collapsed}" aria-label="${escapeAttr(`${box.label}, ${countTitle}`)}">
+        <span class="gp-box-chevron" aria-hidden="true">${collapsed ? "▶" : "▼"}</span>
+        <span>${escapeHtml(box.label)}</span>
+        <span class="gp-box-count" title="${escapeHtml(countTitle)}">${countText}</span>
+        ${varietyHtml}
+      </button>
+      ${_gpRenderBoxActions(box, board, {
+        isHolding, isCustom, playCount: list.length, sortMode, target, note,
+      })}
+    </div>
+    ${progressHtml}
+    ${hashHtml}
+    ${visionWarnHtml}
+    ${filterNote}
+    ${note ? `<div class="gp-box-note" title="Edit note"
+      data-action="editGamePlanBoxNote" data-arg="${escapeHtml(box.id)}">${escapeHtml(note)}</div>` : ""}`;
+
+  const bodyHtml = collapsed ? "" : _gpRenderBoxBody(box, list, visibleList, {
+    sortMode, boxFilterActive, isHolding, renderCtx,
+  });
+
+  // Spotlight: highlight boxes that contain at least one matching play; dim others.
+  const spot = _gpFilters.spotlight;
+  let spotlightClass = "";
+  if (spot) {
+    const hasMatch = list.some((p) => _gpPlayMatchesSpotlight(p));
+    spotlightClass = hasMatch ? " gp-box-spotlight" : " gp-box-dim";
+    // Holding never gets dimmed — it's the staging area, always relevant.
+    if (isHolding && !hasMatch) spotlightClass = "";
+  }
+
+  return `
+    <div class="gp-box${isHolding ? " gp-box-holding" : ""}${collapsed ? " is-collapsed" : ""}${spotlightClass}"
+         ${accentStyle}
+         data-box-id="${escapeHtml(box.id)}">
+      ${headerHtml}
+      ${bodyHtml}
+    </div>`;
+}
+
+// Collapsed buckets need neither sorting nor drag-and-drop indexes.
+function _gpRenderBoxBody(box, list, visibleList, { sortMode, boxFilterActive, isHolding, renderCtx }) {
+  const rawIndexByPlay = new Map();
+  list.forEach((play, idx) => rawIndexByPlay.set(play, idx));
+  const displayList = _gpSortedBoxList(visibleList, sortMode);
+
+  return `
+      <div class="gp-box-body" data-box-drop="${escapeHtml(box.id)}">
+        ${displayList.length === 0
+      ? `<div class="gp-box-empty">${boxFilterActive && list.length > 0
+        ? "No plays in this bucket match the current filters."
+        : isHolding
+          ? "Untyped tagged plays land here. Drag them out to any box, or choose Auto-route."
+          : "Drop plays here, or choose Add Play."}</div>`
+      : displayList.map((p, idx) => _gpRenderBoxPlay(
+        box.id,
+        p,
+        idx,
+        sortMode === "manual",
+        rawIndexByPlay.get(p),
+        renderCtx,
+      )).join("")}
+      </div>`;
+}
+
+function _gpRenderBoxActions(box, board, { isHolding, isCustom, playCount, sortMode, target, note }) {
+  const holdingAutoBtn = isHolding && playCount > 0
     ? `<button class="btn btn-sm" title="Route plays by box rules, then by play type"
         data-action="autoRouteHoldingBox">${communicationIcon("arrow-forward-up")} Auto-route</button>`
     : "";
@@ -947,11 +1022,11 @@ function _gpRenderBox(box, board, renderCtx) {
           data-action="addPlayToGamePlanBox" data-arg="${escapeHtml(box.id)}">${communicationIcon("plus")} Add Play</button>`;
   const suggestAction = `<button class="btn btn-sm" title="Smart fill — pick from plays that match this box's intent"
           data-action="gpSuggestFillBox" data-arg="${escapeHtml(box.id)}">${communicationIcon("bulb")} Suggest</button>`;
-  const callSheetAction = !isHolding && list.length > 0
+  const callSheetAction = !isHolding && playCount > 0
     ? `<button class="btn btn-sm btn-secondary" title="Push only this box's plays — fans out to all matching call sheet categories"
           data-action="pushGamePlanBoxToCallSheet" data-arg="${escapeHtml(box.id)}">${communicationIcon("arrow-right")} To Call Sheet</button>`
     : "";
-  const periodAction = !isHolding && list.length > 0
+  const periodAction = !isHolding && playCount > 0
     ? `<button class="btn btn-sm btn-secondary" title="Add only this box's plays to a script period"
           data-action="loadGamePlanBoxIntoScript" data-arg="${escapeHtml(box.id)}">${communicationIcon("clipboard-list")} To Period</button>`
     : "";
@@ -984,6 +1059,19 @@ function _gpRenderBox(box, board, renderCtx) {
     : "";
   const clearAction = `<button class="btn btn-sm" title="Clear plays in this box"
           data-action="clearGamePlanBox" data-arg="${escapeHtml(box.id)}">${communicationIcon("eraser")}<span class="gp-box-more-label"> Clear plays</span></button>`;
+  const moreActions = `
+        ${suggestAction}
+        ${sortDropdown}
+        ${holdingAutoBtn}
+        ${callSheetAction}
+        ${periodAction}
+        ${matchingAction}
+        ${targetAction}
+        ${noteAction}
+        ${infoAction}
+        ${reorderActions}
+        ${deleteAction}
+        ${clearAction}`;
   const boxMoreOpen = _gpOpenBoxMoreId === box.id;
   const boxMoreMenuId = _gpBoxMoreMenuId(box.id);
   const compactHeaderActions = `
@@ -997,100 +1085,15 @@ function _gpRenderBox(box, board, renderCtx) {
         </div>
           <div class="gp-box-more-menu" id="${escapeHtml(boxMoreMenuId)}" role="group"
             aria-label="More actions for ${escapeHtml(box.label)}"${boxMoreOpen ? "" : " hidden"}>
-          ${boxMoreOpen ? `
-            ${suggestAction}
-            ${sortDropdown}
-            ${holdingAutoBtn}
-            ${callSheetAction}
-            ${periodAction}
-            ${matchingAction}
-            ${targetAction}
-            ${noteAction}
-            ${infoAction}
-            ${reorderActions}
-            ${deleteAction}
-            ${clearAction}
-          ` : ""}
+          ${boxMoreOpen ? moreActions : ""}
           </div>
       </div>`;
-  const countTitle = boxFilterActive
-    ? `${visibleList.length} visible of ${list.length} total plays`
-    : `${list.length} play${list.length === 1 ? "" : "s"}`;
-  const countText = boxFilterActive
-    ? `${visibleList.length}/${list.length}`
-    : `${list.length}${target > 0 ? `/${target}` : ""}`;
-  const filterNote = boxFilterActive && list.length > 0
-    ? `<div class="gp-box-filter-note">${visibleList.length} of ${list.length} shown by filters</div>`
-    : "";
-  const boxTitleId = `gpBoxTitle-${encodeURIComponent(box.id)}`;
-
-  const headerHtml = `
-    <div class="gp-box-header">
-      <button type="button" class="gp-box-title" id="${escapeAttr(boxTitleId)}" data-action="toggleGamePlanBoxCollapse" data-arg="${escapeAttr(box.id)}" aria-expanded="${!collapsed}" aria-label="${escapeAttr(`${box.label}, ${countTitle}`)}">
-        <span class="gp-box-chevron" aria-hidden="true">${collapsed ? "▶" : "▼"}</span>
-        <span>${escapeHtml(box.label)}</span>
-        <span class="gp-box-count" title="${escapeHtml(countTitle)}">${countText}</span>
-        ${varietyHtml}
-      </button>
+  return `
       <div class="gp-box-actions" data-stop-toggle="1">
         ${addPlayAction}
-        ${suggestAction}
-        ${sortDropdown}
-        ${holdingAutoBtn}
-        ${callSheetAction}
-        ${periodAction}
-        ${matchingAction}
-        ${targetAction}
-        ${noteAction}
-        ${infoAction}
-        ${reorderActions}
-        ${deleteAction}
-        ${clearAction}
+        ${moreActions}
       </div>
-      ${compactHeaderActions}
-    </div>
-    ${progressHtml}
-    ${hashHtml}
-    ${visionWarnHtml}
-    ${filterNote}
-    ${note ? `<div class="gp-box-note" title="Edit note"
-      data-action="editGamePlanBoxNote" data-arg="${escapeHtml(box.id)}">${escapeHtml(note)}</div>` : ""}`;
-
-  const bodyHtml = collapsed ? "" : `
-      <div class="gp-box-body" data-box-drop="${escapeHtml(box.id)}">
-        ${displayList.length === 0
-      ? `<div class="gp-box-empty">${boxFilterActive && list.length > 0
-        ? "No plays in this bucket match the current filters."
-        : isHolding
-          ? "Untyped tagged plays land here. Drag them out to any box, or choose Auto-route."
-          : "Drop plays here, or choose Add Play."}</div>`
-      : displayList.map((p, idx) => _gpRenderBoxPlay(
-        box.id,
-        p,
-        idx,
-        sortMode === "manual",
-        rawIndexByPlay.get(p),
-        renderCtx,
-      )).join("")}
-      </div>`;
-
-  // Spotlight: highlight boxes that contain at least one matching play; dim others.
-  const spot = _gpFilters.spotlight;
-  let spotlightClass = "";
-  if (spot) {
-    const hasMatch = list.some((p) => _gpPlayMatchesSpotlight(p));
-    spotlightClass = hasMatch ? " gp-box-spotlight" : " gp-box-dim";
-    // Holding never gets dimmed — it's the staging area, always relevant.
-    if (isHolding && !hasMatch) spotlightClass = "";
-  }
-
-  return `
-    <div class="gp-box${isHolding ? " gp-box-holding" : ""}${collapsed ? " is-collapsed" : ""}${spotlightClass}"
-         ${accentStyle}
-         data-box-id="${escapeHtml(box.id)}">
-      ${headerHtml}
-      ${bodyHtml}
-    </div>`;
+      ${compactHeaderActions}`;
 }
 
 function _gpBoxDisplayPlay(play, sourcePlay) {

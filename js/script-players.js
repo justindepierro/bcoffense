@@ -94,36 +94,8 @@ function getScriptPlayerStatusLabel(play) {
   return labels.join(" + ");
 }
 
-function buildScriptPlayerSummaryCard(play, index, playLabel, playerSummary) {
-  const hasOverrides = hasScriptPlayerOverrides(play);
-  const statusLabel = getScriptPlayerStatusLabel(play);
-  const summaryText = playerSummary || "No assignments set";
-
-  return `
-    <div class="script-player-summary-card">
-      <div class="script-player-summary-head">
-        <div class="script-player-summary-meta">
-          <span class="script-player-summary-title">Lineup</span>
-          ${statusLabel ? `<span class="script-player-summary-status">${escapeHtml(statusLabel)}</span>` : ""}
-        </div>
-        <div class="script-player-summary-actions">
-          ${hasOverrides ? `<button type="button" class="script-player-reset-btn" data-action="resetScriptPlayerOverrides" data-idx="${index}" aria-label="Reset player overrides for ${escapeHtml(playLabel)}">Reset</button>` : ""}
-        </div>
-      </div>
-      <div class="script-player-summary-body">${escapeHtml(summaryText)}</div>
-    </div>
-  `;
-}
-
 function hasScriptPlayerOverrides(play) {
   return Boolean(getPlaySubPackageId(play)) || hasScriptManualPlayerOverrides(play);
-}
-
-function isScriptPlayerSlotPromoted(play, slotKey) {
-  if (!slotKey) return false;
-  const baseAssignments = getBasePlayerAssignments(play);
-  const currentAssignments = getScriptPlayerAssignments(play);
-  return (currentAssignments[slotKey] || "") !== (baseAssignments[slotKey] || "");
 }
 
 function updateScriptPlayerAssignment(index, slotKey, playerId) {

@@ -210,6 +210,7 @@ let playPresentationSwipeStart = null;
 let playPresentationViewportSyncFrame = 0;
 let playPresentationViewportKey = "";
 let playPresentationRotateHintDismissed = false;
+let playPresentationFullscreenPending = null;
 let playPresentationWasNativeFullscreen = false;
 let playPresentationFullscreenExitRequested = false;
 let playPresentationAutoAdvanceTimer = 0;
@@ -2099,17 +2100,7 @@ function openPlayPresentation(items, startIndex, source, options = {}) {
     overlay.requestFullscreen &&
     !document.fullscreenElement
   ) {
-    try {
-      Promise.resolve(overlay.requestFullscreen({ navigationUI: "hide" }))
-        .then(() => {
-          syncPlayPresentationMobileLandscape();
-          ensurePlayPresentationOverlayDisplayed(overlay, "fullscreen");
-          return null;
-        })
-        .catch(() => { });
-    } catch (_err) {
-      // Full Screen is best-effort and may require a direct user gesture.
-    }
+    requestPlayPresentationFullscreen(overlay, false);
   }
   const openTracePayload = {
     action:
@@ -2161,8 +2152,15 @@ function closePlayPresentation(opts = {}) {
   if (typeof closeLayer === "function") {
     closeLayer("play-presentation", { returnFocus: false });
   }
-  const fullscreenExit = document.fullscreenElement === overlay && document.exitFullscreen
+  // A quick close can beat native fullscreen entry. Wait for it before
+  // restoring keyboard focus, without exiting a newly reopened presenter.
+  const exitIfActive = () => document.fullscreenElement === overlay && document.exitFullscreen
     ? document.exitFullscreen().catch(() => {}) : null;
+  const fullscreenExit = playPresentationFullscreenPending
+    ? playPresentationFullscreenPending.then(() => {
+        if (!overlay.classList.contains("is-open")) return exitIfActive();
+      })
+    : exitIfActive();
   setPlayPresentationOverlayOpen(overlay, false);
   document.body.classList.remove("play-presentation-open");
   if (typeof queueMobileShellMeasuredSync === "function") {
@@ -3611,20 +3609,28 @@ function enterPlayPresentationFullscreen() {
     notifyPlayPresentationFullscreenFallback();
     return;
   }
+  requestPlayPresentationFullscreen(overlay, true);
+}
+
+function requestPlayPresentationFullscreen(overlay, showFallback) {
+  if (playPresentationFullscreenPending) return;
+  const onFailure = () => {
+    if (!showFallback || !overlay.classList.contains("is-open")) return;
+    notifyPlayPresentationFullscreenFallback();
+    updatePlayPresentationFullscreenButton();
+  };
   try {
-    Promise.resolve(overlay.requestFullscreen({ navigationUI: "hide" }))
+    playPresentationFullscreenPending = Promise.resolve(overlay.requestFullscreen({ navigationUI: "hide" }))
       .then(() => {
+        if (!overlay.classList.contains("is-open")) return;
         syncPlayPresentationMobileLandscape();
         ensurePlayPresentationOverlayDisplayed(overlay, "fullscreen");
         updatePlayPresentationFullscreenButton();
-        return null;
       })
-      .catch(() => {
-        notifyPlayPresentationFullscreenFallback();
-        updatePlayPresentationFullscreenButton();
-      });
+      .catch(onFailure)
+      .finally(() => { playPresentationFullscreenPending = null; });
   } catch (_err) {
-    notifyPlayPresentationFullscreenFallback();
+    onFailure();
   }
 }
 

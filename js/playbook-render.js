@@ -276,7 +276,7 @@ function renderPlaybook() {
       const remoteImageSig = hasCloudDiagram && !blockedStatus ? mediaId : "";
       const hasPlayerDiagram = Boolean(localDisplaySig || remoteImageSig);
       const playerDiagramState = blockedStatus || (hasPlayerDiagram ? "ready" : "missing");
-      return {
+      const item = {
         play,
         idx: start + localIdx,
         tagSig,
@@ -300,7 +300,7 @@ function renderPlaybook() {
           typeof getSignalCountForPlay === "function"
             ? getSignalCountForPlay(play)
             : 0,
-        usage: usageIndex ? usageIndex.get(play) : null,
+        usagePills: _renderPlayUsagePills(usageIndex?.get(play), usageIndex?.weekLabel),
         playerHidden:
           typeof isPlayHiddenFromPlayers === "function"
             ? isPlayHiddenFromPlayers(play)
@@ -313,6 +313,19 @@ function renderPlaybook() {
           ? renderPlayRelationBadge(_relationSummaries, play, start + localIdx)
           : "",
       };
+      // Table and card share one set of flags and media controls per play.
+      const jvBadge = matchesJv(play, gpSig)
+        ? '<span class="pb-jv-badge" title="Marked JV in Game Plan">JV</span>'
+        : "";
+      const wbFlagBadge = wbFlagged.has(gpSig)
+        ? `<span class="pb-wbflag-badge" role="img" aria-label="Marked for wristband in Game Plan" title="Marked for wristband in Game Plan">${communicationIcon("device-watch")}</span>`
+        : "";
+      item.statusBadges = jvBadge + wbFlagBadge + _renderPlaybookMediaBadges(item);
+      item.stateClasses = (onWristband ? " on-wristband" : "") +
+        (item.gpActive ? " in-gameplan" : "") +
+        (item.playerHidden ? " is-hidden-from-players" : "");
+      item.typeSlug = (play.type || "").toLowerCase().replace(/\s+/g, "-").replace(/[^a-z-]/g, "");
+      return item;
     });
     // Distinguish an empty team release from a search with no matches.
     const playerVisiblePlays = isStudyPortal && typeof isPlayHiddenFromPlayers === "function"
@@ -343,87 +356,12 @@ function renderPlaybook() {
         ? buildPlaysMatchLookup(_tdScoutRecs.map((r) => r.play))
         : null;
 
-    tbody.innerHTML = pageItems
-      .map((item) => {
-        const { play, idx, gpSig, onWristband, gpActive } = item;
-        const wbClass = onWristband ? " on-wristband" : "";
-        const gpClass = gpActive ? " in-gameplan" : "";
-        const hiddenClass = item.playerHidden ? " is-hidden-from-players" : "";
-        const isJvFlagged = matchesJv(play, gpSig);
-        const isWbFlagged = wbFlagged.has(gpSig);
-        const jvBadge = isJvFlagged
-          ? '<span class="pb-jv-badge" title="Marked JV in Game Plan">JV</span>'
-          : "";
-        const wbFlagBadge = isWbFlagged
-          ? `<span class="pb-wbflag-badge" role="img" aria-label="Marked for wristband in Game Plan" title="Marked for wristband in Game Plan">${communicationIcon("device-watch")}</span>`
-          : "";
-        const wbIndicator = onWristband
-          ? `<span class="wb-indicator" role="img" aria-label="On wristband" title="On wristband">${communicationIcon("device-watch")}</span>`
-          : "";
-        const playerHiddenBadge = item.playerHidden
-          ? '<span class="pb-player-hidden-badge" title="Hidden from player playbook">Hidden</span>'
-          : "";
-
-        const gpToggle = activeOpponent
-          ? `<button type="button" class="gp-toggle-btn${gpActive ? " gp-active" : ""}" data-action="togglePlaybookGamePlan" data-idx="${idx}" data-arg="${idx}" title="${gpActive ? "Remove from" : "Add to"} game plan" aria-label="${gpActive ? "Remove from" : "Add to"} game plan">${communicationIcon("target")}</button>`
-          : "";
-        const rowTitle = isReadOnlyViewer
-          ? "Click to select and use Present to study this play"
-          : "Click to select, double-click to edit";
-        const editButton = isReadOnlyViewer
-          ? ""
-          : `<button type="button" class="pb-edit-btn" data-action="openPlayEditor" data-idx="${idx}" data-arg="${idx}" title="Edit this play" aria-label="Edit ${escapeHtml(play.play)}">${communicationIcon("pencil")}</button>`;
-        const playerVisibilityButton = canTogglePlayerVisibility
-          ? `<button type="button" class="pb-player-visibility-btn${item.playerHidden ? " is-hidden" : ""}" data-action="togglePlayPlayerVisibility" data-idx="${idx}" data-arg="${idx}" title="${item.playerHidden ? "Show this play to players" : "Hide this play from players"}" aria-label="${item.playerHidden ? "Show" : "Hide"} ${escapeHtml(play.play || "this play")} ${item.playerHidden ? "in" : "from"} the player playbook">${communicationIcon(item.playerHidden ? "eye-off" : "eye")}</button>`
-          : "";
-        const readinessButton = item.readinessSummary
-          ? `<button type="button" class="pb-readiness-btn" data-action="showPlayReadinessPlaybookHistory" data-arg="${idx}" title="Open readiness for this play" aria-label="Open readiness for ${escapeHtml(play.play || "this play")}">${communicationIcon("activity")} Readiness</button>`
-          : "";
-        const shareButton = _renderPlaybookShareButton(play, { compact: true });
-        const playLabel = escapeHtml(getPlayPresentationPlayLabel(play));
-        const askCoachButton = typeof askCoachAboutPlay === "function"
-          ? `<button type="button" class="pb-ask-coach-btn" data-action="askCoachAboutPlay" data-arg="${idx}" title="Ask a question about this play" aria-label="Ask a question about ${playLabel}">${communicationIcon("help-circle")}</button>`
-          : "";
-
-        return `
-            <tr class="${wbClass}${gpClass}${hiddenClass}" data-action="selectPlaybookRow" data-idx="${idx}" data-arg="${idx}"
-                title="${rowTitle}">
-                <td class="col-gameplan">${gpToggle}</td>
-                <td class="col-install">${item.installBadge}</td>
-                <td class="col-type col-type--${(play.type || '').toLowerCase().replace(/\s+/g, '-').replace(/[^a-z-]/g, '')}">${wbIndicator}${jvBadge}${wbFlagBadge}${_renderPlaybookMediaBadges(item)}${playerHiddenBadge}<span class="play-type-chip">${highlight(play.type)}</span></td>
-                ${renderOptionalCell("personnel", play.personnel)}
-                <td class="col-formation">${highlight(play.formation)}</td>
-                <td class="col-tags">${highlight([play.formTag1, play.formTag2].filter(Boolean).join(", ") || "-")}</td>
-                ${renderOptionalCell("under", play.under)}
-                <td class="col-back">${highlight(play.back || "-")}</td>
-                ${renderOptionalCell("shift", play.shift)}
-                <td class="col-motion">${highlight(play.motion || "-")}</td>
-                <td class="col-protection">${highlight(play.protection || "-")}</td>
-                ${renderOptionalCell("lineCall", play.lineCall)}
-                <td class="col-play play-cell" data-action="copyPlayName" data-play="${escapeHtml(play.play)}">
-                  <strong>${highlight(play.play)}</strong> ${highlight([play.playTag1, play.playTag2].filter(Boolean).join(" "))}${item.relationBadge}${item.picturePill}${_renderPlayUsagePills(item.usage, usageIndex?.weekLabel)}${_renderWorkflowChips(play, idx, _wfScriptLookup, _wfScoutLookup)}${item.readinessBadge}
-                  ${item.groupChips}
-                  <span class="pb-row-actions" role="group" aria-label="Actions for ${playLabel}">
-                    <button type="button" class="pb-present-btn" data-action="openPlaybookPresentation" data-idx="${idx}" data-arg="${idx}" title="Present this play" aria-label="Present ${playLabel}">${communicationIcon("player-play")}</button>
-                    ${editButton}${playerVisibilityButton}${readinessButton}
-                    <button type="button" class="pb-add-week-btn" data-action="addPlayToWeek" data-arg="${idx}" title="Add to week — Game Plan, Script, Wristband, or Call Sheet" aria-label="Add ${playLabel} to week">${communicationIcon("plus")}</button>
-                    ${shareButton}${askCoachButton}
-                  </span>
-                </td>
-                <td class="col-basePlay">${escapeHtml(play.basePlay || "-")}</td>
-                ${renderOptionalCell("oneWord", play.oneWord)}
-                ${renderOptionalCell("keyPlayers", getPlaybookKeyPlayerSummary(play))}
-                ${renderOptionalCell("preferredSituation", play.preferredSituation)}
-                ${renderOptionalCell("preferredDown", play.preferredDown)}
-                ${renderOptionalCell("preferredDistance", play.preferredDistance)}
-                ${renderOptionalCell("preferredHash", play.preferredHash)}
-                ${renderOptionalCell("preferredFieldPosition", play.preferredFieldPosition)}
-                <td class="col-tempo">${escapeHtml(play.tempo || "-")}</td>
-                ${renderOptionalCell("notes", play.notes)}
-            </tr>
-        `;
-      })
-      .join("");
+    const view = {
+      isStudyPortal, isReadOnlyViewer, canTogglePlayerVisibility, activeOpponent,
+      highlight, renderOptionalCell, presentTitle, titleTag,
+      scriptLookup: _wfScriptLookup, scoutLookup: _wfScoutLookup,
+    };
+    tbody.innerHTML = pageItems.map((item) => _renderPlaybookTableRow(item, view)).join("");
 
     let cardsEl = document.getElementById("pbCards");
     if (!cardsEl) {
@@ -435,111 +373,7 @@ function renderPlaybook() {
     }
     _pbThumbObserver?.disconnect();
     _pbThumbObserver = null;
-    cardsEl.innerHTML = pageItems
-      .map((item) => {
-        const { play, idx, gpSig, onWristband, imageSig } = item;
-        const wbClass = onWristband ? " on-wristband" : "";
-        const gpCardActive = item.gpActive;
-        const gpClass = gpCardActive ? " in-gameplan" : "";
-        const hiddenClass = item.playerHidden ? " is-hidden-from-players" : "";
-        const cardJv = matchesJv(play, gpSig)
-          ? '<span class="pb-jv-badge" title="Marked JV in Game Plan">JV</span>'
-          : "";
-        const cardWbFlag = wbFlagged.has(gpSig)
-          ? `<span class="pb-wbflag-badge" role="img" aria-label="Marked for wristband in Game Plan" title="Marked for wristband in Game Plan">${communicationIcon("device-watch")}</span>`
-          : "";
-        const hasCoachNotes = String(play.playerNotes || "").trim();
-        const studyBadges = [
-          item.playerHidden && !isStudyPortal
-            ? '<span class="pb-card-study-badge pb-card-study-badge--hidden">Hidden from players</span>'
-            : "",
-          imageSig
-            ? '<span class="pb-card-study-badge pb-card-study-badge--diagram" data-pb-diagram-badge data-pb-diagram-state="ready">Diagram</span>'
-            : `<span class="pb-card-study-badge ${item.playerDiagramState === "unavailable" ? "pb-card-study-badge--unavailable" : "pb-card-study-badge--empty"}" data-pb-diagram-badge data-pb-diagram-state="${escapeAttr(item.playerDiagramState)}">${escapeHtml(_playerPlaybookDiagramStatusCopy(item.playerDiagramState).badge)}</span>`,
-          item.hasClips ? '<span class="pb-card-study-badge pb-card-study-badge--film">Film</span>' : "",
-          item.signalCount ? '<span class="pb-card-study-badge pb-card-study-badge--signals">Signals</span>' : "",
-          hasCoachNotes ? '<span class="pb-card-study-badge pb-card-study-badge--notes">Coach note</span>' : "",
-        ].filter(Boolean).join("");
-        const gpCardToggle = activeOpponent && !isStudyPortal
-          ? `<button type="button" class="gp-toggle-btn gp-card-btn${gpCardActive ? " gp-active" : ""}" data-action="togglePlaybookGamePlan" data-idx="${idx}" data-arg="${idx}" title="${gpCardActive ? "Remove from" : "Add to"} game plan" aria-label="${gpCardActive ? "Remove from" : "Add to"} game plan">${communicationIcon("target")}</button>`
-          : "";
-        const cardEditButton = isReadOnlyViewer
-          ? ""
-          : `<button type="button" class="pb-card-action pb-card-action--edit" data-action="openPlayEditor" data-idx="${idx}" data-arg="${idx}" title="Edit this play" aria-label="Edit ${escapeHtml(play.play)}">${communicationIcon("pencil")} Edit</button>`;
-        const cardReadinessButton = item.readinessCardBadge
-          ? `<button type="button" class="pb-card-action" data-action="showPlayReadinessPlaybookHistory" data-arg="${idx}" title="Open readiness for this play">${communicationIcon("activity")} Readiness</button>`
-          : "";
-        const cardPlayerVisibilityButton = canTogglePlayerVisibility
-          ? `<button type="button" class="pb-card-action pb-card-action--visibility${item.playerHidden ? " is-hidden" : ""}" data-action="togglePlayPlayerVisibility" data-idx="${idx}" data-arg="${idx}" title="${item.playerHidden ? "Show this play to players" : "Hide this play from players"}" aria-label="${item.playerHidden ? "Show" : "Hide"} ${escapeHtml(play.play || "this play")} ${item.playerHidden ? "in" : "from"} the player playbook">${communicationIcon(item.playerHidden ? "eye-off" : "eye")} ${item.playerHidden ? "Hidden" : "Players"}</button>`
-          : "";
-        const staffCardActions = isStudyPortal
-          ? ""
-          : `<div class="pb-card-actions pb-card-actions--staff" aria-label="Coach play actions">
-              <button type="button" class="pb-card-action pb-card-action--study" data-action="openPlaybookPresentation" data-arg="${idx}" title="Present this play" aria-label="Present ${escapeHtml(getPlayPresentationPlayLabel(play))}">${communicationIcon("player-play")} Present</button>
-              ${cardReadinessButton}
-              ${cardPlayerVisibilityButton}
-              <button type="button" class="pb-card-action" data-action="addPlayToWeek" data-arg="${idx}" title="Add to week — Game Plan, Script, Wristband, or Call Sheet" aria-label="Add ${escapeHtml(play.play)} to week">${communicationIcon("plus")} Add Week</button>
-              ${_renderPlaybookShareButton(play)}
-              ${cardEditButton}
-            </div>`;
-        const pills = [play.type, play.back, play.motion, play.tempo]
-          .filter(Boolean)
-          .map((value) => `<span class="pb-card-pill">${escapeHtml(value)}</span>`)
-          .join("");
-        const playerCardMedia =
-          isStudyPortal ? _renderPlayerPlaybookCardMedia(item) : "";
-        const playerCardNote =
-          isStudyPortal ? _renderPlayerPlaybookCardNote(play) : "";
-        // Player cards are study surfaces, not compact coach-table rows. Use
-        // the complete call so formation tags, shifts, motions, protection,
-        // and call tags are visible before a player opens Swipe View.
-        const playerCardCall = isStudyPortal && typeof getFullCall === "function"
-          ? getFullCall(play, { showEmoji: false, showLineCall: false })
-          : "";
-        // Staff titles use the same full call so tags, shifts, and motions show on both surfaces.
-        const cardTitleCall = playerCardCall || (typeof getFullCall === "function"
-          ? getFullCall(play, { showEmoji: false, showLineCall: false })
-          : "");
-        const personnelEmoji = play.personnel && typeof getPersonnelEmoji === "function"
-          ? getPersonnelEmoji(play.personnel)
-          : "";
-        // Staff cards show type, back, motion, and tempo as pills, so no
-        // duplicate text line is needed for them.
-        const playerCardSub = isStudyPortal
-          ? [play.type, play.personnel, play.oneWord]
-            .filter(Boolean)
-            .map((value) => highlight(value))
-            .join(" · ")
-          : "";
-        // Same slug as the table's col-type class, so the card band uses the matching type colors.
-        const playTypeSlug = (play.type || "").toLowerCase().replace(/\s+/g, "-").replace(/[^a-z-]/g, "");
-        const playTypeAttr = playTypeSlug ? ` data-play-type="${playTypeSlug}"` : "";
-        const cardTitleText = (cardTitleCall || [play.formation, play.protection, play.play].filter(Boolean).join(" ")).replace(/<[^>]*>/g, "");
-        // Long calls step the title down one more size so they still fit the card band.
-        const cardTitleClass = cardTitleText.length > 28 ? " pb-card-play--long" : "";
-        const titleAttrs = presentTitle
-          ? ` type="button" data-action="openPlaybookPresentation" data-arg="${idx}" title="Present this play"`
-          : "";
-        return `
-          <div class="pb-card${wbClass}${gpClass}${hiddenClass}"${playTypeAttr} data-action="selectPlaybookRow" data-idx="${idx}" data-arg="${idx}"
-               tabindex="0" role="button" aria-pressed="false"
-               aria-label="${escapeHtml(play.formation)} ${escapeHtml(play.play)}">
-            <${titleTag}${titleAttrs} class="pb-card-play${isStudyPortal ? " pb-card-play--study" : ""}${cardTitleClass}">${personnelEmoji ? `<span class="pb-card-personnel" aria-hidden="true">${personnelEmoji}</span> ` : ""}${cardTitleCall || `${highlight(play.formation)} ${highlight(play.protection || "")} ${highlight(play.play)}`}</${titleTag}>
-            ${playerCardMedia}
-            <div class="pb-card-icons">${gpCardToggle}${item.installBadge}${item.relationBadge}${cardJv}${cardWbFlag}${_renderPlaybookMediaBadges(item)}${item.picturePill}</div>
-            ${isStudyPortal ? `<div class="pb-card-sub">${playerCardSub}</div>` : ""}
-            <div class="pb-card-study-row">${studyBadges}${isStudyPortal ? "" : `<div class="pb-card-pills">${pills}</div>`}</div>
-            ${item.groupChips}
-            ${playerCardNote}
-            ${_renderPlayUsagePills(item.usage, usageIndex?.weekLabel)}
-            ${!isStudyPortal ? item.readinessCardBadge : ""}
-            ${isStudyPortal ? `<div class="pb-card-pills">${pills}</div>` : ""}
-            ${staffCardActions}
-            ${_renderPlayerPlaybookCardActions(item)}
-          </div>
-        `;
-      })
-      .join("");
+    cardsEl.innerHTML = pageItems.map((item) => _renderPlaybookCard(item, view)).join("");
     if (isStudyPortal) {
       hydratePlayerPlaybookThumbnails(cardsEl);
     }
@@ -622,6 +456,165 @@ function renderPlaybook() {
       type: "error",
     });
   }
+}
+
+function _renderPlaybookTableRow(item, view) {
+  const { play, idx, onWristband, gpActive } = item;
+  const { activeOpponent, isReadOnlyViewer, canTogglePlayerVisibility,
+    highlight, renderOptionalCell, scriptLookup, scoutLookup } = view;
+  const wbIndicator = onWristband
+    ? `<span class="wb-indicator" role="img" aria-label="On wristband" title="On wristband">${communicationIcon("device-watch")}</span>`
+    : "";
+  const playerHiddenBadge = item.playerHidden
+    ? '<span class="pb-player-hidden-badge" title="Hidden from player playbook">Hidden</span>'
+    : "";
+
+  const gpToggle = activeOpponent
+    ? `<button type="button" class="gp-toggle-btn${gpActive ? " gp-active" : ""}" data-action="togglePlaybookGamePlan" data-idx="${idx}" data-arg="${idx}" title="${gpActive ? "Remove from" : "Add to"} game plan" aria-label="${gpActive ? "Remove from" : "Add to"} game plan">${communicationIcon("target")}</button>`
+    : "";
+  const rowTitle = isReadOnlyViewer
+    ? "Click to select and use Present to study this play"
+    : "Click to select, double-click to edit";
+  const editButton = isReadOnlyViewer
+    ? ""
+    : `<button type="button" class="pb-edit-btn" data-action="openPlayEditor" data-idx="${idx}" data-arg="${idx}" title="Edit this play" aria-label="Edit ${escapeHtml(play.play)}">${communicationIcon("pencil")}</button>`;
+  const playerVisibilityButton = canTogglePlayerVisibility
+    ? `<button type="button" class="pb-player-visibility-btn${item.playerHidden ? " is-hidden" : ""}" data-action="togglePlayPlayerVisibility" data-idx="${idx}" data-arg="${idx}" title="${item.playerHidden ? "Show this play to players" : "Hide this play from players"}" aria-label="${item.playerHidden ? "Show" : "Hide"} ${escapeHtml(play.play || "this play")} ${item.playerHidden ? "in" : "from"} the player playbook">${communicationIcon(item.playerHidden ? "eye-off" : "eye")}</button>`
+    : "";
+  const readinessButton = item.readinessSummary
+    ? `<button type="button" class="pb-readiness-btn" data-action="showPlayReadinessPlaybookHistory" data-arg="${idx}" title="Open readiness for this play" aria-label="Open readiness for ${escapeHtml(play.play || "this play")}">${communicationIcon("activity")} Readiness</button>`
+    : "";
+  const shareButton = _renderPlaybookShareButton(play, { compact: true });
+  const playLabel = escapeHtml(getPlayPresentationPlayLabel(play));
+  const askCoachButton = typeof askCoachAboutPlay === "function"
+    ? `<button type="button" class="pb-ask-coach-btn" data-action="askCoachAboutPlay" data-arg="${idx}" title="Ask a question about this play" aria-label="Ask a question about ${playLabel}">${communicationIcon("help-circle")}</button>`
+    : "";
+
+  return `
+      <tr class="${item.stateClasses}" data-action="selectPlaybookRow" data-idx="${idx}" data-arg="${idx}"
+          title="${rowTitle}">
+          <td class="col-gameplan">${gpToggle}</td>
+          <td class="col-install">${item.installBadge}</td>
+          <td class="col-type col-type--${item.typeSlug}">${wbIndicator}${item.statusBadges}${playerHiddenBadge}<span class="play-type-chip">${highlight(play.type)}</span></td>
+          ${renderOptionalCell("personnel", play.personnel)}
+          <td class="col-formation">${highlight(play.formation)}</td>
+          <td class="col-tags">${highlight([play.formTag1, play.formTag2].filter(Boolean).join(", ") || "-")}</td>
+          ${renderOptionalCell("under", play.under)}
+          <td class="col-back">${highlight(play.back || "-")}</td>
+          ${renderOptionalCell("shift", play.shift)}
+          <td class="col-motion">${highlight(play.motion || "-")}</td>
+          <td class="col-protection">${highlight(play.protection || "-")}</td>
+          ${renderOptionalCell("lineCall", play.lineCall)}
+          <td class="col-play play-cell" data-action="copyPlayName" data-play="${escapeHtml(play.play)}">
+            <strong>${highlight(play.play)}</strong> ${highlight([play.playTag1, play.playTag2].filter(Boolean).join(" "))}${item.relationBadge}${item.picturePill}${item.usagePills}${_renderWorkflowChips(play, idx, scriptLookup, scoutLookup)}${item.readinessBadge}
+            ${item.groupChips}
+            <span class="pb-row-actions" role="group" aria-label="Actions for ${playLabel}">
+              <button type="button" class="pb-present-btn" data-action="openPlaybookPresentation" data-idx="${idx}" data-arg="${idx}" title="Present this play" aria-label="Present ${playLabel}">${communicationIcon("player-play")}</button>
+              ${editButton}${playerVisibilityButton}${readinessButton}
+              <button type="button" class="pb-add-week-btn" data-action="addPlayToWeek" data-arg="${idx}" title="Add to week — Game Plan, Script, Wristband, or Call Sheet" aria-label="Add ${playLabel} to week">${communicationIcon("plus")}</button>
+              ${shareButton}${askCoachButton}
+            </span>
+          </td>
+          <td class="col-basePlay">${escapeHtml(play.basePlay || "-")}</td>
+          ${renderOptionalCell("oneWord", play.oneWord)}
+          ${renderOptionalCell("keyPlayers", getPlaybookKeyPlayerSummary(play))}
+          ${renderOptionalCell("preferredSituation", play.preferredSituation)}
+          ${renderOptionalCell("preferredDown", play.preferredDown)}
+          ${renderOptionalCell("preferredDistance", play.preferredDistance)}
+          ${renderOptionalCell("preferredHash", play.preferredHash)}
+          ${renderOptionalCell("preferredFieldPosition", play.preferredFieldPosition)}
+          <td class="col-tempo">${escapeHtml(play.tempo || "-")}</td>
+          ${renderOptionalCell("notes", play.notes)}
+      </tr>
+  `;
+}
+
+function _renderPlaybookCard(item, view) {
+  const { play, idx, imageSig } = item;
+  const { activeOpponent, isStudyPortal, isReadOnlyViewer, canTogglePlayerVisibility,
+    highlight, presentTitle, titleTag } = view;
+  const hasCoachNotes = String(play.playerNotes || "").trim();
+  const studyBadges = [
+    item.playerHidden && !isStudyPortal
+      ? '<span class="pb-card-study-badge pb-card-study-badge--hidden">Hidden from players</span>'
+      : "",
+    imageSig
+      ? '<span class="pb-card-study-badge pb-card-study-badge--diagram" data-pb-diagram-badge data-pb-diagram-state="ready">Diagram</span>'
+      : `<span class="pb-card-study-badge ${item.playerDiagramState === "unavailable" ? "pb-card-study-badge--unavailable" : "pb-card-study-badge--empty"}" data-pb-diagram-badge data-pb-diagram-state="${escapeAttr(item.playerDiagramState)}">${escapeHtml(_playerPlaybookDiagramStatusCopy(item.playerDiagramState).badge)}</span>`,
+    item.hasClips ? '<span class="pb-card-study-badge pb-card-study-badge--film">Film</span>' : "",
+    item.signalCount ? '<span class="pb-card-study-badge pb-card-study-badge--signals">Signals</span>' : "",
+    hasCoachNotes ? '<span class="pb-card-study-badge pb-card-study-badge--notes">Coach note</span>' : "",
+  ].filter(Boolean).join("");
+  const gpCardToggle = activeOpponent && !isStudyPortal
+    ? `<button type="button" class="gp-toggle-btn gp-card-btn${item.gpActive ? " gp-active" : ""}" data-action="togglePlaybookGamePlan" data-idx="${idx}" data-arg="${idx}" title="${item.gpActive ? "Remove from" : "Add to"} game plan" aria-label="${item.gpActive ? "Remove from" : "Add to"} game plan">${communicationIcon("target")}</button>`
+    : "";
+  const cardEditButton = isReadOnlyViewer
+    ? ""
+    : `<button type="button" class="pb-card-action pb-card-action--edit" data-action="openPlayEditor" data-idx="${idx}" data-arg="${idx}" title="Edit this play" aria-label="Edit ${escapeHtml(play.play)}">${communicationIcon("pencil")} Edit</button>`;
+  const cardReadinessButton = item.readinessCardBadge
+    ? `<button type="button" class="pb-card-action" data-action="showPlayReadinessPlaybookHistory" data-arg="${idx}" title="Open readiness for this play">${communicationIcon("activity")} Readiness</button>`
+    : "";
+  const cardPlayerVisibilityButton = canTogglePlayerVisibility
+    ? `<button type="button" class="pb-card-action pb-card-action--visibility${item.playerHidden ? " is-hidden" : ""}" data-action="togglePlayPlayerVisibility" data-idx="${idx}" data-arg="${idx}" title="${item.playerHidden ? "Show this play to players" : "Hide this play from players"}" aria-label="${item.playerHidden ? "Show" : "Hide"} ${escapeHtml(play.play || "this play")} ${item.playerHidden ? "in" : "from"} the player playbook">${communicationIcon(item.playerHidden ? "eye-off" : "eye")} ${item.playerHidden ? "Hidden" : "Players"}</button>`
+    : "";
+  const staffCardActions = isStudyPortal
+    ? ""
+    : `<div class="pb-card-actions pb-card-actions--staff" aria-label="Coach play actions">
+        <button type="button" class="pb-card-action pb-card-action--study" data-action="openPlaybookPresentation" data-arg="${idx}" title="Present this play" aria-label="Present ${escapeHtml(getPlayPresentationPlayLabel(play))}">${communicationIcon("player-play")} Present</button>
+        ${cardReadinessButton}
+        ${cardPlayerVisibilityButton}
+        <button type="button" class="pb-card-action" data-action="addPlayToWeek" data-arg="${idx}" title="Add to week — Game Plan, Script, Wristband, or Call Sheet" aria-label="Add ${escapeHtml(play.play)} to week">${communicationIcon("plus")} Add Week</button>
+        ${_renderPlaybookShareButton(play)}
+        ${cardEditButton}
+      </div>`;
+  const pills = [play.type, play.back, play.motion, play.tempo]
+    .filter(Boolean)
+    .map((value) => `<span class="pb-card-pill">${escapeHtml(value)}</span>`)
+    .join("");
+  const playerCardMedia =
+    isStudyPortal ? _renderPlayerPlaybookCardMedia(item) : "";
+  const playerCardNote =
+    isStudyPortal ? _renderPlayerPlaybookCardNote(play) : "";
+  // Both views show the complete call, including motion and tags.
+  const cardTitleCall = typeof getFullCall === "function"
+    ? getFullCall(play, { showEmoji: false, showLineCall: false })
+    : "";
+  const personnelEmoji = play.personnel && typeof getPersonnelEmoji === "function"
+    ? getPersonnelEmoji(play.personnel)
+    : "";
+  // Staff cards show type, back, motion, and tempo as pills, so no
+  // duplicate text line is needed for them.
+  const playerCardSub = isStudyPortal
+    ? [play.type, play.personnel, play.oneWord]
+      .filter(Boolean)
+      .map((value) => highlight(value))
+      .join(" · ")
+    : "";
+  const playTypeAttr = item.typeSlug ? ` data-play-type="${item.typeSlug}"` : "";
+  const cardTitleText = (cardTitleCall || [play.formation, play.protection, play.play].filter(Boolean).join(" ")).replace(/<[^>]*>/g, "");
+  // Long calls step the title down one more size so they still fit the card band.
+  const cardTitleClass = cardTitleText.length > 28 ? " pb-card-play--long" : "";
+  const titleAttrs = presentTitle
+    ? ` type="button" data-action="openPlaybookPresentation" data-arg="${idx}" title="Present this play"`
+    : "";
+  return `
+    <div class="pb-card${item.stateClasses}"${playTypeAttr} data-action="selectPlaybookRow" data-idx="${idx}" data-arg="${idx}"
+         tabindex="0" role="button" aria-pressed="false"
+         aria-label="${escapeHtml(play.formation)} ${escapeHtml(play.play)}">
+      <${titleTag}${titleAttrs} class="pb-card-play${isStudyPortal ? " pb-card-play--study" : ""}${cardTitleClass}">${personnelEmoji ? `<span class="pb-card-personnel" aria-hidden="true">${personnelEmoji}</span> ` : ""}${cardTitleCall || `${highlight(play.formation)} ${highlight(play.protection || "")} ${highlight(play.play)}`}</${titleTag}>
+      ${playerCardMedia}
+      <div class="pb-card-icons">${gpCardToggle}${item.installBadge}${item.relationBadge}${item.statusBadges}${item.picturePill}</div>
+      ${isStudyPortal ? `<div class="pb-card-sub">${playerCardSub}</div>` : ""}
+      <div class="pb-card-study-row">${studyBadges}${isStudyPortal ? "" : `<div class="pb-card-pills">${pills}</div>`}</div>
+      ${item.groupChips}
+      ${playerCardNote}
+      ${item.usagePills}
+      ${!isStudyPortal ? item.readinessCardBadge : ""}
+      ${isStudyPortal ? `<div class="pb-card-pills">${pills}</div>` : ""}
+      ${staffCardActions}
+      ${_renderPlayerPlaybookCardActions(item)}
+    </div>
+  `;
 }
 
 function _renderWorkflowChips(play, idx, scriptLookup, scoutLookup) {

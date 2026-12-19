@@ -13,18 +13,6 @@ function getScriptTimelinePeriodPlays(separatorIndex) {
   return periodPlays;
 }
 
-function getTopScriptTimelineBuckets(periodPlays, field, fallbackLabel, maxItems = 2) {
-  const counts = new Map();
-  periodPlays.forEach((play) => {
-    const value = String(play?.[field] || "").trim() || fallbackLabel;
-    counts.set(value, (counts.get(value) || 0) + (parseInt(play?.reps, 10) || 1));
-  });
-
-  return Array.from(counts, ([label, count]) => ({ label, count }))
-    .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label))
-    .slice(0, maxItems);
-}
-
 function splitScriptTimelineValues(value) {
   return String(value || "")
     .split(/[;,/|]+/)
@@ -88,32 +76,28 @@ function getScriptTimelinePlayFamily(play) {
 }
 
 function buildScriptTimelineBalance(periodPlays) {
-  const balance = { runReps: 0, passReps: 0, otherReps: 0, totalReps: 0 };
+  let runReps = 0;
+  let passReps = 0;
+  let totalReps = 0;
 
   periodPlays.forEach((play) => {
     const reps = parseInt(play?.reps, 10) || 1;
     const family = getScriptTimelinePlayFamily(play);
-    balance.totalReps += reps;
-    if (family === "run") balance.runReps += reps;
-    else if (family === "pass") balance.passReps += reps;
-    else balance.otherReps += reps;
+    totalReps += reps;
+    if (family === "run") runReps += reps;
+    else if (family === "pass") passReps += reps;
   });
 
-  if (balance.totalReps > 0) {
-    balance.runPct = Math.round((balance.runReps / balance.totalReps) * 100);
-    balance.passPct = Math.round((balance.passReps / balance.totalReps) * 100);
-    balance.otherPct = Math.max(0, 100 - balance.runPct - balance.passPct);
-  } else {
-    balance.runPct = 0;
-    balance.passPct = 0;
-    balance.otherPct = 0;
-  }
-
-  return balance;
+  return {
+    runPct: totalReps > 0 ? Math.round((runReps / totalReps) * 100) : 0,
+    passPct: totalReps > 0 ? Math.round((passReps / totalReps) * 100) : 0,
+  };
 }
 
 function buildScriptTimelinePeriods(renderContext) {
   const periodStatsMap = renderContext?.periodStatsBySeparatorIndex || buildPeriodStatsMap(script);
+  // A single period has no jump rail. Skip the per-play accessibility summaries.
+  if (periodStatsMap.size <= 1) return [];
   const periods = [];
 
   script.forEach((item, index) => {
@@ -122,63 +106,21 @@ function buildScriptTimelinePeriods(renderContext) {
     const periodPlays = getScriptTimelinePeriodPlays(index);
     const stats = getPeriodStats(index, periodStatsMap);
     const balance = buildScriptTimelineBalance(periodPlays);
-    const personnelVisibility =
-      typeof getPeriodPersonnelVisibilityState === "function"
-        ? getPeriodPersonnelVisibilityState(index)
-        : { total: periodPlays.length, visible: periodPlays.length, mode: "shown" };
     periods.push({
       id: item.id,
       index,
       label: item.label || "Period",
-      notes: item.notes || "",
       color: getScriptTimelinePeriodColor(item),
       minutes: parseInt(item.minutes, 10) || 0,
       playCount: stats.playCount,
       reps: stats.periodReps,
-      runCount: stats.runCount,
-      passCount: stats.passCount,
-      hideProtection: Boolean(item.hideProtection),
-      personnelVisibility,
-      ...balance,
-      tempoLoad: getTopScriptTimelineBuckets(periodPlays, "tempo", "No tempo"),
-      personnelLoad: getTopScriptTimelineBuckets(periodPlays, "personnel", "No personnel"),
+      runPct: balance.runPct,
+      passPct: balance.passPct,
       situationLoad: getTopScriptTimelineSituations(periodPlays),
     });
   });
 
   return periods;
-}
-
-function renderScriptTimelineLoadChips(label, buckets, emptyLabel) {
-  if (!buckets.length) {
-    return `<span class="script-timeline-chip script-timeline-chip--muted">${escapeHtml(emptyLabel)}</span>`;
-  }
-
-  return buckets
-    .map(
-      (bucket) =>
-        `<span class="script-timeline-chip"><span>${escapeHtml(label)}</span> ${escapeHtml(bucket.label)} <strong>${bucket.count}</strong></span>`,
-    )
-    .join("");
-}
-
-function renderScriptTimelineBalance(period) {
-  if (!period.totalReps) {
-    return '<span class="script-timeline-balance script-timeline-balance--empty">No run/pass balance yet</span>';
-  }
-
-  return `
-    <span class="script-timeline-balance" aria-label="Run pass balance by reps">
-      <span class="script-timeline-balance-row">
-        <span><strong>Run ${period.runPct}%</strong> ${period.runReps} reps</span>
-        <span><strong>Pass ${period.passPct}%</strong> ${period.passReps} reps</span>
-      </span>
-      <span class="script-timeline-balance-meter" aria-hidden="true">
-        <span class="script-timeline-balance-run" style="width: ${period.runPct}%"></span>
-        <span class="script-timeline-balance-pass" style="width: ${period.passPct}%"></span>
-        <span class="script-timeline-balance-other" style="width: ${period.otherPct}%"></span>
-      </span>
-    </span>`;
 }
 
 function renderScriptTimeline(renderContext) {
@@ -196,7 +138,6 @@ function renderScriptTimeline(renderContext) {
   const totalTime = summary.totalTime || periods.reduce((sum, period) => sum + period.minutes, 0);
   const totalReps = summary.totalReps || periods.reduce((sum, period) => sum + period.reps, 0);
   const hasTimedPlan = totalTime > 0;
-  const periodLabel = periods.length === 1 ? "period" : "periods";
   const timeLabel = totalTime ? `${totalTime} min` : "No time set";
   const repLabel = `${totalReps} ${totalReps === 1 ? "rep" : "reps"}`;
 
@@ -205,7 +146,7 @@ function renderScriptTimeline(renderContext) {
     <div class="script-timeline-head">
       <div>
         <h4>Practice Timeline</h4>
-        <p>${periods.length} ${periodLabel} • ${repLabel} • ${timeLabel}</p>
+        <p>${periods.length} periods • ${repLabel} • ${timeLabel}</p>
       </div>
       <span class="script-timeline-hint">Tap a period to jump</span>
     </div>

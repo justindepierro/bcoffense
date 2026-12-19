@@ -154,37 +154,13 @@ function getScriptPeriodChoices(excludeSeparatorIndex = null) {
     });
 }
 
-function getPreferredTargetPeriodIndex() {
-  const periodChoices = getScriptPeriodChoices();
+function getPreferredTargetPeriodIndex(periodChoices = getScriptPeriodChoices()) {
   if (!periodChoices.length) return null;
 
   const lastUsedChoice = periodChoices.find(
     (choice) => script[choice.value]?.id === lastScriptTargetPeriodId,
   );
   return lastUsedChoice ? lastUsedChoice.value : periodChoices[0].value;
-}
-
-function buildAvailableTargetPeriodSelectMarkup(playIndex) {
-  const periodChoices = getScriptPeriodChoices();
-  if (!periodChoices.length) return "";
-
-  const preferredTarget = getPreferredTargetPeriodIndex();
-  const optionsHtml = periodChoices
-    .map((choice) => {
-      const optionLabel = `${choice.label} (${choice.sublabel})`;
-      const selected = choice.value === preferredTarget ? " selected" : "";
-      return `<option value="${escapeAttr(choice.value)}"${selected}>${escapeHtml(optionLabel)}</option>`;
-    })
-    .join("");
-
-  return `
-    <label class="available-target-picker" aria-label="Target period for this play">
-      <span class="available-target-picker-label">To</span>
-      <select class="available-target-select" data-field="availableTargetPeriod" data-idx="${playIndex}" aria-label="Target period for play ${playIndex + 1}">
-        ${optionsHtml}
-      </select>
-    </label>
-  `;
 }
 
 function getAvailableAddSelection(playIndex) {
@@ -329,7 +305,7 @@ function openAvailableAddMenu(event, playIndex) {
   if (!periodChoices.length) return;
 
   const selectionLabel = `${entries.length} play${entries.length === 1 ? "" : "s"}`;
-  const preferredTarget = getPreferredTargetPeriodIndex();
+  const preferredTarget = getPreferredTargetPeriodIndex(periodChoices);
   const menu = document.createElement("div");
   menu.className = "cs-context-menu available-add-menu";
   menu.setAttribute("role", "dialog");

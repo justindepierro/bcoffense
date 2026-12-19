@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { runInNewContext } from "node:vm";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 
@@ -52,5 +53,49 @@ assert.match(
   /function renderAvailablePlays\(\)[\s\S]*?const searchQuery = search \? parseScriptSearchQuery\(search\) : null;[\s\S]*?scoreScriptPlaySearchQuery\(candidate, searchQuery\)[\s\S]*?const searchScore = Math\.max/,
   "available-play filtering parses one search query per render and scores coherent approved personnel versions",
 );
+
+
+const timeline = {};
+const sandbox = {
+  window: {},
+  document: { getElementById: (id) => id === "scriptTimeline" ? timeline : null },
+  script: [
+    { isSeparator: true, id: "open", label: "Open", minutes: 6 },
+    { type: "Run", reps: 3, preferredDown: "1", preferredDistance: "Short" },
+    { type: "Pass", reps: 1, preferredSituation: "Goal line" },
+  ],
+  UI_COLORS: { periodDefault: "#123456" },
+  createRAFRenderer: (fn) => fn,
+  classifyRunPass: (type) => type.toLowerCase(),
+  escapeHtml: String,
+  scriptWristband: null,
+  getPeriodPersonnelVisibilityState: () => assert.fail("the timeline does not need lineup state"),
+  buildScriptPlayerAssignmentGrid: () => assert.fail("player cards must skip coach assignments"),
+  renderPlayReadinessScriptWidget: () => assert.fail("player cards must skip coach scoring"),
+};
+runInNewContext(source, sandbox);
+runInNewContext(await readFile(new URL("../js/script-timeline.js", import.meta.url), "utf8"), sandbox);
+sandbox.renderScriptTimeline();
+assert.equal(timeline.hidden, true);
+sandbox.script.push({ isSeparator: true, id: "finish", label: "Finish", minutes: 4 });
+sandbox.renderScriptTimeline();
+assert.equal(timeline.hidden, false);
+assert.match(timeline.innerHTML, /Open, 2 plays, 4 reps, 6 minutes, 75% run and 25% pass by reps\. Top situations: 1st Short, Goal line/);
+assert.match(timeline.innerHTML, /60% of practice time/);
+assert.match(timeline.innerHTML, /data-action="jumpToPeriod" data-arg="finish"/);
+
+for (const user of [{ role: "player" }, { role: "coach", managedCoach: true }]) {
+  sandbox.getCurrentAuthUser = () => user;
+  const card = sandbox.renderScriptPlayRow(sandbox.script[1], 1, 1, {
+    opts: {},
+    getCachedFullCall: () => "Trips Counter",
+    getCachedSummaryText: () => "Counter",
+    getCachedHashOptions: () => assert.fail("player cards must skip hash controls"),
+  });
+  assert.match(card, /script-item--player/);
+  assert.match(card, /Trips Counter/);
+  assert.match(card, /3 reps/);
+  assert.doesNotMatch(card, /bulk-select-cb|play-readiness-widget/);
+}
 
 console.log("Script render profiling contract passed");

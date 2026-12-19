@@ -397,13 +397,7 @@ function openPlaybookCategoryCleanup() {
   const searchInput = overlay.querySelector("#catCleanupSearch");
   if (searchInput) {
     searchInput.value = _catCleanupSearch;
-    searchInput.addEventListener("input", () => {
-      _catCleanupSearch = searchInput.value || "";
-      clearTimeout(_catCleanupSearchTimer);
-      _catCleanupSearchTimer = setTimeout(() => {
-        _renderCatCleanupList();
-      }, 80);
-    });
+    searchInput.addEventListener("input", () => setPlaybookCategoryCleanupSearch(searchInput.value));
     searchInput.addEventListener("keydown", (e) => {
       if (e.key === "Escape") {
         if (searchInput.value) {
@@ -447,6 +441,7 @@ function closePlaybookCategoryCleanup(options = {}) {
   }
   const overlay = document.getElementById("playbookCatCleanupOverlay");
   if (!overlay) return;
+  clearTimeout(_catCleanupSearchTimer);
   _pbCloseReportLayer(overlay, "playbook-category-cleanup", options);
   if (_catCleanupHasPendingPlaybookRender) {
     _catCleanupHasPendingPlaybookRender = false;
@@ -522,10 +517,11 @@ function setPlaybookCategoryCleanupSearch(value) {
   clearTimeout(_catCleanupSearchTimer);
   _catCleanupSearchTimer = setTimeout(() => {
     _renderCatCleanupList();
-  }, 90);
+  }, 80);
 }
 
 function clearPlaybookCategoryCleanupSearch() {
+  clearTimeout(_catCleanupSearchTimer);
   _catCleanupSearch = "";
   const input = document.getElementById("catCleanupSearch");
   if (input) { input.value = ""; input.focus(); }

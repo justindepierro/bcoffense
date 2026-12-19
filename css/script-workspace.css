@@ -2597,12 +2597,6 @@ body.is-mobile-screen #script .period-header-more[open] > summary::after {
   gap: 5px;
 }
 
-#script .script-timeline-action {
-  min-height: 21px;
-  padding: 2px 3px;
-  font-size: var(--font-size-3xs);
-}
-
 @media (max-width: 640px) {
   #script .script-timeline-head h4 {
     display: none;
