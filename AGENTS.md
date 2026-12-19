@@ -89,6 +89,8 @@ js/
   playbook-identity.js  ← Cleanup by call sheet category (identity alignment checker)
   playbook-responsibilities-cleanup.js ← Clean up Responsibilities modal (full call, diagram holder, inherit from related plays)
   script-*.js           ← Practice script runtime split by concern (state, add, render, storage, integrations, etc.)
+  script-quiz-state.js  ← Quiz session and leaderboard view state
+  script-quiz-leaderboard.js ← Player and coach standings and player profiles
   script-quiz-foundation.js ← Quiz settings, roster health, awards, and coach setup
   script-quiz.js        ← Player quiz runtime and question/answer flow
   script-quiz-progress.js ← Quiz streaks, rankings, and progress summaries

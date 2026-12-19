@@ -337,6 +337,98 @@ function _quizAddQuestionBreakdown(target, breakdown) {
   });
 }
 
+function _quizWeakQuestionTypes(questionTotals, includeAnyMiss = false) {
+  return Object.entries(questionTotals)
+    .map(([type, stats]) => ({
+      type,
+      label: _formatQuizQuestionType(type),
+      total: Number(stats.total || 0),
+      correct: Number(stats.correct || 0),
+      wrong: Number(stats.wrong || 0),
+      percent: stats.total ? Math.round((Number(stats.correct || 0) / Number(stats.total || 0)) * 100) : 0,
+    }))
+    .filter((item) => item.total > 0 && (item.percent < 85 || (includeAnyMiss && item.wrong > 0)))
+    .sort((a, b) => a.percent - b.percent || b.wrong - a.wrong)
+    .slice(0, 4);
+}
+
+function _getPlayerLeaderboardProfileData(player, summary) {
+  const name = _normalizeQuizPlayerName(player || summary.player);
+  const isSeason = _playerLeaderboardView === "season";
+  const leaderboardRows = isSeason ? summary.seasonLeaderboardRows : summary.weeklyLeaderboardRows;
+  const row = leaderboardRows.find((item) => _normalizeQuizPlayerName(item.name) === name) || {
+    rank: leaderboardRows.length + 1,
+    tier: _getQuizTier(0),
+    points: 0,
+  };
+  const rosterPlayer = _getQuizRosterPlayerByName(name);
+  const rosterMeta = _formatQuizRosterMeta(rosterPlayer);
+  const playerAttempts = summary.attempts.filter((attempt) => _quizPlayerNameFromAttempt(attempt, summary.player) === name);
+  const viewAttempts = playerAttempts.filter((attempt) => isSeason || attempt.weekKey === summary.weekKey);
+  const seasonRewards = _getQuizRewardsForPlayer(name);
+  const viewRewards = isSeason ? seasonRewards : seasonRewards.filter((event) => event.weekKey === summary.weekKey);
+  const stickers = _getQuizStickersForPlayer(name);
+  const viewStickers = stickers.filter((sticker) => isSeason || sticker.weekKey === summary.weekKey);
+  const quizPoints = viewAttempts.reduce((sum, attempt) => sum + Number(attempt.totalPoints || 0), 0);
+  const questionPoints = _sumQuizRewards(viewRewards, "question");
+  const answerPoints = _sumQuizRewards(viewRewards, "answer");
+  const giftPoints = _sumQuizRewards(viewRewards, "gift");
+  const bestAttempt = playerAttempts
+    .slice()
+    .sort((a, b) => (
+      Number(b.percent || 0) - Number(a.percent || 0) ||
+      Number(b.totalPoints || 0) - Number(a.totalPoints || 0) ||
+      _quizEventTimestamp(b) - _quizEventTimestamp(a)
+    ))[0] || null;
+  const questionTotals = {};
+  playerAttempts.forEach((attempt) => _quizAddQuestionBreakdown(questionTotals, attempt.questionBreakdown || {}));
+  // Individual profiles include missed questions even above the team threshold.
+  const weakAreas = _quizWeakQuestionTypes(questionTotals, true);
+  const weekTotals = new Map();
+  const addWeekPoints = (weekKey, points) => {
+    const key = String(weekKey || summary.weekKey || "Current");
+    weekTotals.set(key, (weekTotals.get(key) || 0) + Number(points || 0));
+  };
+  playerAttempts.forEach((attempt) => addWeekPoints(attempt.weekKey, attempt.totalPoints));
+  seasonRewards.forEach((event) => addWeekPoints(event.weekKey, event.points));
+  if (!weekTotals.size) weekTotals.set(summary.weekKey, 0);
+  const trend = Array.from(weekTotals.entries())
+    .sort(([a], [b]) => a.localeCompare(b))
+    .slice(-5)
+    .map(([weekKey, points]) => ({ weekKey, points: Math.round(points) }));
+  const trendMax = Math.max(1, ...trend.map((item) => item.points));
+  const recentActivity = [
+    ...playerAttempts.map((attempt) => ({ kind: "quiz", event: attempt, points: Number(attempt.totalPoints || 0) })),
+    ...seasonRewards.map((event) => ({ kind: event.type || "reward", event, points: Number(event.points || 0) })),
+    ...stickers.map((sticker) => ({ kind: "sticker", event: sticker, points: 0 })),
+  ].sort((a, b) => _quizEventTimestamp(b.event) - _quizEventTimestamp(a.event)).slice(0, 8);
+  const achievement = _getQuizAchievementSummary(row.points || quizPoints + questionPoints + answerPoints + giftPoints);
+  return {
+    name,
+    isSeason,
+    row,
+    rosterPlayer,
+    rosterMeta,
+    playerAttempts,
+    viewAttempts,
+    viewRewards,
+    stickers,
+    viewStickers,
+    quizPoints,
+    questionPoints,
+    answerPoints,
+    giftPoints,
+    totalPoints: quizPoints + questionPoints + answerPoints + giftPoints,
+    detailLabel: isSeason ? "this season" : "this week",
+    bestAttempt,
+    weakAreas,
+    trend,
+    trendMax,
+    recentActivity,
+    achievement,
+  };
+}
+
 function _buildCoachQuizLeaderboardSummary() {
   const attempts = _getPlayerQuizAttempts();
   const rewards = _getPlayerRewardEvents();
@@ -447,18 +539,7 @@ function _buildCoachQuizLeaderboardSummary() {
     .sort((a, b) => a.percent - b.percent || b.wrong - a.wrong)
     .slice(0, 4);
 
-  const weakQuestionTypes = Object.entries(questionTotals)
-    .map(([type, stats]) => ({
-      type,
-      label: _formatQuizQuestionType(type),
-      total: Number(stats.total || 0),
-      correct: Number(stats.correct || 0),
-      wrong: Number(stats.wrong || 0),
-      percent: stats.total ? Math.round((Number(stats.correct || 0) / Number(stats.total || 0)) * 100) : 0,
-    }))
-    .filter((item) => item.total > 0 && item.percent < 85)
-    .sort((a, b) => a.percent - b.percent || b.wrong - a.wrong)
-    .slice(0, 4);
+  const weakQuestionTypes = _quizWeakQuestionTypes(questionTotals);
 
   const commonMissedPlays = Array.from(missedPlayTotals.values())
     .map((item) => ({

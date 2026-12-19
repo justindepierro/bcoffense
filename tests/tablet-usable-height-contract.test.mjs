@@ -9,14 +9,14 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 
 const read = (relativePath) => readFile(new URL(`../${relativePath}`, import.meta.url), "utf8");
-const [base, playbookCss, playbookFilters, quizCss, quizJs, authoritativeQuiz, quizFoundation, quizAssignments, presentationCss, presentationJs] = await Promise.all([
+const [base, playbookCss, playbookFilters, quizCss, quizJs, authoritativeQuiz, quizLeaderboard, quizAssignments, presentationCss, presentationJs] = await Promise.all([
   read("css/base.css"),
   read("css/playbook.css"),
   read("js/playbook-filters.js"),
   read("css/script-quiz.css"),
   read("js/script-quiz.js"),
   read("js/player-quiz-authoritative.js"),
-  read("js/script-quiz-foundation.js"),
+  read("js/script-quiz-leaderboard.js"),
   read("js/script-quiz-assignments.js"),
   read("css/play-presentation.css"),
   read("js/play-presentation.js"),
@@ -36,7 +36,7 @@ assert.match(quizCss, /\.aqz-panel \{[\s\S]*?var\(--app-layer-usable-height\)/, 
 assert.match(quizCss, /\.player-leaderboard-profile-panel \{[\s\S]*?var\(--app-layer-usable-height\)/, "leaderboard profile respects safe usable height");
 assert.match(quizJs, /function _openScriptQuizLayer[\s\S]*?initialFocus:[\s\S]*?onEscape: \(\) => closeScriptQuiz\(\)/, "local quiz owns initial focus and Escape through LayerManager");
 assert.match(authoritativeQuiz, /id: "authoritativeQuizOverlay"[\s\S]*?initialFocus:[\s\S]*?onEscape: \(\) => closeAuthoritativeQuiz\(\)/, "verified quiz owns initial focus and Escape through LayerManager");
-assert.match(quizFoundation, /id: "player-leaderboard-profile"[\s\S]*?initialFocus:[\s\S]*?onEscape: \(\) => closePlayerLeaderboardProfile\(\)/, "leaderboard profile owns initial focus and Escape through LayerManager");
+assert.match(quizLeaderboard, /id: "player-leaderboard-profile"[\s\S]*?initialFocus:[\s\S]*?onEscape: \(\) => closePlayerLeaderboardProfile\(\)/, "leaderboard profile owns initial focus and Escape through LayerManager");
 assert.match(quizAssignments, /id: "quizAssignmentOverlay"[\s\S]*?scrollElement: overlay\.querySelector\("\.quiz-assignment-modal"\)[\s\S]*?initialFocus:[\s\S]*?onEscape: \(\) => closeQuizAssignmentManager\(\)/, "quiz assignment editor declares its modal scroll, focus, and Escape lifecycle");
 
 assert.match(presentationCss, /\.play-presentation-overlay\.app-layer-active:not\(:fullscreen\) \{[\s\S]*?height: var\(--app-visual-viewport-height\);/, "presentation uses visual viewport height outside browser fullscreen");

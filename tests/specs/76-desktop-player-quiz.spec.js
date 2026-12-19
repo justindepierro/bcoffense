@@ -360,3 +360,49 @@ test("Verified quiz restores and retries a recorded session and keeps Week and S
   await expect(week).toBeFocused();
   await assertNoHorizontalOverflow(page);
 });
+
+test("Quiz shares progress within a refresh and signal tabs keep keyboard focus", async ({ page }) => {
+  await openPlayer(page);
+  await goToTab(page, "quiz");
+  const standings = page.locator("#playerLeaderboardPage");
+  await expect(standings.locator(".signal-leaderboard-tabs")).toBeVisible();
+  const counts = await page.evaluate(() => {
+    const base = { sourceType: "signal", player: "Taylor", weekKey: _quizWeekKey(new Date()), answered: 5, correct: 4 };
+    _savePlayerQuizAttempts([
+      { ...base, quizMode: "signal-sprint", averageAnswerMs: 1500 },
+      { ...base, quizMode: "signal-battle", averageReactionMs: 700 },
+      { ...base, quizMode: "signal-heat", bestStreak: 3 },
+    ]);
+    const summarize = _summarizeQuizAttempts;
+    const options = _getPlayerQuizScriptOptions;
+    const calls = { summaries: 0, hubLists: 0 };
+    try {
+      _summarizeQuizAttempts = () => {
+        calls.summaries++;
+        return summarize();
+      };
+      _getPlayerQuizScriptOptions = (attempts) => {
+        // The verified launcher independently checks eligibility without a snapshot.
+        if (attempts) calls.hubLists++;
+        return options(attempts);
+      };
+      renderQuizPage();
+      return calls;
+    } finally {
+      _summarizeQuizAttempts = summarize;
+      _getPlayerQuizScriptOptions = options;
+    }
+  });
+  expect(counts).toEqual({ summaries: 1, hubLists: 1 });
+  for (const [name, score] of [
+    ["6 Seconds", "4 correct 0.7s avg 80%"],
+    ["Heat Check", "3 streak 4 correct 80%"],
+    ["Sprint", "4 correct 80% 1.5s avg"],
+  ]) {
+    const tab = standings.getByRole("button", { name, exact: true });
+    await tab.press("Enter");
+    await expect(tab).toBeFocused();
+    await expect(tab).toHaveAttribute("aria-pressed", "true");
+    await expect(standings.locator(".signal-sprint-leader-row")).toHaveText(`#1 Taylor ${score}`);
+  }
+});

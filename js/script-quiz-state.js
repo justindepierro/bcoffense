@@ -1,6 +1,11 @@
 // Script Quiz state and immutable runtime configuration.
 // Loaded before script-quiz.js so the runtime remains global-scope compatible.
 
+let _leaderboardSelectedPlayer = "";
+let _playerLeaderboardView = "week";
+let _signalLeaderboardMode = "signal-sprint";
+let _coachQuizLeaderboardView = "week";
+
 let _quizPlays = [];     // [{ play, period }]
 let _quizIndex = 0;
 let _quizShuffled = false;

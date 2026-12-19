@@ -214,7 +214,7 @@ function _getQuizPositionForItem(item) {
   return _getQuizPosition(item?.positionKey || _quizPositionKey);
 }
 
-function _getPlayerQuizScriptOptions() {
+function _getPlayerQuizScriptOptions(attempts = _getPlayerQuizAttempts()) {
   const savedScripts = typeof getSavedScripts === "function" ? getSavedScripts({ repair: false }) : [];
   return (Array.isArray(savedScripts) ? savedScripts : [])
     .filter((savedScript) => savedScript && savedScript.id)
@@ -242,7 +242,7 @@ function _getPlayerQuizScriptOptions() {
       };
       return {
         ...option,
-        progress: _getQuizScriptProgress(option),
+        progress: _getQuizScriptProgress(option, attempts),
       };
     })
     .filter((option) => option.playerVisible && option.state !== "coach");
@@ -435,20 +435,19 @@ function _getPlayerQuizModes(context = {}) {
   ];
 }
 
-function _getPlayerQuizMode(key = _playerQuizSelectedMode) {
-  return _getPlayerQuizModes().find((mode) => mode.key === key) || _getPlayerQuizModes()[0];
+function _getPlayerQuizMode(key = _playerQuizSelectedMode, modes = _getPlayerQuizModes()) {
+  return modes.find((mode) => mode.key === key) || modes[0];
 }
 
-function _renderPlayerQuizModeCards() {
+function _renderPlayerQuizModeCards(allModes, summary) {
   const selectedSource = ["script", "gameplan", "signal"].includes(_playerQuizSelectedSource)
     ? _playerQuizSelectedSource
     : "script";
-  const modes = _getPlayerQuizModes().filter((mode) => mode.source === selectedSource);
+  const modes = allModes.filter((mode) => mode.source === selectedSource);
   if (!modes.some((mode) => mode.key === _playerQuizSelectedMode && !mode.disabled)) {
     _playerQuizSelectedMode = modes.find((mode) => !mode.disabled)?.key || "quick";
   }
   const visibleModes = modes.filter((mode) => !mode.disabled);
-  const summary = _summarizeQuizAttempts();
   return visibleModes.map((mode) => {
     const flavor = _getPlayerQuizModeFlavor(mode, summary);
     return `
@@ -467,12 +466,14 @@ function _renderPlayerQuizModeCards() {
   }).join("");
 }
 
-function _getPlayerQuizRecommendation(options = _getPlayerQuizScriptOptions()) {
-  const summary = _summarizeQuizAttempts();
+function _getPlayerQuizRecommendation(
+  options = _getPlayerQuizScriptOptions(),
+  summary = _summarizeQuizAttempts(),
+  modes = _getPlayerQuizModes(),
+) {
   const selected = options.find((option) => option.id === _playerQuizSelectedScriptId && option.playerSelectable) ||
     options.find((option) => option.playerSelectable) || null;
   if (!selected) return null;
-  const modes = _getPlayerQuizModes({ scriptSource: _getPlayerQuizSelectedScriptRecord() });
   const weakType = String(summary.weakAreas?.[0]?.type || "").toLowerCase();
   const preferredModeKey = weakType === "responsibility" || weakType === "play_from_rule"
     ? "job"
@@ -831,9 +832,10 @@ function _renderPlayerQuizHub() {
   const gamePlanSourceBtn = document.getElementById("playerQuizSelectGamePlanBtn");
   const signalSourceBtn = document.getElementById("playerQuizSelectSignalsBtn");
   const startBtn = document.getElementById("playerQuizStartSelectedBtn");
+  // Reuse one snapshot for this render. A new selection or release gets fresh data.
+  const options = _getPlayerQuizScriptOptions(summary.attempts);
+  const selectableOptions = options.filter((option) => option.playerSelectable);
   if (select) {
-    const options = _getPlayerQuizScriptOptions();
-    const selectableOptions = options.filter((option) => option.playerSelectable);
     if (selectableOptions.length) {
       if (!_playerQuizSelectedScriptId || !selectableOptions.some((option) => option.id === _playerQuizSelectedScriptId)) {
         _playerQuizSelectedScriptId = selectableOptions[0].id;
@@ -854,13 +856,15 @@ function _renderPlayerQuizHub() {
   }
 
   const gamePlanStatus = _getActiveGamePlanQuizStatus();
+  const signalStatus = _getSignalQuizStatus();
+  const modes = _getPlayerQuizModes({ gamePlanStatus, signalStatus });
   const modeGrid = document.getElementById("playerQuizModeGrid");
   if (modeGrid) {
-    modeGrid.innerHTML = _renderPlayerQuizModeCards();
+    modeGrid.innerHTML = _renderPlayerQuizModeCards(modes, summary);
   }
 
   if (scriptSourceBtn) {
-    const hasScriptOption = _getPlayerQuizScriptOptions().some((option) => option.playerSelectable);
+    const hasScriptOption = selectableOptions.length > 0;
     scriptSourceBtn.disabled = !hasScriptOption;
     scriptSourceBtn.textContent = hasScriptOption
       ? (_playerQuizSelectedSource === "script" ? "Selected" : "Choose practice script")
@@ -868,11 +872,11 @@ function _renderPlayerQuizHub() {
     scriptSourceBtn.setAttribute("aria-pressed", String(_playerQuizSelectedSource === "script"));
   }
   if (scriptPicker) {
-    scriptPicker.innerHTML = _renderPlayerQuizScriptPicker(_getPlayerQuizScriptOptions());
+    scriptPicker.innerHTML = _renderPlayerQuizScriptPicker(options);
   }
   const recommendationEl = document.getElementById("playerQuizRecommended");
   if (recommendationEl) {
-    const recommendation = _getPlayerQuizRecommendation(_getPlayerQuizScriptOptions());
+    const recommendation = _getPlayerQuizRecommendation(options, summary, modes);
     recommendationEl.hidden = !recommendation;
     recommendationEl.innerHTML = recommendation ? `
       <div class="player-quiz-recommended__copy">
@@ -890,7 +894,6 @@ function _renderPlayerQuizHub() {
   }
 
   const gamePlanStatusEl = document.getElementById("playerQuizGamePlanStatus");
-  const signalStatus = _getSignalQuizStatus();
   const signalStatusEl = document.getElementById("playerQuizSignalsStatus");
   if (gamePlanSourceBtn) {
     gamePlanSourceBtn.disabled = !gamePlanStatus.available;
@@ -932,12 +935,12 @@ function _renderPlayerQuizHub() {
   }
 
   if (startBtn) {
-    const mode = _getPlayerQuizMode();
+    const mode = _getPlayerQuizMode(_playerQuizSelectedMode, modes);
     const sourceReady = _playerQuizSelectedSource === "gameplan"
       ? gamePlanStatus.available
       : _playerQuizSelectedSource === "signal"
         ? signalStatus.available
-        : _getPlayerQuizScriptOptions().some((option) => option.id === _playerQuizSelectedScriptId && option.playerSelectable);
+        : selectableOptions.some((option) => option.id === _playerQuizSelectedScriptId);
     startBtn.disabled = !sourceReady || !mode || mode.disabled;
     startBtn.textContent = !sourceReady
       ? "Choose a local practice source"
@@ -953,6 +956,7 @@ function _renderPlayerQuizHub() {
   // This function owns refreshes inside the existing hub. Re-entering the page
   // renderer from here calls this function again and can lock the Quiz tab in
   // a recursive render loop.
+  return summary;
 }
 
 function openPlayerQuizHub() {
