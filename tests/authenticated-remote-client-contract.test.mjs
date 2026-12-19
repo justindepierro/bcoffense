@@ -84,7 +84,7 @@ assert.doesNotMatch(
 );
 assert.match(
   leaderboard,
-  /document\.addEventListener\("DOMContentLoaded"[\s\S]*if \(!user\) return;[\s\S]*refreshPlayerLeaderboardSummary\(\{ quiet: true \}\)/,
+  /runWhenDomReady\([\s\S]*const user = await _getVerifiedLeaderboardUser\(\);\s*if \(!user\) return;\s*window\.setTimeout\(\(\) => refreshPlayerLeaderboardSummary\(\{ quiet: true \}\), SUMMARY_REFRESH_MS\)/,
   "initial authenticated leaderboard work is a quiet read-only summary refresh",
 );
 

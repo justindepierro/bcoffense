@@ -91,6 +91,7 @@ js/
   script-*.js           ← Practice script runtime split by concern (state, add, render, storage, integrations, etc.)
   script-quiz-foundation.js ← Quiz settings, roster health, awards, and coach setup
   script-quiz.js        ← Player quiz runtime and question/answer flow
+  script-quiz-progress.js ← Quiz streaks, rankings, and progress summaries
   script-quiz-media.js  ← Quiz diagram warmup and signal-video preparation
   player-quiz-authoritative.js ← Online-only server-authoritative Call Recognition session UI
   media-inventory.js    ← Cross-media inventory report for diagrams, clips, signals, and quiz readiness

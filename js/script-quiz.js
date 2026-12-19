@@ -1437,18 +1437,6 @@ function _quizShuffle(items) {
   return copy;
 }
 
-function _quizUniqueChoices(items, getLabel) {
-  const seen = new Set();
-  return items
-    .map((item) => ({ item, label: _quizCleanText(getLabel(item)) }))
-    .filter((entry) => {
-      const key = entry.label.toLowerCase();
-      if (!key || seen.has(key)) return false;
-      seen.add(key);
-      return true;
-    });
-}
-
 function _quizFormationLabel(play) {
   return _quizCleanText([
     play?.personnel,

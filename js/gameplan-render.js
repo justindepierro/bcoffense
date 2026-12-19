@@ -410,10 +410,9 @@ function renderGamePlan() {
     const { action, arg } = focusedSpotlightButton.dataset;
     root.querySelector(`button[data-action="${action}"][data-arg="${CSS.escape(arg)}"]`)?.focus({ preventScroll: true });
   }
-  _gpAttachLibraryHandlers();
+  _gpWireDnd();
   if (batchRows) _gpBindPhoneLibrary(root.querySelector("#gpLibraryList"), filtered, renderRow);
   _gpAttachBoxHandlers();
-  _gpAttachTrashZoneHandlers();
   libraryScrollports.forEach(({ selector, scrollTop }) => {
     const scrollport = root.querySelector(selector);
     if (selector === "#gpLibraryList" && criteria !== _gpRenderedLibraryCriteria) return;

@@ -1385,20 +1385,6 @@ function _gpFilterBoxList(list, board) {
 }
 
 /* -------------------------------------------------------------------------
-   Rendering
-   ------------------------------------------------------------------------- */
-
-/* -------------------------------------------------------------------------
-   Trash zone (drag a box-play out)
-   ------------------------------------------------------------------------- */
-
-function _gpAttachTrashZoneHandlers() {
-  // Trash drop is handled by the delegated document-level listeners in
-  // _gpWireDnd(). This function is intentionally a no-op kept for backward
-  // compatibility with the existing renderGamePlan call site.
-}
-
-/* -------------------------------------------------------------------------
    Keyboard shortcuts
    ------------------------------------------------------------------------- */
 

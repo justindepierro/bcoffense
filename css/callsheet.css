@@ -6430,7 +6430,8 @@ body[data-active-tab="callsheet"] .gp-drawer-tab.gp-drawer-toggle-active {
    above the mobile-shell breakpoint. Keep the groups in the normal toolbar
    flow, give the page choices a single flexible row, and retain the regular
    desktop density outside the iPad portrait range. */
-@media screen and (min-width: 641px) and (max-width: 820px) {
+@media screen and (min-width: 641px) and (max-width: 820px),
+  screen and (min-width: 821px) and (max-width: 1180px) and (min-height: 900px) {
   body.shell-tablet.is-mobile-screen.is-staff-mobile-shell:not([data-auth-role="player"])
     #callsheet
     .cs-toolbar-left {
@@ -6459,7 +6460,7 @@ body[data-active-tab="callsheet"] .gp-drawer-tab.gp-drawer-toggle-active {
   body.shell-tablet.is-mobile-screen.is-staff-mobile-shell:not([data-auth-role="player"])
     #callsheet
     .cs-toggle-group.page-toggle {
-    flex: 1 1 360px;
+    flex: 1 1 var(--cs-page-basis, 360px);
     min-width: 0;
   }
 
@@ -6468,12 +6469,11 @@ body[data-active-tab="callsheet"] .gp-drawer-tab.gp-drawer-toggle-active {
     .cs-toggle-group.page-toggle
     .cs-toggle {
     flex: 1 1 0;
-    min-width: 0;
+    min-width: var(--cs-page-min, 0);
     height: 44px;
     min-height: 44px;
-    padding-inline: 8px;
+    padding-inline: var(--cs-page-padding, 8px);
     overflow: hidden;
-    overflow-wrap: normal;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
@@ -6488,11 +6488,20 @@ body[data-active-tab="callsheet"] .gp-drawer-tab.gp-drawer-toggle-active {
     #callsheet
     .orientation-toggle
     .cs-toggle {
-    width: 44px;
-    min-width: 44px;
+    width: var(--cs-orientation-width, 44px);
+    min-width: var(--cs-orientation-width, 44px);
     height: 44px;
     min-height: 44px;
     padding-inline: 0;
+  }
+}
+
+@media screen and (min-width: 641px) and (max-width: 820px) {
+  body.shell-tablet.is-mobile-screen.is-staff-mobile-shell:not([data-auth-role="player"])
+    #callsheet
+    .cs-toggle-group.page-toggle
+    .cs-toggle {
+    overflow-wrap: normal;
   }
 }
 
@@ -6500,66 +6509,11 @@ body[data-active-tab="callsheet"] .gp-drawer-tab.gp-drawer-toggle-active {
    controls. This deliberately does not change 1024px landscape workbenches. */
 @media screen and (min-width: 821px) and (max-width: 1180px) and (min-height: 900px) {
   body.shell-tablet.is-mobile-screen.is-staff-mobile-shell:not([data-auth-role="player"])
-    #callsheet
-    .cs-toolbar-left {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    grid-template-columns: none;
-    gap: var(--coach-workbench-toolbar-gap);
-  }
-
-  body.shell-tablet.is-mobile-screen.is-staff-mobile-shell:not([data-auth-role="player"])
-    #callsheet
-    .cs-toolbar-left
-    .cs-title {
-    flex: 0 0 auto;
-    grid-column: auto;
-  }
-
-  body.shell-tablet.is-mobile-screen.is-staff-mobile-shell:not([data-auth-role="player"])
-    #callsheet
-    .cs-toolbar-left
-    .cs-toggle-group {
-    width: auto;
-  }
-
-  body.shell-tablet.is-mobile-screen.is-staff-mobile-shell:not([data-auth-role="player"])
-    #callsheet
-    .cs-toggle-group.page-toggle {
-    flex: 1 1 420px;
-    min-width: 0;
-  }
-
-  body.shell-tablet.is-mobile-screen.is-staff-mobile-shell:not([data-auth-role="player"])
-    #callsheet
-    .cs-toggle-group.page-toggle
-    .cs-toggle {
-    flex: 1 1 0;
-    min-width: 72px;
-    height: 44px;
-    min-height: 44px;
-    padding-inline: 9px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  body.shell-tablet.is-mobile-screen.is-staff-mobile-shell:not([data-auth-role="player"])
-    #callsheet
-    .orientation-toggle {
-    flex: 0 0 auto;
-  }
-
-  body.shell-tablet.is-mobile-screen.is-staff-mobile-shell:not([data-auth-role="player"])
-    #callsheet
-    .orientation-toggle
-    .cs-toggle {
-    width: 48px;
-    min-width: 48px;
-    height: 44px;
-    min-height: 44px;
-    padding-inline: 0;
+    #callsheet {
+    --cs-page-basis: 420px;
+    --cs-page-min: 72px;
+    --cs-page-padding: 9px;
+    --cs-orientation-width: 48px;
   }
 }
 

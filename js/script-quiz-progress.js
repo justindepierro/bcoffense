@@ -1,6 +1,342 @@
 // Player quiz progress aggregation. Rendering remains in script-quiz.js so
 // delegated UI actions keep their existing public contracts.
 
+function _quizEventTimestamp(event = {}) {
+  const raw = event.completedAt || event.savedAt || event.createdAt || event.awardedAt || event.date || event.dateKey || "";
+  const date = raw ? new Date(String(raw).includes("T") ? raw : `${raw}T12:00:00`) : null;
+  return date && !Number.isNaN(date.getTime()) ? date.getTime() : 0;
+}
+
+function _quizPlayerNameFromAttempt(attempt, fallback = "") {
+  return _normalizeQuizPlayerName(attempt?.player || fallback || _getQuizPlayerName());
+}
+
+function _quizEventDateKey(event) {
+  if (event?.dateKey) return String(event.dateKey);
+  const raw = event?.completedAt || event?.savedAt || event?.createdAt || event?.awardedAt || event?.date;
+  const date = raw ? new Date(raw) : null;
+  return date && !Number.isNaN(date.getTime()) ? _quizDateKey(date) : "";
+}
+
+function _quizPreviousDateKey(dateKey) {
+  const date = new Date(`${dateKey}T00:00:00Z`);
+  if (Number.isNaN(date.getTime())) return "";
+  date.setUTCDate(date.getUTCDate() - 1);
+  return _quizDateKey(date);
+}
+
+function _quizPreviousWeekKey(weekKey) {
+  const match = /^(\d{4})-W(\d{2})$/.exec(String(weekKey || ""));
+  if (!match) return "";
+  const year = Number(match[1]);
+  const week = Number(match[2]);
+  if (week > 1) return `${year}-W${String(week - 1).padStart(2, "0")}`;
+  const date = new Date(Date.UTC(year, 0, 1));
+  date.setUTCDate(date.getUTCDate() - 7);
+  return _quizWeekKey(date);
+}
+
+function _quizCurrentStreak(keys, currentKey, previousKeyFn) {
+  const activeKeys = new Set(Array.from(keys || []).filter(Boolean));
+  if (!activeKeys.size) return 0;
+  const sortedKeys = Array.from(activeKeys).sort();
+  let cursor = activeKeys.has(currentKey) ? currentKey : sortedKeys.at(-1);
+  let streak = 0;
+  while (cursor && activeKeys.has(cursor)) {
+    streak += 1;
+    cursor = previousKeyFn(cursor);
+  }
+  return streak;
+}
+
+function _quizActivityDateKeys(attempts, rewards, player) {
+  const target = _normalizeQuizPlayerName(player);
+  const keys = new Set();
+  (Array.isArray(attempts) ? attempts : []).forEach((attempt) => {
+    if (_quizPlayerNameFromAttempt(attempt, player) !== target) return;
+    const key = _quizEventDateKey(attempt);
+    if (key) keys.add(key);
+  });
+  (Array.isArray(rewards) ? rewards : []).forEach((event) => {
+    if (!_isQuizRewardApproved(event)) return;
+    if (_normalizeQuizPlayerName(event.player) !== target) return;
+    const key = _quizEventDateKey(event);
+    if (key) keys.add(key);
+  });
+  return keys;
+}
+
+function _quizActivityWeekKeys(attempts, rewards, player) {
+  const target = _normalizeQuizPlayerName(player);
+  const keys = new Set();
+  (Array.isArray(attempts) ? attempts : []).forEach((attempt) => {
+    if (_quizPlayerNameFromAttempt(attempt, player) !== target) return;
+    if (attempt.weekKey) keys.add(String(attempt.weekKey));
+  });
+  (Array.isArray(rewards) ? rewards : []).forEach((event) => {
+    if (!_isQuizRewardApproved(event)) return;
+    if (_normalizeQuizPlayerName(event.player) !== target) return;
+    if (event.weekKey) keys.add(String(event.weekKey));
+  });
+  return keys;
+}
+
+// Server summaries are the only source for verified standings. Local quiz
+// history is useful for a player's study review, but it is mutable browser
+// data and must never be merged into or inflate an authoritative board.
+function _getVerifiedQuizLeaderboardRows(view = "week") {
+  const remoteRows = typeof window !== "undefined" && typeof window.getRemotePlayerLeaderboardRows === "function"
+    ? window.getRemotePlayerLeaderboardRows(view === "season" ? "season" : "week")
+    : [];
+  const settings = _getPlayerQuizSettings();
+  const normalized = (Array.isArray(remoteRows) ? remoteRows : [])
+    .map((row, index) => {
+      const name = _normalizeQuizPlayerName(row?.name || row?.player || "");
+      if (!name) return null;
+      const totalPoints = Math.max(0, Number(row.totalPoints ?? row.points ?? 0) || 0);
+      const rewardPoints = Math.max(0, Number(row.rewardPoints ?? 0) || 0);
+      const quizPoints = Math.max(0, Number(row.quizPoints ?? (totalPoints - rewardPoints)) || 0);
+      const answered = Math.max(0, Number(row.answered ?? 0) || 0);
+      const correct = Math.max(0, Number(row.correct ?? 0) || 0);
+      const percent = Number.isFinite(Number(row.percent))
+        ? Math.max(0, Math.min(100, Math.round(Number(row.percent))))
+        : (answered ? Math.round((correct / answered) * 100) : 0);
+      const rank = Number(row.rank);
+      return {
+        name,
+        points: totalPoints,
+        totalPoints,
+        quizPoints,
+        rewardPoints,
+        questionPoints: Math.max(0, Number(row.questionPoints ?? 0) || 0),
+        answerPoints: Math.max(0, Number(row.answerPoints ?? 0) || 0),
+        giftPoints: Math.max(0, Number(row.giftPoints ?? 0) || 0),
+        attempts: Math.max(0, Number(row.attempts ?? 0) || 0),
+        answered,
+        correct,
+        stickers: Math.max(0, Number(row.stickers ?? 0) || 0),
+        percent,
+        rank: Number.isInteger(rank) && rank > 0 ? rank : index + 1,
+        tier: _quizCleanText(row.tier || "", 80) || _getQuizTier(totalPoints, settings),
+        verified: true,
+      };
+    })
+    .filter(Boolean)
+    .sort((a, b) => a.rank - b.rank || b.totalPoints - a.totalPoints || a.name.localeCompare(b.name));
+  return normalized.map((row, index) => ({ ...row, rank: row.rank || index + 1 }));
+}
+
+function _buildQuizLeaderboardRows(attempts, rewards, player, weekKey = "") {
+  const verifiedRows = _getVerifiedQuizLeaderboardRows(weekKey ? "week" : "season");
+  if (verifiedRows.length) return verifiedRows;
+  const settings = _getPlayerQuizSettings();
+  const totals = new Map();
+  const addPoints = (name, points) => {
+    const playerName = _normalizeQuizPlayerName(name);
+    totals.set(playerName, (totals.get(playerName) || 0) + Number(points || 0));
+  };
+  (Array.isArray(attempts) ? attempts : []).forEach((attempt) => {
+    if (weekKey && attempt.weekKey !== weekKey) return;
+    addPoints(attempt.player || player, attempt.totalPoints || 0);
+  });
+  (Array.isArray(rewards) ? rewards : []).forEach((event) => {
+    if (!_isQuizRewardApproved(event)) return;
+    if (weekKey && event.weekKey !== weekKey) return;
+    addPoints(event.player || player, event.points || 0);
+  });
+  _getQuizRosterPlayers().forEach((rosterPlayer) => addPoints(rosterPlayer.name, 0));
+  if (!totals.size) totals.set(_normalizeQuizPlayerName(player), 0);
+  return Array.from(totals.entries())
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 8)
+    .map(([name, points], idx) => ({
+      name,
+      points,
+      totalPoints: points,
+      rank: idx + 1,
+      tier: _getQuizTier(points, settings),
+      verified: false,
+    }));
+}
+
+function _isSignalSprintAttempt(attempt = {}) {
+  return attempt?.sourceType === "signal" && attempt?.quizMode === "signal-sprint";
+}
+
+function _isSignalBattleAttempt(attempt = {}) {
+  return attempt?.sourceType === "signal" && attempt?.quizMode === "signal-battle";
+}
+
+function _isSignalHeatCheckAttempt(attempt = {}) {
+  return attempt?.sourceType === "signal" && attempt?.quizMode === "signal-heat";
+}
+
+function _getSignalSprintAttemptAverageMs(attempt = {}) {
+  const direct = Number(attempt.averageAnswerMs || attempt.review?.gameStats?.averageAnswerMs || 0);
+  if (direct > 0) return direct;
+  const duration = Number(attempt.durationMs || attempt.review?.gameStats?.durationMs || 0);
+  const answered = Number(attempt.answered || 0);
+  return duration > 0 && answered > 0 ? Math.round(duration / answered) : 0;
+}
+
+function _getSignalBattleAttemptReactionMs(attempt = {}) {
+  const direct = Number(attempt.averageReactionMs || attempt.review?.gameStats?.averageReactionMs || 0);
+  if (direct > 0) return direct;
+  return _getSignalSprintAttemptAverageMs(attempt);
+}
+
+function _compareSignalSprintRows(a, b) {
+  return (
+    Number(b.correct || 0) - Number(a.correct || 0) ||
+    Number(b.percent || 0) - Number(a.percent || 0) ||
+    Number(a.averageAnswerMs || Number.MAX_SAFE_INTEGER) - Number(b.averageAnswerMs || Number.MAX_SAFE_INTEGER) ||
+    Number(b.answered || 0) - Number(a.answered || 0) ||
+    _quizEventTimestamp(b.attempt || b) - _quizEventTimestamp(a.attempt || a) ||
+    String(a.name || "").localeCompare(String(b.name || ""))
+  );
+}
+
+function _compareSignalBattleRows(a, b) {
+  return (
+    Number(b.correct || 0) - Number(a.correct || 0) ||
+    Number(a.averageReactionMs || Number.MAX_SAFE_INTEGER) - Number(b.averageReactionMs || Number.MAX_SAFE_INTEGER) ||
+    Number(b.percent || 0) - Number(a.percent || 0) ||
+    _quizEventTimestamp(b.attempt || b) - _quizEventTimestamp(a.attempt || a) ||
+    String(a.name || "").localeCompare(String(b.name || ""))
+  );
+}
+
+function _compareSignalHeatCheckRows(a, b) {
+  return (
+    Number(b.bestStreak || 0) - Number(a.bestStreak || 0) ||
+    Number(b.correct || 0) - Number(a.correct || 0) ||
+    Number(b.percent || 0) - Number(a.percent || 0) ||
+    _quizEventTimestamp(b.attempt || b) - _quizEventTimestamp(a.attempt || a) ||
+    String(a.name || "").localeCompare(String(b.name || ""))
+  );
+}
+
+// Each player keeps their best attempt, but every eligible attempt counts.
+function _buildSignalLeaderboardRows(attempts, player, weekKey, { matches, compare, metrics, empty }) {
+  const bestByPlayer = new Map();
+  for (const attempt of Array.isArray(attempts) ? attempts : []) {
+    if (!matches(attempt) || (weekKey && attempt.weekKey !== weekKey)) continue;
+    const name = _quizPlayerNameFromAttempt(attempt, player);
+    const answered = Math.max(0, Number(attempt.answered || 0));
+    const correct = Math.max(0, Number(attempt.correct || 0));
+    const existing = bestByPlayer.get(name);
+    const row = {
+      name,
+      attempt,
+      attempts: (existing?.attempts || 0) + 1,
+      answered,
+      correct,
+      wrong: Math.max(0, answered - correct),
+      percent: answered ? Math.round((correct / answered) * 100) : 0,
+      ...metrics(attempt),
+      completedAt: attempt.completedAt || "",
+    };
+    if (!existing || compare(row, existing) < 0) bestByPlayer.set(name, row);
+    else existing.attempts += 1;
+  }
+  if (!bestByPlayer.size) {
+    return [{
+      name: _normalizeQuizPlayerName(player || _getQuizPlayerName()),
+      rank: 1,
+      attempts: 0,
+      answered: 0,
+      correct: 0,
+      wrong: 0,
+      percent: 0,
+      ...empty,
+      empty: true,
+    }];
+  }
+  return Array.from(bestByPlayer.values())
+    .sort(compare)
+    .slice(0, 10)
+    .map((row, idx) => ({ ...row, rank: idx + 1 }));
+}
+
+function _buildSignalSprintLeaderboardRows(attempts, player, weekKey = "") {
+  return _buildSignalLeaderboardRows(attempts, player, weekKey, {
+    matches: _isSignalSprintAttempt,
+    compare: _compareSignalSprintRows,
+    metrics: (attempt) => ({
+      averageAnswerMs: _getSignalSprintAttemptAverageMs(attempt),
+      durationMs: Number(attempt.durationMs || attempt.review?.gameStats?.durationMs || 0),
+    }),
+    empty: { averageAnswerMs: 0, durationMs: 0 },
+  });
+}
+
+function _buildSignalHeatCheckLeaderboardRows(attempts, player, weekKey = "") {
+  return _buildSignalLeaderboardRows(attempts, player, weekKey, {
+    matches: _isSignalHeatCheckAttempt,
+    compare: _compareSignalHeatCheckRows,
+    metrics: (attempt) => ({
+      bestStreak: Math.max(0, Number(attempt.bestStreak || 0)),
+      multiplier: Number(attempt.signalCategoryMultiplier || 1),
+    }),
+    empty: { bestStreak: 0 },
+  });
+}
+
+function _buildSignalBattleLeaderboardRows(attempts, player, weekKey = "") {
+  return _buildSignalLeaderboardRows(attempts, player, weekKey, {
+    matches: _isSignalBattleAttempt,
+    compare: _compareSignalBattleRows,
+    metrics: (attempt) => ({ averageReactionMs: _getSignalBattleAttemptReactionMs(attempt) }),
+    empty: { averageReactionMs: 0 },
+  });
+}
+
+function _quizFilteredAttemptsForView(attempts, weekKey, season = false) {
+  return (Array.isArray(attempts) ? attempts : []).filter((attempt) => {
+    if (!attempt || typeof attempt !== "object") return false;
+    return season || attempt.weekKey === weekKey;
+  });
+}
+
+function _quizFilteredRewardsForView(rewards, weekKey, season = false) {
+  return (Array.isArray(rewards) ? rewards : []).filter((event) => {
+    if (!event || typeof event !== "object") return false;
+    if (!_isQuizRewardApproved(event)) return false;
+    return season || event.weekKey === weekKey;
+  });
+}
+
+function _formatQuizQuestionType(type) {
+  if (type === "responsibility") return "Responsibility";
+  if (type === "play_from_rule") return "Rule to Play";
+  if (type === "call") return "Call ID";
+  return String(type || "Question").replace(/[_-]+/g, " ").replace(/\b\w/g, (char) => char.toUpperCase());
+}
+
+function _summarizeQuizQuestionBreakdown(answers) {
+  const summary = {};
+  (Array.isArray(answers) ? answers : []).forEach((answer) => {
+    const type = answer?.questionType || "call";
+    if (!summary[type]) summary[type] = { total: 0, correct: 0, wrong: 0 };
+    summary[type].total += 1;
+    if (answer.correct) {
+      summary[type].correct += 1;
+    } else {
+      summary[type].wrong += 1;
+    }
+  });
+  return summary;
+}
+
+function _quizAddQuestionBreakdown(target, breakdown) {
+  Object.entries(breakdown || {}).forEach(([type, stats]) => {
+    if (!target[type]) target[type] = { total: 0, correct: 0, wrong: 0 };
+    target[type].total += Number(stats?.total || 0);
+    target[type].correct += Number(stats?.correct || 0);
+    target[type].wrong += Number(stats?.wrong || 0);
+  });
+}
+
 function _buildCoachQuizLeaderboardSummary() {
   const attempts = _getPlayerQuizAttempts();
   const rewards = _getPlayerRewardEvents();

@@ -278,17 +278,7 @@ function _gpWireDnd() {
   });
 }
 
-// Called from renderGamePlan -- now mostly a no-op for drag (delegated).
-// Still wires non-drag concerns: dblclick rename on titles, header-action
-// stopPropagation, long-press on box rows.
-function _gpAttachLibraryHandlers() {
-  _gpWireDnd();
-  // Library rows have no other per-row concerns -- delegation handles drag
-  // and data-action handles the checkbox.
-}
-
 function _gpAttachBoxHandlers() {
-  _gpWireDnd();
   const boxes = document.querySelectorAll(".gp-box");
   boxes.forEach((box) => {
     const boxId = box.dataset.boxId;

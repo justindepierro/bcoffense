@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { chmod, copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
@@ -30,6 +30,15 @@ for (const [name, list, floor] of [["unit", unitTests, 90], ["release contract",
 assert(
   !unitTests.some((file) => releaseTests.includes(file)),
   "a test is listed once across the unit and release contract lists",
+);
+
+const discoveredTests = readdirSync(join(root, "tests"))
+  .filter((file) => file.endsWith(".test.mjs"))
+  .map((file) => `tests/${file}`);
+assert.deepEqual(
+  [...unitTests, ...releaseTests].sort(),
+  discoveredTests.sort(),
+  "register each Node test in scripts/unit-tests.json or scripts/release-contract-tests.json",
 );
 
 assert.equal(

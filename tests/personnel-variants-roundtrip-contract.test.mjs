@@ -60,7 +60,7 @@ assert.match(csvExport, /"personnel"/,
   "CSV export deliberately continues to emit the base primary personnel column");
 assert.doesNotMatch(csvExport, /personnelVariants/,
   "CSV remains a flat import/export format and never pretends to preserve variant patches");
-assert.match(csvImport, /const play = \{\};[\s\S]*?result\.push\(play\);/,
+assert.match(csvImport, /function parseCSV\(text\)[\s\S]*?const play = \{\};[\s\S]*?plays\.push\(play\);/,
   "CSV import constructs a new base play instead of mutating existing variant data");
 
 console.log("personnel variants round-trip contract: backups and canonical workspace preserve variants; CSV stays base-only");

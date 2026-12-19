@@ -1196,10 +1196,6 @@ async function openScriptPacketBuilder() {
     packetTitle: `${currentScript.name || "Practice Script"} Diagram Packet`,
     includeScriptTables: false,
     includeDiagrams: true,
-    // A packet is a script handout, not a diagram-only report. Never let an
-    // older local preference silently drop plays that have not resolved a
-    // diagram yet.
-    includeMissingImages: true,
     showMeta: true,
     showDefense: false,
     showCoaching: false,
@@ -1242,9 +1238,6 @@ let _scriptPacketPrintOptions = {
   diagramDensity: "large",
   includeScriptTables: false,
   includeDiagrams: true,
-  // Kept for backwards compatibility with saved option objects. Packet
-  // rendering deliberately includes every play regardless of this value.
-  includeMissingImages: true,
   showMeta: true,
   showDefense: true,
   showCoaching: true,
@@ -1294,9 +1287,6 @@ function _scriptPacketOptionsFromOverlay(overlay, selectedDensity) {
     diagramDensity: selectedDensity,
     includeScriptTables: overlay.querySelector("#scriptPacketIncludeTables").checked,
     includeDiagrams: overlay.querySelector("#scriptPacketIncludeDiagrams").checked,
-    // Packet integrity is an invariant: a play with no diagram receives a
-    // clearly marked card instead of quietly disappearing from the handout.
-    includeMissingImages: true,
     showMeta: overlay.querySelector("#scriptPacketShowMeta").checked,
     showDefense: overlay.querySelector("#scriptPacketShowDefense").checked,
     showCoaching: overlay.querySelector("#scriptPacketShowCoaching").checked,
