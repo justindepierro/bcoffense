@@ -7,6 +7,7 @@ See the [development guide](../README.md), [coding conventions](../AGENTS.md) an
 ## Architecture and design
 
 - [Architecture](architecture/ARCHITECTURE.md)
+- [Play labels, Game Plan membership and teaching review](architecture/PLAY_LABELS.md)
 - [Coach Grid Theme](architecture/COACH_GRID_THEME.md)
 - [Call Sheet Print Architecture](architecture/CALLSHEET_PRINT_ARCHITECTURE.md)
 - [Library Surface Architecture](architecture/LIBRARY_SURFACE_ARCHITECTURE.md)

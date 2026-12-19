@@ -558,52 +558,28 @@ const GP_BOX_DESCRIPTIONS = {
 // Scenario coverage scoreboard — each item maps to a real-world game situation
 // the coach should have plays ready for. Click a tile to auto-apply the
 // matching filter set on the library.
+function _gpCoverageScenario(id, label, filters) {
+  const criteria = Object.entries(filters);
+  return {
+    id, label, filters,
+    match: (play) => criteria.every(([field, value]) => _gpFilterAnyFieldMatches(play, [field], value)),
+  };
+}
+
 const GP_COVERAGE_SCENARIOS = [
+  _gpCoverageScenario("1st-down", "1st Down", { preferredDown: "1" }),
+  _gpCoverageScenario("3rd-short", "3rd & Short", { preferredDown: "3", preferredDistance: "Short" }),
+  _gpCoverageScenario("3rd-med", "3rd & Med", { preferredDown: "3", preferredDistance: "Medium" }),
+  _gpCoverageScenario("3rd-long", "3rd & Long", { preferredDown: "3", preferredDistance: "Long" }),
   {
-    id: "1st-down", label: "1st Down",
-    filters: { preferredDown: "1" },
-    match: (p) => p.preferredDown === "1"
+    // The single-value field selector cannot express both red zones.
+    id: "rz", label: "Red Zone", filters: {},
+    match: (play) => ["Lo-RZ", "Hi-RZ"].some((zone) => _gpFilterAnyFieldMatches(play, ["preferredFieldPosition"], zone)),
   },
-  {
-    id: "3rd-short", label: "3rd & Short",
-    filters: { preferredDown: "3", preferredDistance: "Short" },
-    match: (p) => p.preferredDown === "3" && p.preferredDistance === "Short"
-  },
-  {
-    id: "3rd-med", label: "3rd & Med",
-    filters: { preferredDown: "3", preferredDistance: "Medium" },
-    match: (p) => p.preferredDown === "3" && p.preferredDistance === "Medium"
-  },
-  {
-    id: "3rd-long", label: "3rd & Long",
-    filters: { preferredDown: "3", preferredDistance: "Long" },
-    match: (p) => p.preferredDown === "3" && p.preferredDistance === "Long"
-  },
-  {
-    id: "rz", label: "Red Zone",
-    filters: {},
-    match: (p) => p.preferredFieldPosition === "Lo-RZ" || p.preferredFieldPosition === "Hi-RZ"
-  },
-  {
-    id: "goal-line", label: "Goal Line",
-    filters: { preferredFieldPosition: "Goal Line" },
-    match: (p) => p.preferredFieldPosition === "Goal Line"
-  },
-  {
-    id: "backed-up", label: "Backed Up",
-    filters: { preferredFieldPosition: "Backed Up" },
-    match: (p) => p.preferredFieldPosition === "Backed Up"
-  },
-  {
-    id: "2-min", label: "2 Min",
-    filters: { preferredSituation: "2 Minute" },
-    match: (p) => p.preferredSituation === "2 Minute"
-  },
-  {
-    id: "4-min", label: "4 Min",
-    filters: { preferredSituation: "4 Minute" },
-    match: (p) => p.preferredSituation === "4 Minute"
-  },
+  _gpCoverageScenario("goal-line", "Goal Line", { preferredFieldPosition: "Goal Line" }),
+  _gpCoverageScenario("backed-up", "Backed Up", { preferredFieldPosition: "Backed Up" }),
+  _gpCoverageScenario("2-min", "2 Min", { preferredSituation: "2 Minute" }),
+  _gpCoverageScenario("4-min", "4 Min", { preferredSituation: "4 Minute" }),
 ];
 
 // Snapshots (saved named plans) storage
@@ -1133,52 +1109,15 @@ function getGamePlanBoardSignatures() {
   return _gpAllAssignedSigs(board);
 }
 
-// Board cards are snapshots.  Their editable call text can change after they
-// are placed, so consumers that need to find the current playbook row must
-// also receive the immutable source IDs carried by newer cards.  Signatures
-// remain for legacy cards that predate source identity.
-function getGamePlanBoardMembership() {
-  const board = _gpEnsureBoard();
-  const signatures = new Set();
-  const sourceIds = new Set();
-  Object.values(board.assignments || {}).forEach((arr) => {
-    (arr || []).forEach((play) => {
-      if (!play) return;
-      const signature = _gpPlaySignature(play);
-      if (signature) signatures.add(signature);
-      const sourceId = typeof getStablePlaySourceId === "function"
-        ? getStablePlaySourceId(play)
-        : String(play.playbookId || play.sourcePlayId || play.originalPlayId || play.id || "").trim();
-      if (sourceId) sourceIds.add(sourceId);
-    });
-  });
-  return { signatures, sourceIds };
+// Board membership includes Holding. A week tag alone never places a call
+// in a bucket. Build once per filter pass, including unique legacy matches.
+function getGamePlanBoardMembership(board = _gpEnsureBoard()) {
+  return buildWorkflowLookup(Object.values(board.assignments || {}).flat());
 }
 
-function isPlayInGamePlanBoard(play) {
-  if (!play) return false;
-  const membership = getGamePlanBoardMembership();
-  const sourceId = typeof getStablePlaySourceId === "function"
-    ? getStablePlaySourceId(play)
-    : String(play.playbookId || play.sourcePlayId || play.originalPlayId || play.id || "").trim();
-  return membership.signatures.has(_gpPlaySignature(play)) ||
-    Boolean(sourceId && membership.sourceIds.has(sourceId));
-}
-
-function _gpFlaggedSigs(flag) {
-  const board = _gpEnsureBoard();
-  const set = new Set();
-  Object.values(board.assignments || {}).forEach((arr) => {
-    (arr || []).forEach((p) => {
-      if (_gpHasFlag(p, flag)) set.add(_gpPlaySignature(p));
-    });
-  });
-  return set;
-}
-
-function isPlayFlaggedInGamePlan(play, flag) {
-  if (!play) return false;
-  return _gpFlaggedSigs(flag).has(_gpPlaySignature(play));
+function getGamePlanFlagLookup(flag, board = _gpEnsureBoard()) {
+  const entries = Object.values(board.assignments || {}).flat();
+  return buildWorkflowLookup(entries.filter((play) => _gpHasFlag(play, flag)));
 }
 
 function getGamePlanFlaggedPlays(flag) {
@@ -1199,23 +1138,22 @@ function getGamePlanFlaggedPlays(flag) {
 }
 
 function getGamePlanFlaggedCount(flag) {
-  return _gpFlaggedSigs(flag).size;
+  return plays.filter(getGamePlanFlagLookup(flag)).length;
 }
 
 /* -------------------------------------------------------------------------
    Filtering library
    ------------------------------------------------------------------------- */
 
-function _gpFilteredLibrary(board) {
+function _gpFilteredLibrary(board, onBoard = getGamePlanBoardMembership(board)) {
   if (!Array.isArray(plays)) return [];
-  const assignedSigs = _gpAllAssignedSigs(board);
   const search = (_gpFilters.search || "").trim().toLowerCase();
   return plays.filter(
     (play) =>
       _gpPlayAllowedOnBoard(play, board) &&
       _gpPlayMatchesCurrentFilters(play, board, {
         includeHideAssigned: true,
-        assignedSigs,
+        onBoard,
         search,
       }),
   );
@@ -1279,7 +1217,11 @@ function _gpPersonnelFilterMatches(play, filterValue) {
 function _gpFilterAnyFieldMatches(play, fields, target) {
   const wanted = _gpFilterNorm(target);
   if (!wanted) return true;
-  return fields.some((field) => _gpFilterValueMatches(play?.[field], wanted));
+  return fields.some((field) => {
+    const value = play?.[field];
+    if (_gpFilterValueMatches(value, wanted)) return true;
+    return field.startsWith("preferred") && splitPreferredValues(String(value ?? "")).includes(wanted);
+  });
 }
 
 function _gpFilterAnyFieldIncludes(play, fields, needle) {
@@ -1314,7 +1256,6 @@ function _gpPlayMatchesCurrentFilters(p, board, options = {}) {
   const search = options.search !== undefined
     ? options.search
     : (_gpFilters.search || "").trim().toLowerCase();
-  const assignedSigs = options.assignedSigs || _gpAllAssignedSigs(board);
   const gw = typeof getGameWeek === "function" ? getGameWeek() : null;
   const opponent = gw && gw.opponentName ? gw.opponentName : null;
 
@@ -1341,7 +1282,7 @@ function _gpPlayMatchesCurrentFilters(p, board, options = {}) {
     if (!opponent) return false;
     if (typeof isPlayTaggedForOpponent === "function" && !isPlayTaggedForOpponent(p, opponent)) return false;
   }
-  if (includeHideAssigned && _gpFilters.hideAssigned && assignedSigs.has(_gpPlaySignature(p))) return false;
+  if (includeHideAssigned && _gpFilters.hideAssigned && (options.onBoard || getGamePlanBoardMembership(board))(p)) return false;
   if (search) {
     const runtimeIndex =
       typeof getPlaybookRuntimeIndex === "function" ? getPlaybookRuntimeIndex() : null;

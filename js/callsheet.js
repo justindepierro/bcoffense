@@ -522,7 +522,7 @@ async function autoPopulateCallSheet() {
     const originalState = JSON.stringify([callSheet, callSheetSettings, CALLSHEET_CATEGORIES, plays]);
     const originalVision = typeof isVisionMode === "function" && isVisionMode();
     const ok = await showConfirm(
-      "This will clear the current call sheet and repopulate from your playbook based on preferred fields and play types. Continue?",
+      "Replace the current Call Sheet using the full Playbook, including calls outside Game Plan? Placement uses preferred fields and play types. Under the default rules, Short Yardage can put a call in both third-and-short categories.",
       {
         title: "Auto-Populate Call Sheet",
         icon: "⚡",
@@ -1587,6 +1587,11 @@ function csPlayKey(play) {
     : getPlayIdentityKey(play, "core", { normalizeCase: true, trim: false });
 }
 
+function callSheetVariantKey(play) {
+  const source = workflowLocationKey(play);
+  return source ? JSON.stringify([source, _gpAssignmentVariantId(play)]) : "";
+}
+
 function getCallSheetUsedPlayKeys() {
   const used = new Set();
   if (!callSheet || typeof callSheet !== "object") return used;
@@ -1596,7 +1601,8 @@ function getCallSheetUsedPlayKeys() {
     ["left", "right"].forEach((side) => {
       const list = Array.isArray(bucket[side]) ? bucket[side] : [];
       list.forEach((play) => {
-        if (play && !play._blank && !play._divider) used.add(csPlayKey(play));
+        const key = workflowLocationKey(play);
+        if (key) used.add(key);
       });
     });
   });
@@ -2012,7 +2018,7 @@ function updateNotOnSheetPanel(tab) {
 
   // --- Tab counts ---
   // Playbook: playbook plays not on CS
-  const pbMissing = plays.filter((p) => !onSheet.has(csPlayKey(p)));
+  const pbMissing = plays.filter((p) => !onSheet.has(workflowLocationKey(p)));
 
   // GP: game plan plays not on CS (#163)
   const gpMissing = [];
@@ -2022,7 +2028,7 @@ function updateNotOnSheetPanel(tab) {
     Object.entries(board.assignments || {}).forEach(([boxId, boxPlays]) => {
       if (boxId === GP_HOLDING_ID) return;
       (boxPlays || []).forEach((p) => {
-        const k = csPlayKey(p);
+        const k = workflowLocationKey(p) || p;
         if (!seen.has(k)) {
           seen.add(k);
           if (!onSheet.has(k)) gpMissing.push(p);
@@ -2039,7 +2045,7 @@ function updateNotOnSheetPanel(tab) {
       wristbandCards.forEach((card) => {
         (card.data || []).forEach((p) => {
           if (p && p.play) {
-            const k = csPlayKey(p);
+            const k = workflowLocationKey(p) || p;
             if (!seen.has(k)) {
               seen.add(k);
               if (!onSheet.has(k)) wbMissing.push(p);
@@ -2053,11 +2059,10 @@ function updateNotOnSheetPanel(tab) {
   // Stale: CS plays not in the playbook (#165)
   const stale = [];
   try {
-    const allPlayKeys = new Set(plays.map((p) => csPlayKey(p)));
     Object.entries(callSheet).forEach(([catId, cat]) => {
       [...(cat.left || []), ...(cat.right || [])].forEach((p) => {
         if (!p || p._blank || p._divider) return;
-        if (!allPlayKeys.has(csPlayKey(p))) stale.push({ play: p, catId });
+        if (!resolveWorkflowPlay(p)) stale.push({ play: p, catId });
       });
     });
   } catch (_) { /* benign: playbook may be empty/unloaded */ }
@@ -2089,7 +2094,7 @@ function updateNotOnSheetPanel(tab) {
     if (stale.length === 0) {
       html += `<div class="cs-nos-empty">✅ No stale plays — all sheet plays exist in the playbook.</div>`;
     } else {
-      html += `<div class="cs-nos-count">⚠️ ${stale.length} plays on the sheet no longer exist in the playbook:</div>`;
+      html += `<div class="cs-nos-count">⚠️ ${stale.length} sheet entries have no unique Playbook match:</div>`;
       stale.forEach(({ play: p, catId }) => {
         const cat = [...CALLSHEET_FRONT, ...CALLSHEET_BACK].find((c) => c.id === catId);
         const catName = cat ? getCategoryDisplayName(cat) : catId;
@@ -2213,7 +2218,7 @@ function updateCSSourceBar() {
     if (typeof script !== "undefined") {
       const rows = script.filter((s) => !s.isSeparator);
       scriptTotal = rows.length;
-      scriptOnCS = rows.filter((p) => onSheet.has(csPlayKey(p))).length;
+      scriptOnCS = rows.filter((p) => onSheet.has(workflowLocationKey(p))).length;
     }
   } catch (_) { /* benign: script module may not be loaded */ }
 
@@ -2291,15 +2296,14 @@ async function finalizeWeek() {
   }
 
   // #174: No stale plays (plays in CS but deleted from playbook)
-  const allPlayKeys = new Set(plays.map((p) => csPlayKey(p)));
   let stalePlays = 0;
   Object.values(callSheet).forEach((cat) => {
     [...(cat.left || []), ...(cat.right || [])].forEach((p) => {
-      if (!allPlayKeys.has(csPlayKey(p))) stalePlays++;
+      if (p && !p._blank && !p._divider && !resolveWorkflowPlay(p)) stalePlays++;
     });
   });
   if (stalePlays > 0) {
-    issues.push(`<li>⚠️ ${stalePlays} play${stalePlays !== 1 ? "s" : ""} on the sheet no longer exist in the playbook</li>`);
+    issues.push(`<li>⚠️ ${stalePlays} sheet ${stalePlays === 1 ? "entry has" : "entries have"} no unique Playbook match</li>`);
   } else {
     checks.push("<li>✅ No stale/removed plays on the sheet</li>");
   }

@@ -39,7 +39,10 @@ window._gpDrawerVisiblePlays = [];
 /* ---------- Source plays ---------------------------------------------------- */
 
 function _gpDrawerPlayKey(play) {
-  if (typeof csPlayKey === "function") return csPlayKey(play);
+  const source = callSheetVariantKey(play);
+  if (source) return source;
+  // Keep unresolved manual calls available to drag, without claiming a
+  // matching location on the sheet or another opponent's board.
   if (typeof _gpPlaySignature === "function") return _gpPlaySignature(play);
   return typeof playSignature === "function" ? playSignature(play) : "";
 }
@@ -166,7 +169,7 @@ function _gpDrawerFilterAndSort(source, usageMap) {
 
 function _gpDrawerUseCount(play, usageMap) {
   if (!usageMap) return 0;
-  const arr = usageMap[_gpDrawerPlayKey(play)] || [];
+  const arr = usageMap[callSheetVariantKey(play)] || [];
   return arr.reduce((sum, usage) => sum + (usage.count || 1), 0);
 }
 
@@ -211,7 +214,7 @@ function _gpDrawerBuildUsageMap() {
       const arr = Array.isArray(bucket[side]) ? bucket[side] : [];
       arr.forEach((play) => {
         if (!play) return;
-        const sig = _gpDrawerPlayKey(play);
+        const sig = callSheetVariantKey(play);
         if (!sig) return;
         // Count once per bucket (both hashes => single chip), but bump count if
         // the same play is in both hashes of the same bucket.
@@ -341,7 +344,7 @@ function _gpDrawerRender() {
           : escapeHtml(play.play || "");
       const meta = [play.personnel, play.formation, play.type].filter(Boolean).join(" • ");
       const highlightedMeta = q ? _gpDrawerHighlight(meta, q) : escapeHtml(meta);
-      const sig = _gpDrawerPlayKey(play);
+      const sig = callSheetVariantKey(play);
       const uses = (sig && usageMap[sig]) || [];
       const totalUses = _gpDrawerUseCount(play, usageMap);
       const usageBadge = totalUses

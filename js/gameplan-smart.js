@@ -387,7 +387,7 @@ async function gpSuggestFillBox(boxId) {
     );
     return;
   }
-  const assignedSigs = _gpAllAssignedSigs(board);
+  const onBoard = getGamePlanBoardMembership(board);
   const pictureLabels = {
     wideZone: "🌊 WZ",
     pullers: "🔁 Pull",
@@ -399,7 +399,7 @@ async function gpSuggestFillBox(boxId) {
     const tagged = opponent && typeof isPlayTaggedForOpponent === "function" && isPlayTaggedForOpponent(p, opponent) ? "🎯 " : "";
     const pic = visionOn && typeof getPlayPicture === "function" ? getPlayPicture(p) : null;
     const picBadge = pic && pictureLabels[pic] ? ` [${pictureLabels[pic]}]` : "";
-    const dup = assignedSigs.has(sig) ? " ⓘ on board" : "";
+    const dup = onBoard(p) ? " ⓘ on board" : "";
     const label = tagged + [p.type, p.formation, p.personnel, p.play].filter(Boolean).join(" • ") + picBadge + dup;
     return { value: sig, label };
   });

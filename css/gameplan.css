@@ -4889,3 +4889,42 @@ body.gp-printing .gp-print-detail-val {
   }
   body.shell-phone .gp-play-context-menu .cs-ctx-item { min-height: var(--tap-min); }
 }
+
+/* Plan Health teaching review uses the modal's existing scroll area. */
+.gp-teaching {
+  overflow-wrap: anywhere;
+  font-size: var(--font-size-sm);
+}
+.gp-teaching h4 {
+  margin: 0 0 var(--space-xs);
+  color: var(--color-text);
+  font-size: var(--font-size-base);
+}
+.gp-teaching details {
+  margin-top: var(--space-sm);
+  border: 1px solid var(--color-border-light);
+  border-radius: var(--radius-md);
+}
+.gp-teaching summary {
+  padding: 12px;
+  cursor: pointer;
+  font-weight: 700;
+  color: var(--color-text);
+}
+.gp-teaching ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.gp-teaching li {
+  display: grid;
+  gap: 2px;
+  padding: 10px 12px;
+  border-top: 1px solid var(--color-border-light);
+  font-size: var(--font-size-xs);
+}
+.gp-teaching strong,
+.gp-teaching-status {
+  font-size: var(--font-size-sm);
+  color: var(--color-text);
+}

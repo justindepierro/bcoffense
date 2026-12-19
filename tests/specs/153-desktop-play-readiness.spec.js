@@ -327,3 +327,110 @@ test("Swipe View scores and logs the visible call through Coaches and Minimum", 
   await expect(lastUndo).toBeHidden();
   await expect(lastUndo).toHaveCount(0, { timeout: 5500 });
 });
+
+test("Plan Health separates taught components, planned reps and private rep history", async ({ page }, info) => {
+  await openPlaybook(page, "admin", {
+    [target.id]: { logs: [{ count: 4 }] },
+    [decoy.id]: { logs: [{ count: 9 }] },
+  });
+  await goToTab(page, "gameplan");
+  await page.evaluate(() => {
+    const [trips, bunch] = plays;
+    bunch.personnelVariants = [{ id: "heavy", personnel: "21", overrides: { formation: "Wing" } }];
+    invalidatePlaybookRuntimeIndex();
+    saveInstallationData({ installed: { formation: ["Bunch"], personnel: ["11", "12"], play: ["Audit Power"] } });
+    const board = _gpCreateEmptyBoard();
+    board.assignments.Run = [bunch, trips, { ...bunch, personnelVariantId: "heavy" }];
+    board.assignments.Pass = [bunch, { ...trips, id: "deleted", play: "Old call" }];
+    board.assignments[GP_HOLDING_ID] = [{ ...trips, id: "holding", play: "Undrafted" }];
+    _gpSaveBoards({ [_gpActiveOpponentKey()]: board });
+    script = [{ isSeparator: true }, { ...trips, reps: 2 }, { ...bunch, reps: 3 },
+      { ...bunch, id: "local", playbookId: bunch.id, play: "Old wording", reps: 2 },
+      { ...bunch, scriptPersonnelVariantId: "heavy", reps: 6 }];
+    document.getElementById("scriptName").value = "Tuesday";
+    renderGamePlan();
+  });
+  const before = await savedRecords(page);
+  const gauge = page.locator("#gameplan .gp-health");
+  await gauge.click();
+  const review = page.locator(".gp-teaching");
+  await expect(review).toContainText("Needs teaching · 2 of 3 checked");
+  await expect(review).toContainText("Tuesday");
+  await expect(review).not.toContainText("Undrafted");
+  await expect(review).toContainText("Old call");
+  await review.locator("summary").filter({ hasText: "Missing components" }).press("Enter");
+  const trips = review.locator("li").filter({ hasText: "Trips Audit Power" });
+  await expect(trips).toBeVisible();
+  await expect(trips).toContainText("Formations · Trips");
+  await expect(trips).toContainText("2 planned reps");
+  await expect(trips).toContainText("9 logged reps");
+  await expect(review.locator("li").filter({ hasText: "Wing" })).toContainText("6 planned reps");
+  await review.getByText(/Checklist complete/).click();
+  const bunch = review.locator("li").filter({ hasText: "Bunch" });
+  await expect(bunch).toHaveCount(1);
+  await expect(bunch).toContainText("5 planned reps");
+  await expect(bunch).toContainText("4 logged reps");
+  await page.screenshot({ path: info.outputPath("teaching.png"), animations: "disabled" });
+  for (const width of [820, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    await expect(review).toBeVisible();
+    expect(await review.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  }
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.keyboard.press("Escape");
+  await expect(gauge).toBeFocused();
+  expect(await savedRecords(page)).toEqual(before);
+  await page.evaluate(() => {
+    storageManager.set(STORAGE_KEYS.COACH_GRADING_TEST, false);
+    saveInstallationData({ installed: { formation: ["Bunch", "Trips"], personnel: ["11", "12"], play: ["Audit Power"] } });
+    script = [];
+  });
+  await gauge.click();
+  await expect(review).toContainText("Needs teaching · 1 of 3 checked");
+  await expect(review).not.toContainText("logged");
+  await expect(review).not.toContainText("0 planned reps");
+});
+
+test("A Call Sheet third-down label never assigns an identical play to Game Plan", async ({ page }) => {
+  await openPlaybook(page, "coach");
+  const result = await page.evaluate(() => {
+    const first = { ...plays[0], preferredDown: "3", preferredDistance: "Long" };
+    const second = { ...first, id: "separate" };
+    plays = [first, second];
+    invalidatePlaybookRuntimeIndex();
+    const board = _gpCreateEmptyBoard();
+    board.assignments.Run = [{ ...first, _gpFlags: { jv: true, wb: true } }];
+    board.boxLabels.Run = "Third-down package";
+    _gpSaveBoards({ [_gpActiveOpponentKey()]: board });
+    callSheet["3rd-long"] = { left: [second], right: [] };
+    script = [first];
+    const usageCounts = getPlayUsageIndex();
+    const picker = _csPickerBuildRefreshContext({ gamePlanOnly: true, jvOnly: true });
+    const usage = _gpDrawerBuildUsageMap();
+    return {
+      assigned: plays.map(picker.gamePlanMembership),
+      jv: plays.map(picker.isJv),
+      wb: plays.map(getGamePlanFlagLookup("wb")),
+      scriptCounts: plays.map((p) => usageCounts.get(p).script),
+      locations: plays.map((p) => picker.locationsByKey.get(workflowLocationKey(p)) || []),
+      board: plays.map((p) => _wfFindInGamePlan(p).label || ""),
+      uses: plays.map((p) => _gpDrawerUseCount(p, usage)),
+      onSheet: plays.map((p) => getCallSheetUsedPlayKeys().has(workflowLocationKey(p))),
+      chips: plays.map((p) => _renderWorkflowChips(p, 0)),
+      review: _gpTeachingReview(board),
+    };
+  });
+  expect(result.assigned).toEqual([true, false]);
+  expect(result.jv).toEqual([true, false]);
+  expect(result.wb).toEqual([true, false]);
+  expect(result.scriptCounts).toEqual([1, 0]);
+  expect(result.locations[0]).toEqual([]);
+  expect(result.locations[1][0]).toContain("3rd and Long");
+  expect(result.board).toEqual(["Third-down package", ""]);
+  expect(result.uses).toEqual([0, 1]);
+  expect(result.onSheet).toEqual([false, true]);
+  expect(result.chips[0]).not.toContain("3rd and Long");
+  expect(result.chips[1]).toContain("Call Sheet · 3rd and Long");
+  expect(result.chips[1]).not.toContain("pb-wf-script");
+  expect(result.review).not.toContain("logged");
+});

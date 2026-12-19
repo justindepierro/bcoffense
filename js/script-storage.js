@@ -1511,40 +1511,6 @@ function _scriptUsageWeekLabel(range) {
   return `${range.start.toLocaleDateString("en-US", opts)}-${range.end.toLocaleDateString("en-US", opts)}`;
 }
 
-function _scriptUsageKeys(play) {
-  if (!play || play.isSeparator) return [];
-  const keys = [];
-  if (play.id) keys.push(`id:${String(play.id)}`);
-  if (typeof getPlayIdentityKey === "function") {
-    const core = getPlayIdentityKey(play, "core", { trim: false });
-    if (core) keys.push(`core:${core}`);
-    const name = getPlayIdentityKey(play, "name", { normalizeCase: true });
-    if (name) keys.push(`name:${name}`);
-    if (typeof getPlayCompareKey === "function") {
-      const compareCore = getPlayCompareKey(play, "core");
-      if (compareCore) keys.push(`ccore:${compareCore}`);
-      const compareName = getPlayCompareKey(play, "name");
-      if (compareName) keys.push(`cname:${compareName}`);
-    }
-  } else if (play.play || play.formation) {
-    keys.push(`name:${String(play.formation || "").toLowerCase()}|${String(play.play || "").toLowerCase()}`);
-  }
-  return [...new Set(keys)];
-}
-
-function _addScriptUsageCounts(map, play, amount) {
-  _scriptUsageKeys(play).forEach((key) => {
-    map.set(key, (map.get(key) || 0) + amount);
-  });
-}
-
-function _getScriptUsageScopeMax(map, play) {
-  return _scriptUsageKeys(play).reduce(
-    (max, key) => Math.max(max, map.get(key) || 0),
-    0,
-  );
-}
-
 function getPlayUsageIndex() {
   const scriptMap = new Map();
   const weekMap = new Map();
@@ -1558,7 +1524,8 @@ function getPlayUsageIndex() {
     if (!Array.isArray(rows)) return;
     rows.forEach((play) => {
       if (!play || play.isSeparator) return;
-      _addScriptUsageCounts(map, play, getScriptRepCount(play));
+      const source = resolveWorkflowPlay(play);
+      if (source) map.set(source, (map.get(source) || 0) + getScriptRepCount(play));
     });
   };
 
@@ -1586,10 +1553,11 @@ function getPlayUsageIndex() {
   return {
     weekLabel: _scriptUsageWeekLabel(weekRange),
     get(play) {
+      const source = resolveWorkflowPlay(play);
       return {
-        script: _getScriptUsageScopeMax(scriptMap, play),
-        week: _getScriptUsageScopeMax(weekMap, play),
-        season: _getScriptUsageScopeMax(seasonMap, play),
+        script: scriptMap.get(source) || 0,
+        week: weekMap.get(source) || 0,
+        season: seasonMap.get(source) || 0,
       };
     },
   };
@@ -1640,17 +1608,12 @@ function findPlayOnWristband(play) {
   if (!scriptWristband || !scriptWristband.cards) return null;
 
   const cellsPerCard = getWristbandRecordCellCount(scriptWristband);
-  // Durable Playbook identities are copied between Script, Wristband, Game Plan,
-  // and Call Sheet. Wristband cells keep that durable id in `id`, while script
-  // rows keep it in playbookId/sourcePlayId (their `id` is a mutable numeric row
-  // id). Include all of them so a cell's `id` still matches a script play's
-  // playbookId; a numeric row id never collides with a "play_"-style id.
-  const getPersistentPlayIds = (candidate) => new Set(
-    [candidate?.playbookId, candidate?.sourcePlayId, candidate?.originalPlayId, candidate?.wristbandLinkId, candidate?.id]
-      .map((value) => String(value || "").trim())
-      .filter(Boolean),
-  );
-  const persistentIds = getPersistentPlayIds(play);
+  // A repaired link outranks even an earlier same-source cell. Only try
+  // unique legacy wording after checking the entire band for durable links.
+  const sourceId = getStablePlaySourceId(play);
+  const variant = play.scriptPersonnelVariantId || play.personnelVariantId || "base";
+  let sourceNumber = null;
+  const textMatches = [];
   const normalizeWristbandLabel = (value) => typeof normalizePlayCompareValue === "function"
     ? normalizePlayCompareValue(value)
     : String(value || "").trim().toLowerCase();
@@ -1701,18 +1664,17 @@ function findPlayOnWristband(play) {
       cellIdx++
     ) {
       const wristbandPlay = card.data[cellIdx];
+      if (!wristbandPlay || (wristbandPlay.seasonMediaIsolated === true) !== (play.seasonMediaIsolated === true)) continue;
       const wristbandNumber = getWristbandRecordCellNumber(scriptWristband, cardIdx, cellIdx, cellsPerCard);
-      const wristbandIds = getPersistentPlayIds(wristbandPlay);
-      if (
-        wristbandPlay &&
-        persistentIds.size &&
-        Array.from(persistentIds).some((id) => wristbandIds.has(id))
-      ) {
-        return wristbandNumber;
+      if (play.wristbandLinkId && wristbandPlay.wristbandLinkId === play.wristbandLinkId) return wristbandNumber;
+      if ((wristbandPlay.personnelVariantId || "base") !== variant) continue;
+      const cellId = getStablePlaySourceId(wristbandPlay);
+      if (sourceId && cellId) {
+        if (cellId === sourceId && sourceNumber == null) sourceNumber = wristbandNumber;
+        continue;
       }
-      if (wristbandPlay && playsMatch(play, wristbandPlay)) {
-        return wristbandNumber;
-      }
+      if (play.seasonMediaIsolated === true) continue;
+      if (matchesWorkflowPlay(wristbandPlay, play)) textMatches.push(wristbandNumber);
       // Imported wristbands can use abbreviated calls (for example, “BB”
       // while the Script says “Bob”). Match only a shared play-specific One
       // Word or play name, and only if it maps to exactly one wristband cell.
@@ -1729,6 +1691,8 @@ function findPlayOnWristband(play) {
       }
     }
   }
+  if (sourceNumber != null) return sourceNumber;
+  if (textMatches.length === 1) return textMatches[0];
   if (fallbackMatches.length === 1) return fallbackMatches[0];
   return canonicalMatches.length === 1 ? canonicalMatches[0] : null;
 }

@@ -79,7 +79,8 @@ function _gpRenderHealthGauge(board, draftedPlays) {
   const offset = c - (h.score / 100) * c;
   return `
     <button class="gp-health" data-action="openGamePlanHealthDetail"
-      title="Plan Health: ${h.score}/100 — click for breakdown">
+      aria-label="Plan Health ${h.score} of 100, ${h.label}. Review teaching and practice reps"
+      title="Plan Health: ${h.score}/100 — review teaching, practice reps and score">
       <svg class="gp-health-svg" viewBox="0 0 50 50" aria-hidden="true">
         <circle class="gp-health-track" cx="25" cy="25" r="${r}" />
         <circle class="gp-health-fill gp-health-${status}" cx="25" cy="25" r="${r}"
@@ -92,8 +93,122 @@ function _gpRenderHealthGauge(board, draftedPlays) {
     </button>`;
 }
 
+// Compare only real board assignments. Holding, week tags, recommendations
+// and preferred situations are not drafted calls. Count a Script row once
+// even when its call appears in more than one bucket.
+function _gpTeachingReview(board) {
+  if (!canAccessTab("gameplan")) return "";
+  const groups = new Map();
+  const unmatched = [];
+  const keyFor = (source, variant, personnel) =>
+    JSON.stringify([workflowLocationKey(source), variant, getPersonnelVariantComparisonKey(personnel)]);
+  for (const box of _gpGetBoardBoxes(board, { includeHolding: false, includeHidden: true })) {
+    const label = box.label + (board.hiddenBoxes?.includes(box.id) ? " (hidden)" : "");
+    for (const copy of board.assignments[box.id] || []) {
+      if (!copy || copy._blank || copy._divider) continue;
+      const source = resolveWorkflowPlay(copy);
+      const variant = _gpAssignmentVariantId(copy);
+      if (!source || (variant !== "base" && !getPlayPersonnelVariant(source, variant))) {
+        unmatched.push({ play: copy, boxes: new Set([label]) });
+        continue;
+      }
+      const play = _gpBoxDisplayPlay({ ...source, personnelVariantId: variant,
+        gamePlanPersonnelOverride: copy.gamePlanPersonnelOverride }, source);
+      const key = keyFor(source, variant, play.personnel);
+      if (!groups.has(key)) groups.set(key, { play, source, boxes: new Set(), planned: 0 });
+      groups.get(key).boxes.add(label);
+    }
+  }
+  if (!groups.size && !unmatched.length) {
+    return '<p class="gp-health-explainer">Draft a call outside Holding to review teaching and practice reps.</p>';
+  }
+
+  const canPlan = canAccessTab("script") && Array.isArray(script);
+  const hasPractice = canPlan && script.some((row) => row && !row.isSeparator && !row._blank);
+  if (hasPractice) {
+    for (const row of script) {
+      const source = resolveWorkflowPlay(row);
+      if (!source) continue;
+      const variant = row.scriptPersonnelVariantId || row.personnelVariantId || "base";
+      const personnel = variant === "base"
+        ? normalizeScriptPersonnelOverride(row.scriptPersonnelOverride) || source.personnel
+        : getPlayPersonnelVariant(source, variant)?.personnel;
+      const group = groups.get(keyFor(source, variant, personnel));
+      if (group) group.planned += getScriptRepCount(row);
+    }
+  }
+
+  const notes = [];
+  let checklist = null;
+  if (canAccessTab("installation")) {
+    try {
+      const data = storageManager.get(STORAGE_KEYS.INSTALLATION, null, { throwOnError: true });
+      if (data?.installed && typeof data.installed === "object" && Object.values(data.installed).every(Array.isArray)) {
+        checklist = normalizeInstallationDataRecord(data);
+      }
+    } catch {
+      // Unreadable work must never look like an empty checklist.
+    }
+  }
+  if (!checklist) notes.push("Installation checklist unavailable or not started.");
+  if (hasPractice) {
+    const name = document.getElementById("scriptName")?.value.trim();
+    notes.push(name ? `Planned reps from the open Script “${name}”.` : "Planned reps from the open Script.");
+  } else {
+    notes.push(canPlan ? "Open a practice with calls to compare planned reps." : "Practice unavailable.");
+  }
+  let records = null;
+  if (isPlayReadinessCoachRole()) {
+    try {
+      records = storageManager.get(STORAGE_KEYS.PLAY_READINESS, { records: {} }, { throwOnError: true })?.records;
+    } catch {
+      // Keep the checklist and planned counts available on a grading read error.
+    }
+    notes.push(records ? "Logged reps cover all practices and personnel versions of each play." : "Rep history unavailable.");
+  }
+
+  const gaps = [];
+  const covered = [];
+  const unknown = [];
+  function renderRow({ play, boxes }, status, reps = []) {
+    return `<li><strong>${escapeHtml(play.personnel || "")} ${getFullCall(play) || "Unnamed call"}</strong>
+      <span>${escapeHtml([...boxes].join(" · "))}</span>
+      <span class="gp-teaching-status">${escapeHtml(status)}</span>
+      ${reps.length ? `<span>${escapeHtml(reps.join(" · "))}</span>` : ""}</li>`;
+  }
+  for (const group of groups.values()) {
+    const { play, source, planned } = group;
+    const rating = checklist && getPlayInstallRating(play, checklist);
+    const missing = rating?.details.filter((item) => !item.installed) || [];
+    const reps = [];
+    if (hasPractice) reps.push(`${planned} planned rep${planned === 1 ? "" : "s"}`);
+    if (records) {
+      const logged = getReadOnlyLoggedRepCount(source, records);
+      reps.push(logged ? `${logged} logged rep${logged === 1 ? "" : "s"}` : "No reps logged");
+    }
+    if (!rating?.maxStars) {
+      unknown.push(renderRow(group, "Teaching status unknown", reps));
+    } else if (missing.length) {
+      gaps.push(renderRow(group, missing.map((item) => `${item.category} · ${item.value}`).join(" / "), reps));
+    } else {
+      covered.push(renderRow(group, "All listed components taught", reps));
+    }
+  }
+  const section = (label, rows) => rows.length ? `
+    <details><summary tabindex="0">${label} (${rows.length})</summary>
+    <ul>${rows.join("")}</ul></details>` : "";
+  return `<section class="gp-teaching">
+    <h4>Needs teaching${gaps.length || covered.length ? ` · ${gaps.length} of ${gaps.length + covered.length} checked` : ""}</h4>
+    <p>Each drafted call counts once per personnel version. Holding is excluded. ${escapeHtml(notes.join(" "))}</p>
+    ${section("Missing components", gaps)}
+    ${section("Checklist complete", covered)}
+    ${section("Unchecked", unknown)}
+    ${section("Unmatched copies", unmatched.map((row) => renderRow(row, "No unique current Playbook match")))}
+  </section>`;
+}
+
 function openGamePlanHealthDetail() {
-  const board = _gpEnsureBoard();
+  const board = _gpLoadBoards()[_gpActiveOpponentKey()] || _gpCreateEmptyBoard();
   const h = _gpComputePlanHealth(board);
   const rows = h.parts.map((p) => {
     const status = p.score >= 85 ? "ok" : p.score >= 65 ? "good" : p.score >= 40 ? "warn" : "low";
@@ -115,6 +230,7 @@ function openGamePlanHealthDetail() {
         <div class="gp-health-detail-score">${h.score}</div>
         <div class="gp-health-detail-label">${escapeHtml(h.label)}</div>
       </div>
+      ${_gpTeachingReview(board)}
       <div class="gp-health-rows">${rows}</div>
       <p class="gp-health-explainer">
         Score is a weighted blend of how many bucket targets are met (40%),
@@ -122,7 +238,7 @@ function openGamePlanHealthDetail() {
         and whether the Holding box is cleared (10%).
       </p>
     </div>`.replace(/\n\s+/g, " ");
-  showModal(html, { title: "🩺 Plan Health Breakdown", icon: "🩺" });
+  showModal(html, { title: "Plan Health Breakdown", icon: "🩺" });
 }
 
 function _gpTouchPlayerName(play, slot) {
@@ -259,7 +375,7 @@ function openGamePlanCoverageMatrix() {
   }).join("");
   const html = `
     <div class="gp-cmx">
-      <p class="gp-cmx-help">Heatmap of how each box covers the 9 game scenarios. Hot cells = strong coverage, gray = no plays match. Use this to spot gaps.</p>
+      <p class="gp-cmx-help">Rows are actual Game Plan buckets. Columns count preferred situations on the drafted copies. A third-down match does not move a play or put it on the Call Sheet.</p>
       <div class="gp-cmx-scroll" role="region" aria-label="Coverage by bucket and scenario" tabindex="0">
         <table class="gp-cmx-table">
           <thead><tr><th scope="col" class="gp-cmx-corner">Bucket</th>${headerCells}<th scope="col" class="gp-cmx-col-head">Total</th></tr></thead>

@@ -147,8 +147,7 @@ function getRawPlayNamesForBase(baseName) {
  * @param {Object} play - The play object
  * @returns {{ stars: number, maxStars: number, details: Array<{category: string, value: string, installed: boolean}> }}
  */
-function getPlayInstallRating(play) {
-  const data = getInstallationData();
+function getPlayInstallRating(play, data = getInstallationData()) {
   const details = [];
   let stars = 0;
   let maxStars = 0;
@@ -158,7 +157,7 @@ function getPlayInstallRating(play) {
 
     if (cat.id === "formTag") {
       // Check both formTag1 and formTag2
-      const tags = [play.formTag1, play.formTag2].filter(Boolean);
+      const tags = [play.formTag1, play.formTag2].filter(Boolean).map(String);
       if (tags.length > 0) {
         const installed = data.installed[cat.id] || [];
         tags.forEach((tag) => {
@@ -176,8 +175,8 @@ function getPlayInstallRating(play) {
       return; // Skip the normal check
     }
 
-    value = play[cat.field];
-    if (!value || !value.trim()) return; // Skip empty components
+    value = String(play[cat.field] ?? "");
+    if (!value.trim()) return; // Skip empty components
 
     maxStars++;
     const installed = data.installed[cat.id] || [];

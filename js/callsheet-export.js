@@ -17,17 +17,17 @@ function isPlayOnCallSheet(play, categoryId) {
   return checkArr(data.left || []) || checkArr(data.right || []);
 }
 
-function getCallSheetPlayLocations(play) {
+function getCallSheetPlayLocations(play, matches = samePlayRef) {
   const locations = [];
 
   CALLSHEET_CATEGORIES.forEach((cat) => {
     const data = callSheet[cat.id];
     if (!data) return;
 
-    if ((data.left || []).some((entry) => entry && !entry._blank && !entry._divider && samePlayRef(entry, play))) {
+    if ((data.left || []).some((entry) => entry && !entry._blank && !entry._divider && matches(entry, play))) {
       locations.push(`${getCategoryDisplayName(cat)} - Left`);
     }
-    if ((data.right || []).some((entry) => entry && !entry._blank && !entry._divider && samePlayRef(entry, play))) {
+    if ((data.right || []).some((entry) => entry && !entry._blank && !entry._divider && matches(entry, play))) {
       locations.push(`${getCategoryDisplayName(cat)} - Right`);
     }
   });

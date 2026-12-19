@@ -2349,6 +2349,61 @@ function getPlaybookRuntimeIndex() {
   return _playbookRuntimeIndex;
 }
 
+// For labels and reports, resolve to one current Playbook row or abstain.
+// A preferred down, scout look or player assignment is not part of the call.
+// Never fall through from a missing stable source to a similar-looking play.
+const WORKFLOW_CALL_FIELDS = [
+  "type", "personnel", "formation", "formTag1", "formTag2", "under", "back",
+  "shift", "motion", "protection", "lineCall", "play", "playTag1", "playTag2",
+  "basePlay", "oneWord", "tempo",
+];
+
+function resolveWorkflowPlay(copy) {
+  if (!copy || copy.isSeparator || copy._divider || copy._blank) return null;
+  const index = getPlaybookRuntimeIndex();
+  if (index.byPlay.has(copy)) return copy;
+  const id = getStablePlaySourceId(copy);
+  const isolated = copy.seasonMediaIsolated === true;
+  if (!id && (isolated || !String(copy.play || "").trim())) return null;
+  // Lazy indexes share Playbook invalidation. A duplicate key stays ambiguous.
+  const field = id ? "workflowSources" : "workflowCalls";
+  const keyFor = id
+    ? (play) => JSON.stringify([play.seasonMediaIsolated === true, getStablePlaySourceId(play)])
+    : (play) => getPlayIdentityKey(play, WORKFLOW_CALL_FIELDS, { normalizeCase: true });
+  if (!index[field]) {
+    const matches = new Map();
+    for (const play of plays) {
+      if (!play || (!id && play.seasonMediaIsolated === true)) continue;
+      const key = keyFor(play);
+      matches.set(key, matches.has(key) ? null : play);
+    }
+    index[field] = matches;
+  }
+  return index[field].get(keyFor(copy)) || null;
+}
+
+// Location badges may also compare two snapshots of a deleted source.
+// An unresolved legacy copy cannot establish a location by name alone.
+function workflowLocationKey(copy) {
+  if (!copy || copy._blank || copy._divider || copy.isSeparator) return "";
+  const play = getStablePlaySourceId(copy) ? copy : resolveWorkflowPlay(copy);
+  if (!play) return "";
+  const id = getStablePlaySourceId(play);
+  if (id) return JSON.stringify([play.seasonMediaIsolated === true, id]);
+  const entry = getPlaybookRuntimeIndex().byPlay.get(play);
+  return entry ? "legacy:" + entry.index : "";
+}
+
+function matchesWorkflowPlay(copy, play) {
+  const source = resolveWorkflowPlay(play);
+  return Boolean(source && resolveWorkflowPlay(copy) === source);
+}
+
+function buildWorkflowLookup(rows) {
+  const keys = new Set(rows.map(workflowLocationKey).filter(Boolean));
+  return (play) => keys.has(workflowLocationKey(play));
+}
+
 function findPlayByGamePlanSignature(sig) {
   if (!sig) return null;
   const index = getPlaybookRuntimeIndex();

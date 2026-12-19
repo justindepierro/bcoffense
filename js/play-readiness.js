@@ -348,6 +348,17 @@ function getPlayReadinessShownStatus(play) {
   };
 }
 
+function countPlayReadinessReps(logs) {
+  return logs.reduce((sum, log) => sum + (parseInt(log.count, 10) || 1), 0);
+}
+
+// Dashboard-style reads must not re-key legacy records or save a default grade.
+function getReadOnlyLoggedRepCount(play, records) {
+  const record = records[getPlayReadinessKey(play)] || records[playSignature(play)];
+  if (!record) return 0;
+  return countPlayReadinessReps(Array.isArray(record.logs) ? record.logs : _migrateRecordToLogs(record));
+}
+
 function getPlayReadinessSummary(play) {
   let record = getPlayReadinessRecord(play);
   // Inline migration if needed
@@ -359,7 +370,7 @@ function getPlayReadinessSummary(play) {
   const logs = record.logs || [];
 
   // Volume: sum of rep counts (each log defaults to 1 rep)
-  const repCount = logs.reduce((sum, log) => sum + (parseInt(log.count, 10) || 1), 0);
+  const repCount = countPlayReadinessReps(logs);
 
   // Scored logs: only those with a real score
   const scoredLogs = logs.filter((log) => log.score >= 1 && !log._unscored);

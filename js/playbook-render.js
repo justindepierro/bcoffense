@@ -189,8 +189,9 @@ function renderPlaybook() {
     const activeTags = activeOpponent && typeof getGamePlanTags === "function"
       ? new Set((getGamePlanTags()[activeOpponent] || []))
       : null;
-    const matchesJv = _getPlaybookJvMatcher();
-    const wbFlagged = typeof _gpFlaggedSigs === "function" ? _gpFlaggedSigs("wb") : new Set();
+    const flagBoard = _gpEnsureBoard();
+    const matchesJv = getGamePlanFlagLookup("jv", flagBoard);
+    const wbFlagged = getGamePlanFlagLookup("wb", flagBoard);
     const _relationSummaries = typeof buildPlayRelationSummaries === "function"
       ? buildPlayRelationSummaries(plays)
       : null;
@@ -220,9 +221,6 @@ function renderPlaybook() {
       const tagSig = meta
         ? meta.tagSig
         : (typeof playSignature === "function" ? playSignature(play) : "");
-      const gpSig = meta
-        ? meta.gpSig
-        : ((typeof _gpPlaySignature === "function") ? _gpPlaySignature(play) : "");
       const onWristband = isPlayOnHighlightedWristband(play);
       const readinessSummary =
         !isStudyPortal &&
@@ -280,7 +278,6 @@ function renderPlaybook() {
         play,
         idx: start + localIdx,
         tagSig,
-        gpSig,
         onWristband,
         gpActive: !!(activeTags && activeTags.has(tagSig)),
         installBadge: typeof getPlayStarBadge === "function" ? getPlayStarBadge(play) : "",
@@ -314,10 +311,10 @@ function renderPlaybook() {
           : "",
       };
       // Table and card share one set of flags and media controls per play.
-      const jvBadge = matchesJv(play, gpSig)
+      const jvBadge = matchesJv(play)
         ? '<span class="pb-jv-badge" title="Marked JV in Game Plan">JV</span>'
         : "";
-      const wbFlagBadge = wbFlagged.has(gpSig)
+      const wbFlagBadge = wbFlagged(play)
         ? `<span class="pb-wbflag-badge" role="img" aria-label="Marked for wristband in Game Plan" title="Marked for wristband in Game Plan">${communicationIcon("device-watch")}</span>`
         : "";
       item.statusBadges = jvBadge + wbFlagBadge + _renderPlaybookMediaBadges(item);
@@ -346,14 +343,14 @@ function renderPlaybook() {
     // _renderWorkflowChips scans the whole script + scout-rec arrays per row
     // (O(rows × arr)) on every filter/sort/page render.
     const _wfScriptLookup =
-      Array.isArray(script) && typeof buildPlaysMatchLookup === "function"
-        ? buildPlaysMatchLookup(script.filter((s) => s && !s.isSeparator))
+      Array.isArray(script) && typeof buildWorkflowLookup === "function"
+        ? buildWorkflowLookup(script.filter((s) => s && !s.isSeparator))
         : null;
     const _wfScoutLookup =
       typeof _tdScoutRecs !== "undefined" &&
       Array.isArray(_tdScoutRecs) &&
-      typeof buildPlaysMatchLookup === "function"
-        ? buildPlaysMatchLookup(_tdScoutRecs.map((r) => r.play))
+      typeof buildWorkflowLookup === "function"
+        ? buildWorkflowLookup(_tdScoutRecs.map((r) => r.play))
         : null;
 
     const view = {
@@ -625,18 +622,18 @@ function _renderWorkflowChips(play, idx, scriptLookup, scoutLookup) {
     if (scriptLookup(play)) {
       chips.push(`<span class="pb-wf-chip pb-wf-script" title="In current practice script">${communicationIcon("clipboard-list")} Script</span>`);
     }
-  } else if (Array.isArray(script) && typeof samePlayRef === "function") {
-    if (script.some((s) => !s.isSeparator && samePlayRef(s, play))) {
+  } else if (Array.isArray(script) && typeof matchesWorkflowPlay === "function") {
+    if (script.some((s) => !s.isSeparator && matchesWorkflowPlay(s, play))) {
       chips.push(`<span class="pb-wf-chip pb-wf-script" title="In current practice script">${communicationIcon("clipboard-list")} Script</span>`);
     }
   }
   // Call Sheet location (#107)
   if (typeof getCallSheetPlayLocations === "function") {
-    const locs = getCallSheetPlayLocations(play);
+    const locs = getCallSheetPlayLocations(play, matchesWorkflowPlay);
     if (locs.length > 0) {
       const label = locs[0].replace(/ - (Left|Right)$/, "");
       const allNames = [...new Set(locs.map((l) => l.replace(/ - (Left|Right)$/, "")))].join(", ");
-      chips.push(`<span class="pb-wf-chip pb-wf-sheet" title="On call sheet: ${escapeHtml(allNames)}">${communicationIcon("file")} ${escapeHtml(label)}</span>`);
+      chips.push(`<span class="pb-wf-chip pb-wf-sheet" title="On call sheet: ${escapeHtml(allNames)}">${communicationIcon("file")} Call Sheet · ${escapeHtml(label)}</span>`);
     }
   }
   // Scout recommended (#108)
@@ -644,8 +641,8 @@ function _renderWorkflowChips(play, idx, scriptLookup, scoutLookup) {
     if (scoutLookup(play)) {
       chips.push(`<span class="pb-wf-chip pb-wf-scout" title="Scout recommended for current opponent">${communicationIcon("search")} Scout</span>`);
     }
-  } else if (typeof _tdScoutRecs !== "undefined" && Array.isArray(_tdScoutRecs) && _tdScoutRecs.length > 0 && typeof playsMatch === "function") {
-    if (_tdScoutRecs.some((r) => playsMatch(r.play, play))) {
+  } else if (typeof _tdScoutRecs !== "undefined" && Array.isArray(_tdScoutRecs) && _tdScoutRecs.length > 0 && typeof matchesWorkflowPlay === "function") {
+    if (_tdScoutRecs.some((r) => matchesWorkflowPlay(r.play, play))) {
       chips.push(`<span class="pb-wf-chip pb-wf-scout" title="Scout recommended for current opponent">${communicationIcon("search")} Scout</span>`);
     }
   }
@@ -1448,12 +1445,13 @@ function openPlayWorkflowPanel(idx, discussion = {}) {
   if (!discussionOnly) {
     // ── Script ──
     const scriptMatches = Array.isArray(script)
-      ? script.reduce((acc, s, i) => { if (!s.isSeparator && typeof playsMatch === "function" && playsMatch(s, play)) acc.push(i); return acc; }, [])
+      ? script.reduce((acc, s, i) => { if (!s.isSeparator && matchesWorkflowPlay(s, play)) acc.push(i); return acc; }, [])
       : [];
     const periodNames = _wfScriptPeriods(scriptMatches);
+    const plannedReps = scriptMatches.reduce((sum, i) => sum + getScriptRepCount(script[i]), 0);
     if (scriptMatches.length > 0) {
       sections.push(_wfSection("clipboard-list", "Practice Script", true,
-        `<span class="pb-wf-s-ok">${scriptMatches.length} rep${scriptMatches.length > 1 ? "s" : ""} in script</span>` +
+        `<span class="pb-wf-s-ok">${plannedReps} rep${plannedReps > 1 ? "s" : ""} in script</span>` +
         (periodNames ? `<span class="pb-wf-s-meta"> · ${escapeHtml(periodNames)}</span>` : "")
       ));
     } else {
@@ -1464,7 +1462,7 @@ function openPlayWorkflowPanel(idx, discussion = {}) {
     }
 
     // ── Call Sheet ──
-    const csLocs = typeof getCallSheetPlayLocations === "function" ? getCallSheetPlayLocations(play) : [];
+    const csLocs = typeof getCallSheetPlayLocations === "function" ? getCallSheetPlayLocations(play, matchesWorkflowPlay) : [];
     const csNames = [...new Set(csLocs.map((l) => l.replace(/ - (Left|Right)$/, "")))];
     if (csNames.length > 0) {
       sections.push(_wfSection("file", "Call Sheet", true,
@@ -1702,7 +1700,7 @@ function _wfFindOnWristband(play) {
   if (!Array.isArray(wristbandCards) || !wristbandCards.length) return { found: false };
   for (const card of wristbandCards) {
     if (!Array.isArray(card.data)) continue;
-    const cellIdx = card.data.findIndex((cell) => cell !== null && typeof samePlayRef === "function" && samePlayRef(cell, play));
+    const cellIdx = card.data.findIndex((cell) => cell !== null && matchesWorkflowPlay(cell, play));
     if (cellIdx >= 0) {
       const col = cellIdx < 20 ? "A" : "B";
       const row = (cellIdx % 20) + 1;
@@ -1717,15 +1715,11 @@ function _wfFindInGamePlan(play) {
     if (typeof _gpEnsureBoard !== "function") return { found: false };
     const board = _gpEnsureBoard();
     if (!board?.assignments) return { found: false };
-    const allBoxes = [...(typeof GP_DEFAULT_BOXES !== "undefined" ? GP_DEFAULT_BOXES : []), ...(board.customBoxes || [])];
-    for (const [boxId, boxPlays] of Object.entries(board.assignments)) {
-      if (!Array.isArray(boxPlays)) continue;
-      if (boxPlays.some((bp) => typeof playsMatch === "function" && playsMatch(bp, play))) {
-        const box = allBoxes.find((b) => b.id === boxId);
-        const label = (board.boxLabels && board.boxLabels[boxId]) || box?.label || boxId;
-        return { found: true, label };
-      }
-    }
+    const labels = _gpGetBoardBoxes(board, { includeHidden: true })
+      .filter((box) => board.assignments[box.id]?.some((entry) => matchesWorkflowPlay(entry, play)))
+      .map((box) => box.label + (board.hiddenBoxes?.includes(box.id) ? " (hidden)" : ""));
+    if (labels.length) return { found: true, label: labels.join(", ") };
+    if (isPlayInGamePlan(play)) return { found: true, label: "Tagged for this opponent · no board bucket" };
   } catch (e) {
     console.warn("Game plan lookup failed for play", e);
   }
@@ -1734,7 +1728,7 @@ function _wfFindInGamePlan(play) {
 
 function _wfGetScoutInfo(play) {
   if (typeof _tdScoutRecs === "undefined" || !Array.isArray(_tdScoutRecs)) return null;
-  const rec = _tdScoutRecs.find((r) => typeof playsMatch === "function" && playsMatch(r.play, play));
+  const rec = _tdScoutRecs.find((r) => matchesWorkflowPlay(r.play, play));
   if (!rec) return null;
   if (Array.isArray(rec.reasons) && rec.reasons.length > 0) return rec.reasons.slice(0, 2).join(" · ");
   return "Recommended for active opponent";

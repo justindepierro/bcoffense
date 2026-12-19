@@ -1,5 +1,4 @@
-let highlightedWristbandPlays = [];
-let highlightedWristbandPlayKeys = new Set();
+let isPlayOnHighlightedWristband = () => false;
 const playbookMediaFilters = new Set();
 let _playbookMediaFilterRefreshPending = false;
 let _playbookMediaFilterRetryRequired = false;
@@ -38,72 +37,10 @@ function highlightWristbandPlays() {
   const select = document.getElementById("playbookWristbandHighlight");
   const wbIdx = select.value;
 
-  if (wbIdx === "") {
-    highlightedWristbandPlays = [];
-    highlightedWristbandPlayKeys = new Set();
-    requestRenderPlaybook();
-    return;
-  }
-
-  const saved = storageManager.get(STORAGE_KEYS.SAVED_WRISTBANDS, []);
-  const wb = saved[parseInt(wbIdx, 10)];
-
-  if (!wb || !wb.cards) {
-    highlightedWristbandPlays = [];
-    highlightedWristbandPlayKeys = new Set();
-    requestRenderPlaybook();
-    return;
-  }
-
-  highlightedWristbandPlays = [];
-  highlightedWristbandPlayKeys = new Set();
-  wb.cards.forEach((card) => {
-    card.data.forEach((play) => {
-      if (play !== null) {
-        highlightedWristbandPlays.push(play);
-        _addHighlightedWristbandKeys(play);
-      }
-    });
-  });
-
+  const saved = wbIdx === "" ? [] : storageManager.get(STORAGE_KEYS.SAVED_WRISTBANDS, []);
+  const cards = saved[parseInt(wbIdx, 10)]?.cards || [];
+  isPlayOnHighlightedWristband = buildWorkflowLookup(cards.flatMap((card) => card.data || []));
   requestRenderPlaybook();
-}
-
-function _addHighlightedWristbandKeys(play) {
-  if (!play || typeof getPlayIdentityKey !== "function") return;
-  highlightedWristbandPlayKeys.add(
-    `core:${getPlayIdentityKey(play, "core", { trim: false })}`,
-  );
-  highlightedWristbandPlayKeys.add(
-    `name:${getPlayIdentityKey(play, "name", { trim: false })}`,
-  );
-  highlightedWristbandPlayKeys.add(
-    `iname:${getPlayIdentityKey(play, "name", { normalizeCase: true })}`,
-  );
-  if (typeof getPlayCompareKey === "function") {
-    highlightedWristbandPlayKeys.add(`ccore:${getPlayCompareKey(play, "core")}`);
-    highlightedWristbandPlayKeys.add(`cname:${getPlayCompareKey(play, "name")}`);
-  }
-}
-
-function isPlayOnHighlightedWristband(play) {
-  if (highlightedWristbandPlays.length === 0) return false;
-  if (highlightedWristbandPlayKeys.size > 0 && typeof getPlayIdentityKey === "function") {
-    return (
-      highlightedWristbandPlayKeys.has(`core:${getPlayIdentityKey(play, "core", { trim: false })}`) ||
-      highlightedWristbandPlayKeys.has(`name:${getPlayIdentityKey(play, "name", { trim: false })}`) ||
-      highlightedWristbandPlayKeys.has(`iname:${getPlayIdentityKey(play, "name", { normalizeCase: true })}`) ||
-      (
-        typeof getPlayCompareKey === "function" &&
-        (
-          highlightedWristbandPlayKeys.has(`ccore:${getPlayCompareKey(play, "core")}`) ||
-          highlightedWristbandPlayKeys.has(`cname:${getPlayCompareKey(play, "name")}`)
-        )
-      )
-    );
-  }
-
-  return highlightedWristbandPlays.some((wbPlay) => playsMatch(play, wbPlay));
 }
 
 const _debouncedFilterPlays = debounce(() => {
@@ -313,34 +250,6 @@ function _isPlayerPlaybookViewer() {
     (currentUser?.role === "coach" && currentUser?.managedCoach === true);
 }
 
-function _getPlaybookJvMatcher() {
-  const flagged = typeof getGamePlanFlaggedPlays === "function" ? getGamePlanFlaggedPlays("jv") : [];
-  if (!flagged.length) return () => false;
-
-  // A board can store a materialized personnel version whose fields differ
-  // from its Playbook row. Older board entries still match by signature.
-  const sourceIds = new Set();
-  const isolatedIds = new Set();
-  const signatures = new Set();
-  const legacySignatures = new Set();
-  flagged.forEach((play) => {
-    const sourceId = getStablePlaySourceId(play);
-    if (play.seasonMediaIsolated === true) {
-      if (sourceId) isolatedIds.add(sourceId);
-      return;
-    }
-    const signature = _gpPlaySignature(play);
-    signatures.add(signature);
-    if (sourceId) sourceIds.add(sourceId);
-    else legacySignatures.add(signature);
-  });
-  return (play, signature) => {
-    const sourceId = getStablePlaySourceId(play);
-    if (play.seasonMediaIsolated === true) return isolatedIds.has(sourceId);
-    return sourceId ? sourceIds.has(sourceId) || legacySignatures.has(signature) : signatures.has(signature);
-  };
-}
-
 function _setPlaybookGroupFilter(arg, toggle = false) {
   if (typeof arg !== "string") return;
   const field = PLAY_GROUP_FIELDS.find(({ key }) => arg.startsWith(key + ":"));
@@ -416,19 +325,19 @@ function filterPlays(options = {}) {
   // A current plan can be built from both board cards and dashboard/playbook
   // tags. They are complementary sources, not fallbacks: preferring a small
   // non-empty board used to hide the rest of a coach's tagged game plan.
-  const boardGamePlanMembership = gamePlanOnly && typeof getGamePlanBoardMembership === "function"
+  const onGamePlanBoard = gamePlanOnly && typeof getGamePlanBoardMembership === "function"
     ? getGamePlanBoardMembership()
-    : {
-      signatures: gamePlanOnly && typeof getGamePlanBoardSignatures === "function"
-        ? getGamePlanBoardSignatures()
-        : new Set(),
-      sourceIds: new Set(),
-    };
+    : () => false;
   const gamePlanKey = gameWeek.opponentName || "__unassigned__";
   const taggedForOpponent = gamePlanOnly && typeof getGamePlanTags === "function"
     ? new Set((getGamePlanTags()[gamePlanKey] || []))
     : new Set();
-  const matchesJv = jvOnly ? _getPlaybookJvMatcher() : null;
+  const matchesJv = jvOnly ? getGamePlanFlagLookup("jv") : null;
+  const recommended = scoutOnly ? buildWorkflowLookup(
+    typeof _tdScoutRecs !== "undefined" && Array.isArray(_tdScoutRecs) ? _tdScoutRecs.map((rec) => rec.play) : [],
+  ) : null;
+  const inPractice = inWeekOnly || unusedOnly ? buildWorkflowLookup(script || []) : null;
+  const sheetKeys = inPractice ? getCallSheetUsedPlayKeys() : null;
   _updateGamePlanFilterBar();
 
   filteredPlays = plays.filter((play) => {
@@ -449,29 +358,13 @@ function filterPlays(options = {}) {
     }
     const meta = runtimeIndex && runtimeIndex.byPlay ? runtimeIndex.byPlay.get(play) : null;
     if (gamePlanOnly) {
-      if (!boardGamePlanMembership.signatures.size && !boardGamePlanMembership.sourceIds.size && !taggedForOpponent.size) return false;
-      const gpSig = meta ? meta.gpSig : (typeof _gpPlaySignature === "function" ? _gpPlaySignature(play) : playSignature(play));
       const tagSig = meta ? meta.tagSig : playSignature(play);
-      const sourceId = typeof getStablePlaySourceId === "function"
-        ? getStablePlaySourceId(play)
-        : String(play?.playbookId || play?.sourcePlayId || play?.originalPlayId || play?.id || "").trim();
-      const onBoard = boardGamePlanMembership.signatures.has(gpSig) ||
-        Boolean(sourceId && boardGamePlanMembership.sourceIds.has(sourceId));
-      if (!onBoard && !taggedForOpponent.has(tagSig)) return false;
+      if (!onGamePlanBoard(play) && !taggedForOpponent.has(tagSig)) return false;
     }
-    if (jvOnly) {
-      if (typeof _gpPlaySignature !== "function") return false;
-      const gpSig = meta ? meta.gpSig : _gpPlaySignature(play);
-      if (!matchesJv(play, gpSig)) return false;
-    }
-    if (scoutOnly) {
-      const recs = typeof _tdScoutRecs !== "undefined" && Array.isArray(_tdScoutRecs) ? _tdScoutRecs : [];
-      if (!recs.some((r) => typeof samePlayRef === "function" && samePlayRef(r.play, play))) return false;
-    }
-    if (inWeekOnly || unusedOnly) {
-      const inScript = Array.isArray(script) && script.some((s) => !s.isSeparator && typeof samePlayRef === "function" && samePlayRef(s, play));
-      const onSheet = typeof getCallSheetPlayLocations === "function" && getCallSheetPlayLocations(play).length > 0;
-      const inWeek = inScript || onSheet;
+    if (matchesJv && !matchesJv(play)) return false;
+    if (recommended && !recommended(play)) return false;
+    if (inPractice) {
+      const inWeek = inPractice(play) || sheetKeys.has(workflowLocationKey(play));
       if (inWeekOnly && !inWeek) return false;
       if (unusedOnly && inWeek) return false;
     }

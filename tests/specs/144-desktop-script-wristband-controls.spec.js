@@ -167,3 +167,18 @@ test("a changed saved card needs a new review before it can append to the script
   expect(await page.evaluate(() => script.map((play) => play.isSeparator ? play.label : getStablePlaySourceId(play))))
     .toEqual(["Existing Period", "controls-matched", "controls-unresolved", "controls-new-call"]);
 });
+
+test("Wristband links outrank lookalikes, other packages and earlier cells", async ({ page }) => {
+  const numbers = await page.evaluate(() => {
+    const play = { id: "a", formation: "Trips", personnel: "11", play: "Power" };
+    const other = { ...play, id: "b" };
+    const heavy = { ...play, personnelVariantId: "heavy" };
+    const linked = { ...play, wristbandLinkId: "chosen" };
+    scriptWristband = { wristbandType: "classic", wristbandColumns: 2,
+      cards: [{ data: [other, heavy, play, linked] }] };
+    const row = { ...play, id: 42, playbookId: "a" };
+    return [row, { ...row, scriptPersonnelVariantId: "heavy" }, { ...row, wristbandLinkId: "chosen" },
+      { ...row, playbookId: "missing" }].map(findPlayOnWristband);
+  });
+  expect(numbers).toEqual([13, 12, 14, null]);
+});

@@ -1,25 +1,36 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { fileURLToPath } from "node:url";
+import vm from "node:vm";
 
-const root = fileURLToPath(new URL("..", import.meta.url));
-const gamePlan = await readFile(new URL("js/gameplan.js", `file://${root}/`), "utf8");
-const filters = await readFile(new URL("js/playbook-filters.js", `file://${root}/`), "utf8");
+const read = (name) => readFile(new URL(`../js/${name}.js`, import.meta.url), "utf8");
+const [utils, gamePlan, filters] = await Promise.all(["utils", "gameplan", "playbook-filters"].map(read));
+const fixture = { play: "Power", formation: "Ace", personnel: "11", type: "Run" };
+const a = { ...fixture, id: "a" };
+const b = { ...fixture, id: "b" };
+const c = { ...fixture, id: "c", formation: "Trips" };
+const isolated = { ...fixture, seasonMediaIsolated: true, mediaId: "a" };
+const plays = [a, b, c, isolated];
+const index = { byPlay: new WeakMap(plays.map((play, i) => [play, { index: i }])) };
+const context = vm.createContext({ plays, getPlaybookRuntimeIndex: () => index });
+function declaration(source, name) {
+  const start = source.indexOf(`function ${name}(`);
+  assert.ok(start >= 0, name);
+  return source.slice(start, source.indexOf("\n}", start) + 2);
+}
+vm.runInContext([
+  ...["getStablePlaySourceId", "normalizePlayIdentityValue", "getPlayIdentityKey"].map((name) => declaration(utils, name)),
+  utils.slice(utils.indexOf("const WORKFLOW_CALL_FIELDS"), utils.indexOf("function findPlayByGamePlanSignature")),
+  declaration(gamePlan, "getGamePlanBoardMembership"),
+].join("\n"), context);
 
-assert.match(
-  gamePlan,
-  /function getGamePlanBoardMembership\(\)[\s\S]*?const signatures = new Set\(\);[\s\S]*?const sourceIds = new Set\(\);[\s\S]*?return \{ signatures, sourceIds \};/,
-  "game-plan board membership exposes both legacy signatures and stable source IDs",
-);
-assert.match(
-  filters,
-  /const boardGamePlanMembership[\s\S]*?getGamePlanBoardMembership\(\)/,
-  "the playbook filter reads canonical board membership",
-);
-assert.match(
-  filters,
-  /const onBoard = boardGamePlanMembership\.signatures\.has\(gpSig\)[\s\S]*?boardGamePlanMembership\.sourceIds\.has\(sourceId\)[\s\S]*?if \(!onBoard && !taggedForOpponent\.has\(tagSig\)\) return false;/,
-  "the game-plan filter keeps the union of board cards and opponent tags",
-);
-
-console.log("game plan playbook filter contract: board/tag union passed");
+const member = (...rows) => context.getGamePlanBoardMembership({ assignments: { Run: rows } });
+assert.equal(member({ ...a, play: "Old name" })(a), true);
+assert.equal(member(a)(b), false, "identical text cannot override two different IDs");
+assert.equal(member(a)(isolated), false);
+assert.equal(member(fixture)(a), false, "ambiguous legacy row");
+assert.equal(member({ ...fixture, formation: "Trips", preferredDown: "3" })(c), true);
+assert.equal(member({ ...c, id: "deleted" })(c), false, "missing ID never downgrades to a name");
+assert.equal(member({ ...c, id: "row", playbookId: "c" })(c), true);
+assert.match(filters, /if \(!onGamePlanBoard\(play\) && !taggedForOpponent\.has\(tagSig\)\) return false;/,
+  "Playbook keeps the union of board cards and opponent tags");
+console.log("Game Plan source identity, legacy ambiguity and board/tag union passed");

@@ -3,31 +3,22 @@ let draggedCallSheetPlay = null;
 let _csPickerSelectionInFlight = false;
 let _csPickerTarget = null;
 
-function _csPickerWristbandKey(play) {
-  return [play?.formation, play?.play, play?.personnel]
-    .map((value) => String(value || "").trim().toLowerCase())
-    .join("\u001f");
-}
-
 function _csPickerBuildRefreshContext({ gamePlanOnly = false, jvOnly = false } = {}) {
   const wristbandNumbers = new Map();
   (callSheetSettings.loadedWristbandPlays || []).forEach((play) => {
-    const key = _csPickerWristbandKey(play);
+    const key = callSheetVariantKey(play);
     if (key && play?.wristbandNumber && !wristbandNumbers.has(key)) {
       wristbandNumbers.set(key, play.wristbandNumber);
     }
   });
 
-  const usedKeys = typeof getCallSheetUsedPlayKeys === "function"
-    ? getCallSheetUsedPlayKeys()
-    : new Set();
   const locationsByKey = new Map();
   CALLSHEET_CATEGORIES.forEach((category) => {
     const data = callSheet?.[category.id];
     ["left", "right"].forEach((hash) => {
       (data?.[hash] || []).forEach((play) => {
-        if (!play || play._blank || play._divider || typeof csPlayKey !== "function") return;
-        const key = csPlayKey(play);
+        const key = workflowLocationKey(play);
+        if (!key) return;
         const location = `${getCategoryDisplayName(category)} - ${hash === "left" ? "Left" : "Right"}`;
         const locations = locationsByKey.get(key) || [];
         if (!locations.includes(location)) locations.push(location);
@@ -39,20 +30,9 @@ function _csPickerBuildRefreshContext({ gamePlanOnly = false, jvOnly = false } =
   const gamePlanMembership = gamePlanOnly && typeof getGamePlanBoardMembership === "function"
     ? getGamePlanBoardMembership()
     : null;
-  const jvSignatures = (jvOnly || document.getElementById("csPickerJvCount")) && typeof _gpFlaggedSigs === "function"
-    ? _gpFlaggedSigs("jv")
-    : new Set();
+  const isJv = jvOnly || document.getElementById("csPickerJvCount") ? getGamePlanFlagLookup("jv") : null;
 
-  return { wristbandNumbers, usedKeys, locationsByKey, gamePlanMembership, jvSignatures };
-}
-
-function _csPickerIsInGamePlan(play, membership) {
-  if (!membership || !play) return false;
-  const signature = typeof _gpPlaySignature === "function" ? _gpPlaySignature(play) : "";
-  const sourceId = typeof getStablePlaySourceId === "function"
-    ? getStablePlaySourceId(play)
-    : String(play.playbookId || play.sourcePlayId || play.originalPlayId || play.id || "").trim();
-  return membership.signatures.has(signature) || Boolean(sourceId && membership.sourceIds.has(sourceId));
+  return { wristbandNumbers, locationsByKey, gamePlanMembership, isJv };
 }
 
 function clearCallSheetDropIndicators() {
@@ -311,12 +291,12 @@ function populateCallSheetPlayList() {
   const gpCountEl = document.getElementById("csPickerGamePlanCount");
   if (gpCountEl) {
     const membership = refreshContext.gamePlanMembership || (typeof getGamePlanBoardMembership === "function" ? getGamePlanBoardMembership() : null);
-    const n = membership?.signatures?.size || 0;
+    const n = membership ? plays.filter(membership).length : 0;
     gpCountEl.textContent = n > 0 ? ` (${n})` : "";
   }
   const jvCountEl = document.getElementById("csPickerJvCount");
   if (jvCountEl) {
-    const n = refreshContext.jvSignatures.size;
+    const n = plays.filter(refreshContext.isJv).length;
     jvCountEl.textContent = n > 0 ? ` (${n})` : "";
   }
 
@@ -341,20 +321,17 @@ function populateCallSheetPlayList() {
   } else {
     sourceList = plays.map((play, index) => {
       const copy = { ...play, _sourceIdx: index };
-      const wristbandNumber = refreshContext.wristbandNumbers.get(_csPickerWristbandKey(play));
+      const wristbandNumber = refreshContext.wristbandNumbers.get(callSheetVariantKey(play));
       if (wristbandNumber) copy.wristbandNumber = wristbandNumber;
       return copy;
     });
   }
   const unloadedWristband = source === "wristband" && sourceList.length === 0;
 
-  const usedCallSheetKeys = refreshContext.usedKeys;
+  const onSheet = (play) => refreshContext.locationsByKey.has(workflowLocationKey(play));
   const notOnSheetCountEl = document.getElementById("csPickerNotOnSheetCount");
   if (notOnSheetCountEl) {
-    const n =
-      typeof csPlayKey === "function"
-        ? sourceList.filter((play) => !usedCallSheetKeys.has(csPlayKey(play))).length
-        : 0;
+    const n = sourceList.filter((play) => !onSheet(play)).length;
     notOnSheetCountEl.textContent = n > 0 ? ` (${n})` : "";
   }
 
@@ -407,13 +384,13 @@ function populateCallSheetPlayList() {
   }
 
   if (gamePlanOnly && refreshContext.gamePlanMembership) {
-    filtered = filtered.filter((play) => _csPickerIsInGamePlan(play, refreshContext.gamePlanMembership));
+    filtered = filtered.filter(refreshContext.gamePlanMembership);
   }
   if (jvOnly) {
-    filtered = filtered.filter((play) => refreshContext.jvSignatures.has(typeof _gpPlaySignature === "function" ? _gpPlaySignature(play) : ""));
+    filtered = filtered.filter(refreshContext.isJv);
   }
-  if (notOnSheetOnly && typeof csPlayKey === "function") {
-    filtered = filtered.filter((play) => !usedCallSheetKeys.has(csPlayKey(play)));
+  if (notOnSheetOnly) {
+    filtered = filtered.filter((play) => !onSheet(play));
   }
 
   if (sortBy) {
@@ -470,9 +447,7 @@ function populateCallSheetPlayList() {
       }
       if (play.back) chips.push(`<span class="cs-picker-chip">${escapeHtml(play.back)}</span>`);
       if (play.tempo) chips.push(`<span class="cs-picker-chip">${escapeHtml(play.tempo)}</span>`);
-      const locations = typeof csPlayKey === "function"
-        ? (refreshContext.locationsByKey.get(csPlayKey(play)) || [])
-        : [];
+      const locations = refreshContext.locationsByKey.get(workflowLocationKey(play)) || [];
       if (locations.length) {
         locations.forEach((location) => {
           chips.push(

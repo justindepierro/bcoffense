@@ -213,11 +213,9 @@ function _catCleanupScopeEntries() {
       ? _catCleanupFilteredSnapshot
       : [];
   } else if (_catCleanupScope === "gameplan") {
-    const boardSigs = typeof getGamePlanBoardSignatures === "function"
-      ? getGamePlanBoardSignatures()
-      : new Set();
-    if (boardSigs.size && typeof _gpPlaySignature === "function") {
-      source = plays.filter((p) => boardSigs.has(_gpPlaySignature(p)));
+    const board = _gpEnsureBoard();
+    if (Object.values(board.assignments || {}).some((rows) => rows.length)) {
+      source = plays.filter(getGamePlanBoardMembership(board));
     } else if (typeof getGamePlanTags === "function" && typeof playSignature === "function") {
       const gw = typeof getGameWeek === "function" ? getGameWeek() : null;
       const key = gw?.opponentName || "__unassigned__";

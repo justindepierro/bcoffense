@@ -539,6 +539,8 @@ function renderAvailablePlays() {
   const searchQuery = search ? parseScriptSearchQuery(search) : null;
   pruneAvailablePlaySelections();
 
+  const onBoard = gamePlanOnly ? getGamePlanBoardMembership() : null;
+  const isJv = jvOnly ? getGamePlanFlagLookup("jv") : null;
   const matchesFilter = (value, selectedArr) => {
     if (selectedArr.length === 0) return true;
     if (!value) return false;
@@ -576,14 +578,8 @@ function renderAvailablePlays() {
       return rightIsVariant - leftIsVariant || (Number(right.score) || 0) - (Number(left.score) || 0);
     })[0];
     const searchScore = Math.max(...matches.map(({ score }) => Number(score) || 0));
-    if (gamePlanOnly) {
-      if (typeof isPlayInGamePlanBoard !== "function") continue;
-      if (!isPlayInGamePlanBoard(play)) continue;
-    }
-    if (jvOnly) {
-      if (typeof isPlayFlaggedInGamePlan !== "function") continue;
-      if (!isPlayFlaggedInGamePlan(play, "jv")) continue;
-    }
+    if (onBoard && !onBoard(play)) continue;
+    if (isJv && !isJv(play)) continue;
     filteredEntries.push({
       play,
       playIdx,

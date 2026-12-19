@@ -906,8 +906,8 @@ function checkPlayCompareKeyContracts() {
     !/function _pbHealthExactKey\(play\)[\s\S]*getPlayCompareKey\(play, "tag"\)/.test(playbookAnalytics) ||
     !/function _pbHealthNorm\(value\)[\s\S]*normalizePlayCompareValue\(value, \{ spaced: true \}\)/.test(playbookAnalytics) ||
     !/function _sanitizeComparableValue\(value\)[\s\S]*normalizePlayCompareValue\(value, \{ spaced: true \}\)/.test(playbookSanitize) ||
-    !/ccore:\$\{getPlayCompareKey\(play, "core"\)\}/.test(playbookFilters) ||
-    !/const compareName = getPlayCompareKey\(play, "name"\);[\s\S]*keys\.push\(`cname:\$\{compareName\}`\)/.test(scriptStorage) ||
+    !/isPlayOnHighlightedWristband = buildWorkflowLookup\(/.test(playbookFilters) ||
+    !/function getPlayUsageIndex\(\)[\s\S]*resolveWorkflowPlay\(play\)/.test(scriptStorage) ||
     !/getPlayCompareKey\(play, SCRIPT_WRISTBAND_IDENTITY_FIELDS\)/.test(scriptIntegrations) ||
     !/getWristbandNumberForPlay\(play, matches\)/.test(extractFunctionSource(gameplan, "_gpWristbandNumberFor") || "") ||
     !/playsMatch\(play, wristbandPlay\)/.test(extractFunctionSource(callSheetFilters, "getWristbandNumberForPlay") || "")

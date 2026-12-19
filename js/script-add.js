@@ -100,15 +100,10 @@ function getScriptGamePlanSourceDisplay(play) {
 }
 
 function getGamePlanSourceContextForPlay(play, board, options = {}) {
-  const signature = typeof _gpPlaySignature === "function" ? _gpPlaySignature(play) : "";
-  const defaultBoxes = typeof GP_DEFAULT_BOXES !== "undefined" ? GP_DEFAULT_BOXES : [];
-  const allBoxes = [...defaultBoxes, ...(Array.isArray(board?.customBoxes) ? board.customBoxes : [])];
   const boxes = Array.isArray(options.boxes)
     ? options.boxes
-    : (options.box ? [options.box] : allBoxes.filter((box) => (board?.assignments?.[box.id] || []).some((candidate) => {
-      const candidateSignature = typeof _gpPlaySignature === "function" ? _gpPlaySignature(candidate) : "";
-      return signature && candidateSignature === signature;
-    })));
+    : (options.box ? [options.box] : _gpGetBoardBoxes(board, { includeHidden: true })
+      .filter((box) => board?.assignments?.[box.id]?.some((candidate) => matchesWorkflowPlay(candidate, play))));
   return getGamePlanScriptSourceContext(play, { ...options, board, boxes });
 }
 
@@ -563,18 +558,16 @@ async function _addGamePlanPlaysToScriptFlow(label, sourcePlays, sourceContext =
 }
 
 async function loadGamePlanIntoScript() {
-  if (typeof getGamePlanBoardSignatures !== "function" || !Array.isArray(plays)) {
+  if (typeof getGamePlanBoardMembership !== "function" || !Array.isArray(plays)) {
     showToast("Game plan not ready.", { type: "error" });
     return;
   }
-  const sigs = getGamePlanBoardSignatures();
-  if (!sigs || sigs.size === 0) {
-    showToast("Game plan board is empty for this opponent.", { type: "warning" });
+  const board = _gpEnsureBoard();
+  const sourcePlays = plays.filter(getGamePlanBoardMembership(board));
+  if (!sourcePlays.length) {
+    showToast("No board calls match the current playbook.", { type: "warning" });
     return;
   }
-  // Pull from playbook so we get the freshest fields, not stale snapshots.
-  const sourcePlays = plays.filter((p) => sigs.has(_gpPlaySignature(p)));
-  const board = typeof _gpEnsureBoard === "function" ? _gpEnsureBoard() : null;
   await _addGamePlanPlaysToScriptFlow(
     "game plan",
     sourcePlays,

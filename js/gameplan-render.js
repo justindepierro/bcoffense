@@ -306,13 +306,14 @@ function renderGamePlan() {
     </div>`;
 
   const toolbarHtml = _gpRenderLibraryFilters(opponent);
-  const filtered = _gpFilteredLibrary(board);
+  const onBoard = getGamePlanBoardMembership(board);
+  const filtered = _gpFilteredLibrary(board, onBoard);
   const batchRows = document.body.classList.contains("shell-phone") && filtered.length > GP_PHONE_LIBRARY_BATCH;
   const previousList = root.querySelector("#gpLibraryList");
   const keepRows = criteria === _gpRenderedLibraryCriteria && previousList?.dataset.matchCount &&
     (previousList.scrollTop > 0 || previousList.contains(active));
   const initialCount = batchRows ? Math.max(GP_PHONE_LIBRARY_BATCH, keepRows ? previousList.childElementCount : 0) : filtered.length;
-  const renderRow = play => _gpRenderLibraryRow(play, assignedSigs, renderCtx);
+  const renderRow = play => _gpRenderLibraryRow(play, onBoard, renderCtx);
   const libraryHtml = `
     <aside class="gp-library app-library-pane" id="gpLibraryPane" role="region"
       aria-label="Game Plan play library" aria-hidden="${libraryCollapsed ? "true" : "false"}">
@@ -387,11 +388,12 @@ function renderGamePlan() {
     } else if (spot.kind === "player") {
       label = spot.name;
     }
-    const matchCount = allBoxes.reduce((n, b) => n + ((board.assignments[b.id] || []).filter(_gpPlayMatchesSpotlight).length), 0);
+    const matchCount = draftedPlays.filter(_gpPlayMatchesSpotlight).length;
+    const libraryOnly = filtered.filter((play) => !onBoard(play)).length;
     spotlightBannerHtml = `
       <div class="gp-spotlight-banner" role="status">
         <span class="gp-spotlight-icon">${communicationIcon("target")}</span>
-        <span class="gp-spotlight-text">Spotlighting <strong>${escapeHtml(label)}</strong> — ${matchCount} matching play${matchCount === 1 ? "" : "s"} highlighted</span>
+        <span class="gp-spotlight-text"><strong>${spot.kind === "scenario" ? "Preference" : "Touches"} · ${escapeHtml(label)}</strong> — ${matchCount} matching play${matchCount === 1 ? "" : "s"} highlighted in drafted buckets · ${libraryOnly} library only</span>
         <button class="gp-spotlight-clear" data-action="clearGamePlanSpotlight" title="Clear spotlight (Esc)">✕ Clear</button>
       </div>`;
   }
@@ -584,10 +586,10 @@ function _gpRenderCallHtml(play, ctx) {
   return html;
 }
 
-function _gpRenderLibraryRow(play, assignedSigs, renderCtx) {
+function _gpRenderLibraryRow(play, onBoard, renderCtx) {
   const sig = _gpRenderSig(play, renderCtx);
   const checked = _gpSelected.has(sig);
-  const assigned = assignedSigs.has(sig);
+  const assigned = onBoard(play);
   const callHtml = _gpRenderCallHtml(play, renderCtx);
   const meta = [play.type, play.personnel, play.formation].filter(Boolean).join(" • ");
   const selectionLabel = [play.formation, play.play, play.personnel].filter(Boolean).join(" ");
@@ -1188,8 +1190,7 @@ function _gpMatchupBadges(play) {
 // #117-119: Scout source badge — shows if GP play is scout-recommended + why
 function _gpScoutBadge(play) {
   if (typeof _tdScoutRecs === "undefined" || !Array.isArray(_tdScoutRecs) || !_tdScoutRecs.length) return "";
-  if (typeof samePlayRef !== "function") return "";
-  const rec = _tdScoutRecs.find((r) => samePlayRef(r.play, play));
+  const rec = _tdScoutRecs.find((r) => matchesWorkflowPlay(r.play, play));
   if (!rec) return "";
   const reasons = Array.isArray(rec.reasons) && rec.reasons.length > 0 ? rec.reasons : [];
   // Confidence: 3 = all 3 factors, 2 = 2 factors, 1 = 1 factor
@@ -1601,18 +1602,11 @@ function _gpRenderScoreboard(board, draftedPlays) {
     return `
       <button type="button" class="gp-score-tile gp-score-${status}${isActive ? " is-active" : ""}" aria-pressed="${Boolean(isActive)}"
         data-action="applyGamePlanScenario" data-arg="${escapeHtml(s.id)}"
-        title="${count === 0 ? `No plays for ${s.label} yet — click to highlight matching buckets` : `${count} drafted • click to spotlight matching buckets`}">
+        title="Preferred situation · ${count} drafted entries outside Holding. Filter the library and highlight matches without assigning plays.">
         <span class="gp-score-label">${escapeHtml(s.label)}</span>
         <span class="gp-score-count">${count}</span>
       </button>`;
   }).join("");
-  if (drafted.length === 0) {
-    return `
-      <details class="gp-scoreboard"${scoreboardOpen}>
-        <summary>${communicationIcon("clipboard-list")} Coverage</summary>
-        <div class="gp-score-grid">${tiles}</div>
-      </details>`;
-  }
   return `
     <details class="gp-scoreboard"${scoreboardOpen}>
       <summary>${communicationIcon("clipboard-list")} Coverage</summary>

@@ -69,6 +69,8 @@ test("Game Plan scenarios and touch tiles keep the same matches in the board and
   await expect(spot).toContainText("1 matching play highlighted");
   await firstDown.press("Enter");
   await expect(library).toContainText("Audit Fill Power");
+  await expect(spot).toContainText("Preference · 1st Down");
+  await expect(spot).toContainText("1 library only");
   await expect(library).not.toContainText("Audit High Mesh");
   await page.keyboard.press("Escape");
   await expect(spot).toHaveCount(0);
@@ -406,4 +408,24 @@ test("Smart Top Picks Wristband rechecks capacity and preserves numbered calls o
   expect(await state()).toEqual({ open: expected, saved: before.saved });
   await page.getByTestId("save-wristband").click();
   await expect.poll(state).toEqual({ open: expected, saved: expected });
+});
+
+test("Third-down preferences filter the library without adding calls to the draft", async ({ page }) => {
+  const before = await page.evaluate(() => {
+    const board = _gpEnsureBoard();
+    const extra = { ...plays[4], preferredDown: "1, 3", preferredDistance: "Short / Long" };
+    plays[4] = extra;
+    invalidatePlaybookRuntimeIndex();
+    board.assignments[GP_HOLDING_ID][0].preferredDown = "3";
+    board.assignments[GP_HOLDING_ID][0].preferredDistance = "Long";
+    _gpSaveBoards({ [_gpActiveOpponentKey()]: board });
+    renderGamePlan();
+    return _gpLoadBoards();
+  });
+  const tile = page.locator('button[data-action="applyGamePlanScenario"][data-arg="3rd-long"]');
+  await expect(tile.locator(".gp-score-count")).toHaveText("1");
+  await tile.click();
+  await expect(page.locator(".gp-spotlight-banner")).toContainText("1 library only");
+  await expect(page.locator("#gpLibraryList")).toContainText("Audit Fill Power");
+  expect(await page.evaluate(() => _gpLoadBoards())).toEqual(before);
 });
