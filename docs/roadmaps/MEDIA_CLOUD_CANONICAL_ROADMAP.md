@@ -356,7 +356,7 @@ to a player, and concurrent writes cannot silently replace it.
   attachments in batches of 20. Uploads keep the create-only guard through
   durable retries. Seven Chromium checks cover unknown media, duplicate
   targets, existing diagrams, and partial failures. Shipped in v2052.
-  [Media Cleanup browser tests](tests/specs/40-media-cleanup.spec.js)
+  [Media Cleanup browser tests](../../tests/specs/40-media-cleanup.spec.js)
 - [ ] Make diagram, play-video, signal-video, and workspace jobs report from
   the same durable job model.
 - [x] Make new clip/video uploads survive reload and reconnect with their
@@ -385,7 +385,7 @@ remains visibly and durably queued until it can.
   checksum-verified release. A signed-in Safari player received a published
   diagram and was denied an unreleased one. The indexed tutorial manifest
   returned two released plays with ready videos.
-  [Media index tests](tests/player-release-media-index-contract.test.mjs)
+  [Media index tests](../../tests/player-release-media-index-contract.test.mjs)
 - [x] Keep player and coach diagram caches separate and prefetch bounded
   current-practice diagram work.
 - [ ] Verify fresh-device coach and player loading against deployed Cloudflare

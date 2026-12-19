@@ -216,7 +216,7 @@ small, testable releases.
   machine-checked registry for every named overlay, drawer, modal, sheet, and
   panel. Each record declares one source owner, one of four approved interaction
   patterns, and one scroll owner; a new unregistered surface or cross-file
-  creator fails unit tests. `UI_SURFACE_INVENTORY.md` documents the same rules
+  creator fails unit tests. `docs/architecture/UI_SURFACE_INVENTORY.md` documents the same rules
   for future workbench toolbars and layers.
 
 ## Safe cleanup sequence

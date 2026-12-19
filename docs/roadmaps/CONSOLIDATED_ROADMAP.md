@@ -3,7 +3,7 @@
 Last updated: 2026-12-06
 
 This is the active queue only. Completed planning tracks have been removed;
-their durable implementation contracts live in `ARCHITECTURE.md`, `AGENTS.md`,
+their durable implementation contracts live in `docs/architecture/ARCHITECTURE.md`, `AGENTS.md`,
 and the code/tests they produced.
 
 ## Season rollout gate
@@ -151,10 +151,10 @@ checklist records deployment and live verification separately.
   record count and disclose diagrams that could not be included.
 - [x] Verify a staged device restore against the signed-in account, team and
   season scope, and the reviewed local snapshot before applying it.
-  [Staged restore tests](tests/staged-restore-contract.test.mjs)
+  [Staged restore tests](../../tests/staged-restore-contract.test.mjs)
 - [x] Verify portable export records with a SHA-256 manifest before restore.
 - [x] Rehearse recovery against a frozen SQLite fixture and 11 object copies.
-  See [mobile audit](MOBILE_AUDIT.md#verification-log) for scope and timing.
+  See [mobile audit](../audits/MOBILE_AUDIT.md#verification-log) for scope and timing.
 - [ ] Drill recovery in an isolated
   environment from a matched D1 point in time, workspace and release objects,
   and referenced media. Record the recovery time and data-loss window.
@@ -167,7 +167,7 @@ checklist records deployment and live verification separately.
   read-only, delegated editor, publisher, and administrator workflows.
 - [x] Reuse the verified session across middleware and the migrated player
   release, quiz, media, leaderboard summary, and notification count routes.
-  [Session contract](tests/session-epoch-contract.test.mjs)
+  [Session contract](../../tests/session-epoch-contract.test.mjs)
 - [ ] Extend request-scoped verification to the remaining routes. Distinguish
   temporary service failures from rejected sessions and preserve local
   recovery through an outage.
@@ -185,7 +185,7 @@ checklist records deployment and live verification separately.
 - [x] Reuse the player release when a coach edit leaves player-visible content
   unchanged. The publish contract checks that the existing release revision is
   retained and no new release object is written.
-  [Season media release tests](tests/season-media-release.test.mjs)
+  [Season media release tests](../../tests/season-media-release.test.mjs)
 - [ ] Verify release reuse on an ordinary coach-only save in production.
 - [ ] Apply each new player snapshot atomically, retain valid downloaded media,
   and discard late refreshes from older releases or accounts.
@@ -195,7 +195,7 @@ checklist records deployment and live verification separately.
   release's media index. D1 migration `0046` is live. The current release was
   indexed from its verified bytes, and a signed-in Safari player could open a
   published diagram and was denied an unreleased one.
-  [Media index tests](tests/player-release-media-index-contract.test.mjs)
+  [Media index tests](../../tests/player-release-media-index-contract.test.mjs)
 - [ ] Preserve script-specific player fields such as rep counts and pin
   verified quiz starts to the source season.
 
@@ -208,11 +208,11 @@ checklist records deployment and live verification separately.
 - [x] Defer coach-only tools and styles during player startup. Verify that a
   later staff login loads those assets for offline use and that the player
   Playbook stays free of coach panels.
-  [First-load browser tests](tests/specs/09-first-load-hydration.spec.js)
+  [First-load browser tests](../../tests/specs/09-first-load-hydration.spec.js)
 - [x] Send fresh coach web sign-ins directly to the current season. Local
   WebKit covered the cold-load path, and the sign-in contract covers the
   season redirect and fallback when the lookup fails.
-  [Sign-in tests](tests/auth-login-workspace-contract.test.mjs)
+  [Sign-in tests](../../tests/auth-login-workspace-contract.test.mjs)
 - [x] Test a waiting service worker with queued work and simulated active sync.
 - [ ] Profile other inactive
   tools before moving them out of the startup shell.
@@ -320,7 +320,7 @@ checklist records deployment and live verification separately.
 
 - [x] Add Data → Cleanup Opposite & Same As for desktop and the phone action
   sheet. The shortcut opened Related Plays in the live coach Playbook.
-  [Relationship workflow tests](tests/specs/38-play-relations.spec.js)
+  [Relationship workflow tests](../../tests/specs/38-play-relations.spec.js)
 - [x] Add reviewed batch diagram attachments to Data → Media Cleanup.
   [Media rollout details](MEDIA_CLOUD_CANONICAL_ROADMAP.md#phase-3--automatic-save-retry-and-status)
 - [x] Media Cleanup QA: validate file content, readability, dimensions, and
@@ -341,7 +341,7 @@ checklist records deployment and live verification separately.
 
 ### Engineering follow-through
 
-- [x] Track [phone performance and usability](MOBILE_AUDIT.md#phone-improvements-for-december-2026) in PH-01 through PH-22. Prioritize idle work and first-screen controls.
+- [x] Track [phone performance and usability](../audits/MOBILE_AUDIT.md#phone-improvements-for-december-2026) in PH-01 through PH-22. Prioritize idle work and first-screen controls.
 
 - [ ] Split `js/script-quiz.js` by rendering/runtime responsibility without
   changing its public delegated actions.

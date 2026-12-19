@@ -2,7 +2,7 @@
 
 This checklist converts the mobile audit into work items we can execute and verify. Use the item IDs in commits, notes, and follow-up requests.
 
-For current priority and implementation order, use `CONSOLIDATED_ROADMAP.md`.
+For current priority and implementation order, use `docs/roadmaps/CONSOLIDATED_ROADMAP.md`.
 This file is the detailed mobile verification matrix and historical evidence log.
 
 ## Phone improvements for December 2026
@@ -193,7 +193,7 @@ The cache reduced transferred bytes while staff submit-to-call time increased by
 - PH-01–04 • SW v2193 • Local Chromium, 360 × 640, 300 synthetic plays, service worker blocked. Playbook main-thread task time over three idle seconds fell from 1,629 ms to 11 ms in one before/after comparison. This measures idle work only. Repeat under comparable load before drawing device or battery conclusions.
 - Run `cd tests && BCOFFENSE_E2E_LOCAL=1 npm exec -- playwright test mobile-coach-idle --project=phone-narrow --project=iphone --project=webkit-iphone` for the lock and Practice checks.
 - For each pass, compare the relevant interaction with the previous version on the same device and dataset. Investigate slower results before shipping. Keep authorization on the server. Use synthetic fixtures and exclude credentials, team data and signed media links from evidence.
-- Release checks follow [the roadmap](CONSOLIDATED_ROADMAP.md#release-guardrails). Record real-device and offline findings separately from emulation.
+- Release checks follow [the roadmap](../roadmaps/CONSOLIDATED_ROADMAP.md#release-guardrails). Record real-device and offline findings separately from emulation.
 
 ---
 
@@ -218,7 +218,7 @@ The cache reduced transferred bytes while staff submit-to-call time increased by
 ## Next Heavy Hitters
 
 _All original heavy hitters are complete._ Current mobile follow-up work is
-tracked in `CONSOLIDATED_ROADMAP.md` under "Player Mobile Follow-Through".
+tracked in `docs/roadmaps/CONSOLIDATED_ROADMAP.md` under "Player Mobile Follow-Through".
 
 ---
 
@@ -510,7 +510,7 @@ The attached implementation brief is now mapped into this checklist as:
 
 - Status: `[x]`
 - Priority: P1
-- Files: `MOBILE_AUDIT.md`, `scripts/smoke-check.js`
+- Files: `docs/audits/MOBILE_AUDIT.md`, `scripts/smoke-check.js`
 - Work:
   - `[x]` Define which capabilities belong to each mobile role:
     - Player phone: consume, navigate, study.
@@ -1091,7 +1091,7 @@ or completed during later hardening passes.
 
 ## Current Mobile Follow-Up
 
-Use `CONSOLIDATED_ROADMAP.md` as the active queue. The current mobile items are:
+Use `docs/roadmaps/CONSOLIDATED_ROADMAP.md` as the active queue. The current mobile items are:
 
 1. `[x]` Notifications/offline polish for opt-in, denied, offline, and newly published practice states.
 2. `[x]` iPad player screenshot pass across Home, Playbook, Practice, Swipe View, Quiz, Leaderboard, and Questions.

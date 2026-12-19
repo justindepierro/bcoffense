@@ -9,6 +9,8 @@ npm-debug.log*
 wrangler.toml
 AGENTS.md
 CLOUDFLARE_AUTH.md
-REFACTOR_ROADMAP.md
-SCRIPT_*.md
+docs/
+.gate-artifacts/
+.mobile-debug/
+.stress-*/
 bump-version.sh

@@ -130,7 +130,7 @@ separate runtime-feature cache tier.
 
 - ✅ Bottom-nav (player study portal), coach **run-mode** card
   (`#mobileScriptCoachNow`), mobile **More** sheet, `syncMobileShellState()`
-  breakpoint classes. Documented in `MOBILE_AUDIT.md`.
+  breakpoint classes. Documented in `docs/audits/MOBILE_AUDIT.md`.
 - ◑ **Optional polish:** a single **unified status center** (login/publish/queued
   /update notices are currently embedded in the run-mode card, not one hub). Low
   priority — revisit if sideline clutter is reported.

@@ -1304,7 +1304,7 @@ function checkScriptGamePlanProvenanceContract() {
   const scriptIntegrations = read("js/script-integrations.js");
   const gamePlanIntegrations = read("js/gameplan-integrations.js");
   const css = read("css/script.css");
-  const architecture = read("SCRIPT_STYLE_ARCHITECTURE.md");
+  const architecture = read("docs/architecture/SCRIPT_STYLE_ARCHITECTURE.md");
 
   if (
     !/function getGamePlanScriptSourceContext\(play, options = \{\}\)/.test(scriptAdd) ||
@@ -1329,8 +1329,8 @@ function checkCoachGridThemeContract() {
   const base = read("css/base.css");
   const components = read("css/components.css");
   const html = read("index.html");
-  const theme = read("COACH_GRID_THEME.md");
-  const roadmap = read("COACH_GRID_ROADMAP.md");
+  const theme = read("docs/architecture/COACH_GRID_THEME.md");
+  const roadmap = read("docs/roadmaps/COACH_GRID_ROADMAP.md");
 
   if (
     !/--coach-grid-radius:\s*1px/.test(base) ||
@@ -1356,9 +1356,9 @@ function checkCoachGridLibrarySystemContract() {
   const scriptShared = read("js/script-shared.js");
   const scriptDisplay = read("js/script-display-options.js");
   const scriptAvailable = read("js/script-available.js");
-  const theme = read("COACH_GRID_THEME.md");
-  const architecture = read("LIBRARY_SURFACE_ARCHITECTURE.md");
-  const roadmap = read("COACH_GRID_ROADMAP.md");
+  const theme = read("docs/architecture/COACH_GRID_THEME.md");
+  const architecture = read("docs/architecture/LIBRARY_SURFACE_ARCHITECTURE.md");
+  const roadmap = read("docs/roadmaps/COACH_GRID_ROADMAP.md");
 
   if (
     !/\.coach-grid-library-controls/.test(components) ||
@@ -1388,7 +1388,7 @@ function checkCoachGridLibrarySystemContract() {
 
 function checkCoachGridPlaybookWorkbenchContract() {
   const css = read("css/playbook.css");
-  const theme = read("COACH_GRID_THEME.md");
+  const theme = read("docs/architecture/COACH_GRID_THEME.md");
 
   if (
     !/Coach Grid: Playbook workbench/.test(css) ||
@@ -1405,7 +1405,7 @@ function checkCoachGridPlaybookWorkbenchContract() {
 
 function checkCoachGridCallSheetWorkbenchContract() {
   const css = read("css/callsheet.css");
-  const theme = read("COACH_GRID_THEME.md");
+  const theme = read("docs/architecture/COACH_GRID_THEME.md");
 
   if (
     !/Coach Grid: Call Sheet workbench/.test(css) ||
@@ -1423,7 +1423,7 @@ function checkCoachGridCallSheetWorkbenchContract() {
 function checkCoachGridGamePlanWorkbenchContract() {
   const css = read("css/gameplan.css");
   const render = read("js/gameplan-render.js");
-  const theme = read("COACH_GRID_THEME.md");
+  const theme = read("docs/architecture/COACH_GRID_THEME.md");
 
   if (
     !/Coach Grid: Game Plan board/.test(css) ||
@@ -1471,7 +1471,7 @@ function checkGamePlanActiveSnapshotSaveContract() {
 function checkCoachGridWristbandWorkbenchContract() {
   const css = read("css/wristband.css");
   const html = read("index.html");
-  const theme = read("COACH_GRID_THEME.md");
+  const theme = read("docs/architecture/COACH_GRID_THEME.md");
 
   if (
     !/Coach Grid: Wristband coach workspace/.test(css) ||
@@ -1494,7 +1494,7 @@ function checkCoachGridTeamWorkspaceContract() {
   const css = read("css/layout.css");
   const teamSettings = read("js/team-settings.js");
   const playersAdmin = read("js/players-admin.js");
-  const theme = read("COACH_GRID_THEME.md");
+  const theme = read("docs/architecture/COACH_GRID_THEME.md");
 
   if (
     !/team-settings-shell coach-grid-team-workspace/.test(html) ||
@@ -1530,7 +1530,7 @@ function checkCoachGridTeamWorkspaceContract() {
 function checkCoachGridOpponentScoutContract() {
   const css = read("css/tendencies.css");
   const render = read("js/tendencies-render.js");
-  const theme = read("COACH_GRID_THEME.md");
+  const theme = read("docs/architecture/COACH_GRID_THEME.md");
 
   if (
     !/Coach Grid: Opponent Scout/.test(css) ||
@@ -1550,7 +1550,7 @@ function checkCoachGridOpponentScoutContract() {
 function checkCoachGridSignalsWorkspaceContract() {
   const css = read("css/signals.css");
   const signals = read("js/signals.js");
-  const theme = read("COACH_GRID_THEME.md");
+  const theme = read("docs/architecture/COACH_GRID_THEME.md");
 
   if (
     !/Coach Grid: Signals workspace/.test(css) ||
@@ -1569,8 +1569,8 @@ function checkCoachGridSignalsWorkspaceContract() {
 function checkCoachGridDashboardContract() {
   const html = read("index.html");
   const css = read("css/dashboard.css");
-  const theme = read("COACH_GRID_THEME.md");
-  const roadmap = read("COACH_GRID_ROADMAP.md");
+  const theme = read("docs/architecture/COACH_GRID_THEME.md");
+  const roadmap = read("docs/roadmaps/COACH_GRID_ROADMAP.md");
 
   if (
     !/dash-opponent-bar page-header-surface app-command-toolbar coach-grid-command-strip/.test(html) ||
@@ -1599,7 +1599,7 @@ function checkLibrarySurfaceContract() {
   const callSheetCss = read("css/callsheet.css");
   const callSheetRender = read("js/callsheet-picker-runtime.js");
   const playbookCss = read("css/playbook.css");
-  const architecture = read("LIBRARY_SURFACE_ARCHITECTURE.md");
+  const architecture = read("docs/architecture/LIBRARY_SURFACE_ARCHITECTURE.md");
 
   if (
     !/--coach-grid-library-row-height:\s*42px/.test(base) ||
@@ -2396,7 +2396,7 @@ function checkPlayerPortalContracts() {
   const scriptCss = read("css/script.css");
   const scriptRender = read("js/script-render.js");
   const scriptDisplayOptions = read("js/script-display-options.js");
-  const scriptStyleArchitecture = read("SCRIPT_STYLE_ARCHITECTURE.md");
+  const scriptStyleArchitecture = read("docs/architecture/SCRIPT_STYLE_ARCHITECTURE.md");
   const playbookRender = read("js/playbook-render.js");
   const playImages = read("js/play-images.js");
   const presentation = read("js/play-presentation.js");
@@ -2910,7 +2910,7 @@ function checkCallSheetMobileContracts() {
 function checkCallSheetPrintJobContract() {
   const callsheetPrint = read("js/callsheet-print.js");
   const callsheetCss = read("css/callsheet.css");
-  const printArchitecture = read("CALLSHEET_PRINT_ARCHITECTURE.md");
+  const printArchitecture = read("docs/architecture/CALLSHEET_PRINT_ARCHITECTURE.md");
 
   if (
     !/function normalizeCallSheetPrintOptions\(opts = \{\}\)/.test(callsheetPrint) ||
@@ -6075,6 +6075,27 @@ function checkSignalPlayIntegrationContracts() {
   console.log("signal play integration contracts ok");
 }
 
+function checkDocumentationLinks() {
+  const index = read("docs/README.md");
+  const files = ["README.md"];
+  for (const file of fs.readdirSync(path.join(root, "docs"), { recursive: true })) {
+    if (!file.endsWith(".md")) continue;
+    const relative = file.split(path.sep).join("/");
+    if (relative !== "README.md" && !index.includes(`](${relative})`)) {
+      fail(`docs/README.md is missing ${relative}`);
+    }
+    files.push(`docs/${relative}`);
+  }
+
+  for (const file of files) {
+    for (const [, href] of read(file).matchAll(/\]\(([^)\s]+)\)/g)) {
+      if (/^(?:#|[a-z]+:|\/\/)/i.test(href)) continue;
+      const target = path.resolve(root, path.dirname(file), href.split("#")[0]);
+      if (!fs.existsSync(target)) fail(`${file} has a broken link to ${href}`);
+    }
+  }
+}
+
 function checkGuideContracts() {
   const html = read("index.html");
   const guide = read("AGENTS.md");
@@ -6390,6 +6411,7 @@ checkScriptPrintIsolationContract();
 checkScriptEditorNavigationContract();
 checkPlayRuleInheritanceContract();
 checkScriptSelectionRenderContracts();
+checkDocumentationLinks();
 checkGuideContracts();
 checkPlayerPlaybookVisibilityContracts();
 checkWorkflowPersistenceContracts();

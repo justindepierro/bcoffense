@@ -154,6 +154,7 @@ js/
 
 icons/                  ← PWA icons (192px, 512px)
 functions/              ← Cloudflare Pages Functions auth middleware and endpoints
+docs/                   ← Architecture, roadmaps and audits indexed in docs/README.md
 scripts/
   deploy-cloudflare.sh  ← Safe Pages deploy; verifies production matches the current commit
   setup-stream-secrets.sh ← One-time Stream signing-key/webhook setup; sets the six Pages secrets
@@ -888,7 +889,7 @@ publish -> media publish -> player readiness update.
    bypasses `/videos/`. Client playback is the deferred
    `js/play-video-viewer.js` (native HLS on Safari, vendored `js/hls.min.js`
    elsewhere) using short-lived signed tokens from `/videos/token`.
-   Rollout status lives in `STREAM_TUTORIALS_ROADMAP.md`;
+   Rollout status lives in `docs/roadmaps/STREAM_TUTORIALS_ROADMAP.md`;
    required secrets in `CLOUDFLARE_AUTH.md`.
 
 Rules:
@@ -1636,7 +1637,7 @@ on a static smoke pass alone. Run the focused hydration test and a two-account
 live pilot that covers invite/password setup, login, first-load practice,
 media, quiz, refresh, logout, and a new login. Publish status must be clear of
 player-visible media gaps before inviting the full roster. The active checklist
-lives in `CONSOLIDATED_ROADMAP.md`; do not recreate completed roadmaps.
+lives in `docs/roadmaps/CONSOLIDATED_ROADMAP.md`; do not recreate completed roadmaps.
 
 ---
 

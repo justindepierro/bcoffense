@@ -20,20 +20,15 @@ player-visible media, then players sign in and receive the latest practice
 without touching sync tools.
 
 Before inviting the full roster, complete the release checklist in
-`CONSOLIDATED_ROADMAP.md`, especially the small live pilot and the staff-secret
+[active roadmap](docs/roadmaps/CONSOLIDATED_ROADMAP.md), especially the small live pilot and the staff-secret
 rotation described in `CLOUDFLARE_AUTH.md`.
 
-## Documentation map
+## Documentation
 
-- `ARCHITECTURE.md` — current runtime, auth, boot, data, and publish contracts.
-- `AGENTS.md` — implementation rules, load order, storage keys, and release
-  validation requirements.
-- `CONSOLIDATED_ROADMAP.md` — active work only; completed planning tracks are
-  intentionally removed.
-- `AUDIT_ROADMAP.md` — active security and engineering-debt findings.
-- `MOBILE_AUDIT.md` — detailed mobile/iPad regression matrix.
-- `COACH_GRID_THEME.md` — app-wide visual system and safe module migration order.
-- `CLOUDFLARE_AUTH.md` — required Cloudflare bindings, secrets, and deployment.
+- [Documentation index](docs/README.md) covers architecture, design, roadmaps and QA evidence.
+- [Runtime architecture](docs/architecture/ARCHITECTURE.md) explains startup, storage and publishing.
+- [Development rules](AGENTS.md) cover load order, storage keys and release checks.
+- [Cloudflare runbook](CLOUDFLARE_AUTH.md) covers bindings, secrets and deployment.
 
 ## How it runs
 

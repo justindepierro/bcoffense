@@ -50,7 +50,7 @@ owns the `--coach-grid-*` tuning tokens and `css/components.css` owns the
 keeps its worksheet geometry in `css/script.css`, but uses those shared values
 so the approved coach surfaces can move together without flattening player,
 print, and legacy UI. The cross-workspace ownership and next waves live in
-[Coach Grid Roadmap](COACH_GRID_ROADMAP.md).
+[Coach Grid Roadmap](../roadmaps/COACH_GRID_ROADMAP.md).
 
 ## Coach Row Contract
 

@@ -2,7 +2,7 @@
 
 This is the implementation plan for the 768–1366px tablet product: portrait and landscape, staff and player roles, browser and installed PWA. It turns the current static tablet audit into a shared system rather than a set of page-by-page media-query fixes.
 
-This file complements [MOBILE_AUDIT.md](MOBILE_AUDIT.md). It does not replace, restate, or change that audit's completed-item history. In particular:
+This file complements [MOBILE_AUDIT.md](../audits/MOBILE_AUDIT.md). It does not replace, restate, or change that audit's completed-item history. In particular:
 
 | Existing mobile item | What remains true | Tablet-system follow-through |
 | --- | --- | --- |
@@ -62,9 +62,9 @@ The player-study shell is now intentionally tablet-native. The next phase is not
 
 ## Current baseline
 
-- Touch/iPadOS devices through a 1024px short side and 1366px long side become `.shell-tablet` / `.is-mobile-screen`. The shell now separates layout viewport, visual viewport, and device geometry in [js/app-shell.js](js/app-shell.js), so opening the software keyboard cannot reclassify an iPad as a phone or reverse its physical orientation.
+- Touch/iPadOS devices through a 1024px short side and 1366px long side become `.shell-tablet` / `.is-mobile-screen`. The shell now separates layout viewport, visual viewport, and device geometry in [js/app-shell.js](../../js/app-shell.js), so opening the software keyboard cannot reclassify an iPad as a phone or reverse its physical orientation.
 - Tablet profiles are now explicit: `tablet-portrait`, `tablet-landscape`, and `tablet-compact`. The compact profile keeps a narrow Split View/Stage Manager window in the document shell instead of activating the landscape coach rail.
-- Staff portrait tablets now use a document-scroll bridge in [css/responsive.css](css/responsive.css); roomy staff landscape tablets truthfully report panel scroll ownership and retain the fixed shell/rail in [css/layout.css](css/layout.css). Live verification confirms rail → More → Quiz is visible and scrollable; it is not an open defect.
+- Staff portrait tablets now use a document-scroll bridge in [css/responsive.css](../../css/responsive.css); roomy staff landscape tablets truthfully report panel scroll ownership and retain the fixed shell/rail in [css/layout.css](../../css/layout.css). Live verification confirms rail → More → Quiz is visible and scrollable; it is not an open defect.
 - Staff tablet floating controls now occupy named stack slots: workspace sync at the usable edge, page actions above it, and Quick Tools above that on roomy profiles. The compact Split View profile deliberately suppresses Quick Tools and exposes Help in the existing header overflow, so two fixed launchers never compete for the same corner. The shared tablet matrix measures the rendered rectangles instead of relying on CSS values.
 - The 44px tablet target gate now covers the player Dashboard refresh control, and the fixed-stack/rail test runs in `npm run test:tablet` as part of `npm run test:quality`.
 - Player/study navigation now follows one explicit policy: narrow/short touch windows use the existing fixed bottom strip; roomy tablets retain sticky top tabs. The shell reserves only the chrome that is actually rendered.
@@ -78,7 +78,7 @@ The player-study shell is now intentionally tablet-native. The next phase is not
   hydration checks, 26 WebKit iPad batches, and six season-release checks.
 - The v2050 player Playbook check verifies that coach panels stay hidden while
   their styles are deferred and a released play stays reachable.
-  [First-load browser tests](tests/specs/09-first-load-hydration.spec.js)
+  [First-load browser tests](../../tests/specs/09-first-load-hydration.spec.js)
 - The hosted gate now runs browser suites one at a time, with up to two WebKit
   batches within the iPad suite. The tablet matrix passed under that schedule.
   The job reached its 30-minute limit before the WebKit suite finished.
@@ -114,9 +114,9 @@ The player-study shell is now intentionally tablet-native. The next phase is not
 ### Visual UX closeout — 2026-08-13
 
 - A role-by-role WebKit visual pass closed the observed collision and density defects rather than relying only on breakpoint coverage: Call Sheet page/orientation controls now remain separate 44px targets, and the short compact profile hides the redundant Game Plan pull-tab instead of letting it cover Finalize.
-- The compact staff policy now has one lower-corner primary action surface: Page Actions remains visible, Help is available from header overflow, and Quick Tools is intentionally absent. Roomy landscape reuses the vacant page-action slot for Quick Tools, clear of Script and Call Sheet commands. The required harness and [compact WebKit regression](tests/specs/29-compact-tablet-quick-tools.spec.js) prove both behaviors.
+- The compact staff policy now has one lower-corner primary action surface: Page Actions remains visible, Help is available from header overflow, and Quick Tools is intentionally absent. Roomy landscape reuses the vacant page-action slot for Quick Tools, clear of Script and Call Sheet commands. The required harness and [compact WebKit regression](../../tests/specs/29-compact-tablet-quick-tools.spec.js) prove both behaviors.
 - Player compact Dashboard no longer reserves a 360px empty “Today” card after its hero stacks; Player Playbook filter choices are 44px; and the Questions header action stays an accessible icon-only control instead of wrapping into the compact header.
-- Wristband staff-landscape Library/Actions/Save controls now take one readable row rather than splitting words inside the post-rail workspace. [Call Sheet portrait control coverage](tests/specs/28-callsheet-ipad-portrait-controls.spec.js) and the expanded WebKit release smoke prevent the regressions.
+- Wristband staff-landscape Library/Actions/Save controls now take one readable row rather than splitting words inside the post-rail workspace. [Call Sheet portrait control coverage](../../tests/specs/28-callsheet-ipad-portrait-controls.spec.js) and the expanded WebKit release smoke prevent the regressions.
 - Final quality proof: `npm run test:quality` passed — 24/24 Chromium tablet matrix cases, 37 WebKit iPad checks with 13 intentional profile-scoped skips, and 5/5 local hydration checks. The only remaining visual note is optional Player Playbook quick-filter edge affordance; the row is functional and intentionally backed by the full Filters entry.
 
 ### Second-pass audit — 2026-08-13
@@ -146,7 +146,7 @@ This pass exercised real touch-emulated tablet shells after the core shell work.
 - [x] **T-001 — Canonical tablet shell modes for the required matrix**
   - Owner: Shell & interaction platform
   - Status: All eight required profiles are covered for admin, coach, and player, including wide landscape at 1366x768.
-  - Evidence: [js/app-shell.js](js/app-shell.js), [css/responsive.css](css/responsive.css), [css/layout.css](css/layout.css)
+  - Evidence: [js/app-shell.js](../../js/app-shell.js), [css/responsive.css](../../css/responsive.css), [css/layout.css](../../css/layout.css)
   - Define exactly three tablet modes:
     1. tablet-portrait-document: document owns vertical scroll.
     2. tablet-staff-landscape-panel: fixed shell, panel/workbench owns vertical scroll, rail replaces top tabs.
@@ -159,9 +159,9 @@ This pass exercised real touch-emulated tablet shells after the core shell work.
 - [~] **T-002 — Make scroll-owner state truthful**
   - Owner: Shell & interaction platform
   - Status: Staff shell contract shipped; module-level inner scroll review remains.
-  - Evidence: [js/app-shell.js](js/app-shell.js), [css/layout.css](css/layout.css), [css/script-quiz.css](css/script-quiz.css).
+  - Evidence: [js/app-shell.js](../../js/app-shell.js), [css/layout.css](../../css/layout.css), [css/script-quiz.css](../../css/script-quiz.css).
   - Derive data-scroll-owner from the actual named tablet mode, not isMobile alone.
-  - Extend scrollElementWithinPanel() so it uses the real owner rather than “not mobile means panel” ([js/app-shell.js:368](js/app-shell.js:368)).
+  - Extend scrollElementWithinPanel() so it uses the real owner rather than “not mobile means panel” ([js/app-shell.js:368](../../js/app-shell.js#L368)).
   - Replace direct panel scrollIntoView() calls with the shared helper where a panel can be the owner.
   - Completed: staff `tablet-landscape` reports `panel`; tablet portrait and compact report `document`; the shared scrolling helper now follows that state.
   - Remaining: replace the remaining direct module scroll calls and audit intentional inner workbench panes.
@@ -170,7 +170,7 @@ This pass exercised real touch-emulated tablet shells after the core shell work.
 - [x] **T-003 — Fixed-control coordinator**
   - Owner: Shell & interaction platform
   - Status: Completed and covered by the tablet quality gate.
-  - Evidence: [css/components.css](css/components.css), [css/layout.css](css/layout.css), [scripts/mobile-viewport-check.mjs](scripts/mobile-viewport-check.mjs).
+  - Evidence: [css/components.css](../../css/components.css), [css/layout.css](../../css/layout.css), [scripts/mobile-viewport-check.mjs](../../scripts/mobile-viewport-check.mjs).
   - Create named fixed slots and clearance variables, for example --fixed-bottom-clearance and --fixed-action-slot.
   - Allow only one primary launcher in a slot. Consolidate, move, or suppress Quick Tools when page actions are active; offset sync status from the interactive launcher.
   - Give every document-scroll panel bottom padding from the same clearance variable.
@@ -180,7 +180,7 @@ This pass exercised real touch-emulated tablet shells after the core shell work.
 - [x] **T-004 — Player/study navigation consistency**
   - Owner: Player experience + shell platform
   - Status: Completed and enforced by the tablet harness.
-  - Evidence: [js/app-shell.js](js/app-shell.js), [css/responsive.css](css/responsive.css), [scripts/mobile-viewport-check.mjs](scripts/mobile-viewport-check.mjs), [tests/mobile-shell-viewport-contract.test.mjs](tests/mobile-shell-viewport-contract.test.mjs).
+  - Evidence: [js/app-shell.js](../../js/app-shell.js), [css/responsive.css](../../css/responsive.css), [scripts/mobile-viewport-check.mjs](../../scripts/mobile-viewport-check.mjs), [tests/mobile-shell-viewport-contract.test.mjs](../../tests/mobile-shell-viewport-contract.test.mjs).
   - Completed: the shell uses the same narrow/short media rule as CSS to select the fixed bottom strip. At 834px+ / 1024px tablets it retains sticky top tabs and their measured `--app-tabs-height`; at 768x1024 it reserves the real bottom strip instead.
   - Acceptance: active navigation, sticky offsets, panel bottom padding, and visible chrome match at 834x1112, 1024x1366, and 1024x768.
 
@@ -195,14 +195,14 @@ This pass exercised real touch-emulated tablet shells after the core shell work.
 - [x] **T-005 — Playbook tablet drawer contract**
   - Owner: Playbook
   - Status: Completed and covered by a focused local WebKit iPad contract.
-  - Evidence: [css/playbook.css](css/playbook.css), [js/playbook-chrome.js](js/playbook-chrome.js), [tests/specs/11-playbook-tablet-drawers.spec.js](tests/specs/11-playbook-tablet-drawers.spec.js).
+  - Evidence: [css/playbook.css](../../css/playbook.css), [js/playbook-chrome.js](../../js/playbook-chrome.js), [tests/specs/11-playbook-tablet-drawers.spec.js](../../tests/specs/11-playbook-tablet-drawers.spec.js).
   - Completed: portrait and compact tablet filters are a blocking, Escape-closeable layer with a visible 44px Close target. Staff tablet landscape uses a contextual right rail, clear of the 78px navigation rail, so navigation stays available and the background is intentionally not locked. Phone-only action sheets cannot create a hidden tablet layer.
   - Acceptance: opening/filtering/closing works at 1024x768 and 1366x768 landscape plus portrait; Close remains visible; modal modes lock and restore scroll/focus; the contextual landscape rail neither clips behind nor overlaps the app rail.
 
 - [x] **T-006 — Call Sheet sticky and touch affordances**
   - Owner: Call Sheet
   - Status: Completed and enforced by the tablet harness.
-  - Evidence: [css/callsheet.css](css/callsheet.css), [js/callsheet-render.js](js/callsheet-render.js), [tests/callsheet-save-current-contract.test.mjs](tests/callsheet-save-current-contract.test.mjs).
+  - Evidence: [css/callsheet.css](../../css/callsheet.css), [js/callsheet-render.js](../../js/callsheet-render.js), [tests/callsheet-save-current-contract.test.mjs](../../tests/callsheet-save-current-contract.test.mjs).
   - Tie sticky offset to the active scroll-owner mode: panel top 0 versus document header + tabs.
   - Make destructive/context actions visible and touch-reachable on shell-tablet, not hover-dependent.
   - Completed: portrait tablet category headers clear measured app chrome. Live staff rows and blank spacers wrap to a persistent second action row with visible token-sized move, hash-swap, and remove controls; the interaction-only wrapper is isolated from print.
@@ -213,14 +213,14 @@ This pass exercised real touch-emulated tablet shells after the core shell work.
 - [~] **T-007 — Layer and viewport-unit normalization**
   - Owner: Shell & interaction platform
   - Status: T-007a P0 complete; targeted T-007b through T-011e families complete; deliberately deferred legacy families remain.
-  - Evidence: [js/dom-helpers.js](js/dom-helpers.js) now provides initial-focus fallback (explicit target, autofocus/Close, then first enabled focusable), `preventScroll`, idempotent same-layer reopens, blocking Escape ownership, nested-safe layer opening, and safe return-focus behavior. Signals selector ([js/signals.js](js/signals.js)), Call Sheet Constraints ([js/constraints-ui.js](js/constraints-ui.js)), and Playbook Workflow ([js/playbook-render.js](js/playbook-render.js)) use it. Game Plan and the Playbook report/cleanup families are now migrated; only deliberately deferred legacy modal semantics remain.
-  - **T-007a P0 — completed:** all three P0 surfaces call `openLayer(... { blocking:true, scrollElement, initialFocus, onEscape })` and `closeLayer()` before hiding/removal. Constraints also carries the original Page Actions trigger through its delayed handoff. The manager contains focus even for an otherwise empty dialog and consumes managed Escape before legacy page shortcuts can react. Coverage: [tests/layer-manager-focus-contract.test.mjs](tests/layer-manager-focus-contract.test.mjs), [tests/specs/12-tablet-blocking-layers.spec.js](tests/specs/12-tablet-blocking-layers.spec.js), [tests/specs/12-callsheet-constraints-layer.spec.js](tests/specs/12-callsheet-constraints-layer.spec.js), and the required iPad harness probe.
-  - **T-007b P1 — migration tranche complete:** [css/base.css](css/base.css) now exposes visual-viewport and safe-area-derived usable-height tokens. Playbook player filters, Script local/authoritative/homework/leaderboard dialogs, Presentation, Call Sheet Layout/index/print, and Game Plan Index Cards/Print options use the contract; their blocking paths own focus, Escape, and a bounded scroll region. Game Plan Index Cards and Print now have a source contract in [tests/gameplan-index-print-modal-contract.test.mjs](tests/gameplan-index-print-modal-contract.test.mjs), included in `test:unit`, plus a focused iPad-landscape lifecycle/geometry test. A real tablet-portrait Presentation Close regression (28.7px) was corrected to 44px.
+  - Evidence: [js/dom-helpers.js](../../js/dom-helpers.js) now provides initial-focus fallback (explicit target, autofocus/Close, then first enabled focusable), `preventScroll`, idempotent same-layer reopens, blocking Escape ownership, nested-safe layer opening, and safe return-focus behavior. Signals selector ([js/signals.js](../../js/signals.js)), Call Sheet Constraints ([js/constraints-ui.js](../../js/constraints-ui.js)), and Playbook Workflow ([js/playbook-render.js](../../js/playbook-render.js)) use it. Game Plan and the Playbook report/cleanup families are now migrated; only deliberately deferred legacy modal semantics remain.
+  - **T-007a P0 — completed:** all three P0 surfaces call `openLayer(... { blocking:true, scrollElement, initialFocus, onEscape })` and `closeLayer()` before hiding/removal. Constraints also carries the original Page Actions trigger through its delayed handoff. The manager contains focus even for an otherwise empty dialog and consumes managed Escape before legacy page shortcuts can react. Coverage: [tests/layer-manager-focus-contract.test.mjs](../../tests/layer-manager-focus-contract.test.mjs), [tests/specs/12-tablet-blocking-layers.spec.js](../../tests/specs/12-tablet-blocking-layers.spec.js), [tests/specs/12-callsheet-constraints-layer.spec.js](../../tests/specs/12-callsheet-constraints-layer.spec.js), and the required iPad harness probe.
+  - **T-007b P1 — migration tranche complete:** [css/base.css](../../css/base.css) now exposes visual-viewport and safe-area-derived usable-height tokens. Playbook player filters, Script local/authoritative/homework/leaderboard dialogs, Presentation, Call Sheet Layout/index/print, and Game Plan Index Cards/Print options use the contract; their blocking paths own focus, Escape, and a bounded scroll region. Game Plan Index Cards and Print now have a source contract in [tests/gameplan-index-print-modal-contract.test.mjs](../../tests/gameplan-index-print-modal-contract.test.mjs), included in `test:unit`, plus a focused iPad-landscape lifecycle/geometry test. A real tablet-portrait Presentation Close regression (28.7px) was corrected to 44px.
   - **T-007b P1 — Game Plan and first Playbook report families complete:** Game Plan Manage Boxes, Box Info, Sort All, Personnel Variants, Matching Rules, and Smart Builder now use named inner scroll regions and the managed layer lifecycle. Playbook Balance, Situation Coverage, Touches, and Data Health do the same, with portrait/landscape iPad proof for the report family. Their static contracts are included in `test:unit`.
-  - **T-011c — shared Reorder complete:** Script, Call Sheet, Wristband, and Game Plan retain their existing caller-specific mappings through one managed `showReorderModal()` layer. It is safe above legacy top-level dialogs, preserves parent layers with `exclusive:false`, has a single body scroll owner and safe visual-viewport sizing, exposes 44px touch move controls as an alternative to drag-and-drop, and restores focus correctly after Escape. Focused iPad portrait/landscape coverage in [tests/specs/23-reorder-modal-layers.spec.js](tests/specs/23-reorder-modal-layers.spec.js) proves standalone Script and nested Call Sheet flows; [tests/reorder-modal-layer-contract.test.mjs](tests/reorder-modal-layer-contract.test.mjs) keeps all six callers on the shared path.
-  - **T-011d — deferred Playbook cleanup/report family complete:** Category Cleanup, Constraint Map, and Identity Alignment now reuse the named blocking report-layer lifecycle with one body scroll owner, safe-area visual-viewport geometry, initial Close focus, Escape, and trigger return focus. Category Cleanup deliberately retains its first-Escape-clears-search behavior before a second Escape closes it. The Print drawer remains explicitly outside this migration. [tests/specs/24-playbook-deferred-layers.spec.js](tests/specs/24-playbook-deferred-layers.spec.js) proves portrait/landscape lifecycle; [tests/playbook-deferred-layer-contract.test.mjs](tests/playbook-deferred-layer-contract.test.mjs) is included in `test:unit`.
+  - **T-011c — shared Reorder complete:** Script, Call Sheet, Wristband, and Game Plan retain their existing caller-specific mappings through one managed `showReorderModal()` layer. It is safe above legacy top-level dialogs, preserves parent layers with `exclusive:false`, has a single body scroll owner and safe visual-viewport sizing, exposes 44px touch move controls as an alternative to drag-and-drop, and restores focus correctly after Escape. Focused iPad portrait/landscape coverage in [tests/specs/23-reorder-modal-layers.spec.js](../../tests/specs/23-reorder-modal-layers.spec.js) proves standalone Script and nested Call Sheet flows; [tests/reorder-modal-layer-contract.test.mjs](../../tests/reorder-modal-layer-contract.test.mjs) keeps all six callers on the shared path.
+  - **T-011d — deferred Playbook cleanup/report family complete:** Category Cleanup, Constraint Map, and Identity Alignment now reuse the named blocking report-layer lifecycle with one body scroll owner, safe-area visual-viewport geometry, initial Close focus, Escape, and trigger return focus. Category Cleanup deliberately retains its first-Escape-clears-search behavior before a second Escape closes it. The Print drawer remains explicitly outside this migration. [tests/specs/24-playbook-deferred-layers.spec.js](../../tests/specs/24-playbook-deferred-layers.spec.js) proves portrait/landscape lifecycle; [tests/playbook-deferred-layer-contract.test.mjs](../../tests/playbook-deferred-layer-contract.test.mjs) is included in `test:unit`.
   - **T-011e — Print drawer and Game Plan phone Bulk sheet complete:** Print options is now a real blocking drawer with safe-area geometry, a single inner scroll owner, managed Escape, initial Close focus, exact trigger restoration, and nested Reorder support. The phone Bulk sheet is a stable body portal with equivalent blocking lifecycle and navigation cleanup, so it cannot be destroyed by a board re-render. Both are covered by focused device-form-factor checks and unit contracts.
-  - **Playbook Media Cleanup — shipped in v2052:** The dialog is a registered blocking layer with managed Escape and an owned scroll surface. Seven desktop Chromium checks passed for its coverage and reviewed attachments. Tablet reduced-height geometry, background lock, and exact return focus still need focused browser checks. [Media Cleanup tests](tests/specs/40-media-cleanup.spec.js), [Surface inventory](tests/ui-surface-inventory-contract.test.mjs)
+  - **Playbook Media Cleanup — shipped in v2052:** The dialog is a registered blocking layer with managed Escape and an owned scroll surface. Seven desktop Chromium checks passed for its coverage and reviewed attachments. Tablet reduced-height geometry, background lock, and exact return focus still need focused browser checks. [Media Cleanup tests](../../tests/specs/40-media-cleanup.spec.js), [Surface inventory](../../tests/ui-surface-inventory-contract.test.mjs)
   - **T-007 remaining:** audit other legacy modal families one at a time and remove residual raw viewport assumptions only after each surface has a behavior check.
   - Decide whether full-screen-pointer-capturing panels such as Call Sheet/Script Display are true contextual, nonmodal panels or blocking layers; their current semantics are ambiguous.
   - Required proof: portrait/landscape and reduced-`visualViewport` runs assert visible Close/action controls, `body.app-layer-locked`, `data-scroll-owner="layer"`, Escape close, and trigger-focus restoration.
@@ -229,9 +229,9 @@ This pass exercised real touch-emulated tablet shells after the core shell work.
 - [x] **T-008 — Container-driven board layouts**
   - Owner: Game Plan, Signals, Tendencies, Wristband
   - Status: Completed and covered by focused iPad tests plus the Tendencies tablet harness probe.
-  - **T-008a P0 Wristband — completed:** staff tablet landscape now uses a 240–280px collapsible Library rail beside a full-height Builder. The Library results list and Builder are named, independent scroll regions; close returns focus to the persistent Builder Library toggle. Desktop, portrait, player, and print rules remain unchanged. Coverage: [tests/specs/13-wristband-tablet-rail.spec.js](tests/specs/13-wristband-tablet-rail.spec.js).
-  - **T-008b P1 Game Plan — completed:** staff tablet landscape now uses a direct-toggle, closable 240–280px Library rail alongside guarded >=300px board cards. `gpLibraryList` and `gpBoxes` are named scroll owners. Box headers retain a 44px Add path and move the rest into a reachable 44px More disclosure. Coverage: [tests/specs/15-gameplan-tablet-rail.spec.js](tests/specs/15-gameplan-tablet-rail.spec.js).
-  - **T-008c P1 Signals — completed:** staff tablet landscape restores a four-stat compact row, adaptive 280px category tracks, and 44px Optimize/Watch targets while preserving the constrained 1024 detail-below-categories mode. Coverage: [tests/specs/14-signals-tablet-landscape.spec.js](tests/specs/14-signals-tablet-landscape.spec.js).
+  - **T-008a P0 Wristband — completed:** staff tablet landscape now uses a 240–280px collapsible Library rail beside a full-height Builder. The Library results list and Builder are named, independent scroll regions; close returns focus to the persistent Builder Library toggle. Desktop, portrait, player, and print rules remain unchanged. Coverage: [tests/specs/13-wristband-tablet-rail.spec.js](../../tests/specs/13-wristband-tablet-rail.spec.js).
+  - **T-008b P1 Game Plan — completed:** staff tablet landscape now uses a direct-toggle, closable 240–280px Library rail alongside guarded >=300px board cards. `gpLibraryList` and `gpBoxes` are named scroll owners. Box headers retain a 44px Add path and move the rest into a reachable 44px More disclosure. Coverage: [tests/specs/15-gameplan-tablet-rail.spec.js](../../tests/specs/15-gameplan-tablet-rail.spec.js).
+  - **T-008c P1 Signals — completed:** staff tablet landscape restores a four-stat compact row, adaptive 280px category tracks, and 44px Optimize/Watch targets while preserving the constrained 1024 detail-below-categories mode. Coverage: [tests/specs/14-signals-tablet-landscape.spec.js](../../tests/specs/14-signals-tablet-landscape.spec.js).
   - **T-008c P1 Tendencies — completed:** staff tablet landscape keeps Back + Overview/Film Log + Chart/New direct and puts secondary header/toolbar actions in anchored 44px More menus. The film table owns only horizontal scroll while the panel remains the vertical owner; menu Undo/Redo state stays synchronized. The required harness exercises admin and coach at 1024x768 and 1366x768 (4/4).
   - Evidence: no document-level horizontal overflow was found; active panels correctly own vertical scroll. The defect is layout density caused by physical-width/desktop-only selectors, not general shell overflow.
   - Use available inline workspace size (container queries where practical), not raw viewport width, especially after the 78px rail is reserved. For each workspace, document deliberate scroll regions.
@@ -242,7 +242,7 @@ This pass exercised real touch-emulated tablet shells after the core shell work.
 - [~] **T-009 — Tablet touch-target audit**
   - Owner: Design system + module owners
   - Status: P0 and the identified P1 paths are repaired; only explicit P2 inline/print exception review remains.
-  - Evidence: [css/base.css](css/base.css) now supplies `--tap-min: 44px` and `--tap-compact: 40px`. Staff-tablet Wristband batch swatches and tablet-landscape Presentation Prev/Next/Close now meet the standard, while Signals Watch and Game Plan primary actions are also repaired by their workbench migrations.
+  - Evidence: [css/base.css](../../css/base.css) now supplies `--tap-min: 44px` and `--tap-compact: 40px`. Staff-tablet Wristband batch swatches and tablet-landscape Presentation Prev/Next/Close now meet the standard, while Signals Watch and Game Plan primary actions are also repaired by their workbench migrations.
   - Establish --tap-min and --tap-compact tokens with documented exceptions for print replicas.
   - Require an invisible expansion wrapper or a 40–44px control for interactive tablet elements; do not enlarge printed output merely to enlarge a hit area.
   - Completed: the viewport harness now makes remaining non-exempt controls under 44px fatal for every iPad profile; the player Dashboard refresh target is corrected to 44px. The named target tokens, Wristband swatches, and tablet Presentation nav/Close are now covered by focused WebKit checks.
@@ -271,7 +271,7 @@ The next staff-tablet-landscape tranche is **Dashboard + Installation + Identity
   - Owner: Module owners
   - Status: The evidence-backed Dashboard, Installation, Identity, and Offense Builder tranche is complete. Other secondary surfaces remain an audit queue, not an implied acceptance.
   - Scope: Dashboard, Offense Builder, Identity, Installation, Tendencies, Signals, Wristband, and presentation supporting layers.
-  - Evidence: several modules still switch only at <=640/<=820 (for example Dashboard [css/dashboard.css:1308](css/dashboard.css:1308), Offense Builder [css/offense-builder.css:110](css/offense-builder.css:110), and Installation [css/installation.css:610](css/installation.css:610)).
+  - Evidence: several modules still switch only at <=640/<=820 (for example Dashboard [css/dashboard.css:1308](../../css/dashboard.css#L1308), Offense Builder [css/offense-builder.css:110](../../css/offense-builder.css#L110), and Installation [css/installation.css:610](../../css/installation.css#L610)).
   - Completed for Dashboard, Installation, Identity, and Offense Builder: each has a named landscape intent, an explicit scroll-owner decision, and focused iPad behavior proof. Migrate all remaining modules one at a time; do not apply broad width-only overrides.
   - Acceptance: each migrated module has a documented portrait and landscape intent, one scroll-owner decision, and a screenshot/behavioral test.
 
@@ -354,7 +354,7 @@ Required assertions:
 - reduced `visualViewport` preserves a visible Close/action footer and blocks background interaction;
 - player role cannot expose staff controls.
 
-The Chromium geometry matrix is required through `npm run test:tablet` inside `npm run test:quality`. A curated, fail-closed Playwright WebKit iPad-emulation smoke now runs beside it through `npm run test:webkit:ipad`; CI installs both browsers in [.github/workflows/quality.yml](.github/workflows/quality.yml). This does not replace physical-device proof: retain a manual installed-PWA Safari/iPad release-candidate check for safe areas, keyboard, rotation, and Split View/Stage Manager.
+The Chromium geometry matrix is required through `npm run test:tablet` inside `npm run test:quality`. A curated, fail-closed Playwright WebKit iPad-emulation smoke now runs beside it through `npm run test:webkit:ipad`; CI installs both browsers in [.github/workflows/quality.yml](../../.github/workflows/quality.yml). This does not replace physical-device proof: retain a manual installed-PWA Safari/iPad release-candidate check for safe areas, keyboard, rotation, and Split View/Stage Manager.
 
 ## Definition of done
 
