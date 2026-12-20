@@ -524,7 +524,7 @@ function populateFilters() {
     if (wbTypeFilter) {
       wbTypeFilter.innerHTML =
         '<option value="">All Play Types</option>' +
-        cache.types
+        [...new Set(cache.types.map(canonicalPlayType))]
           .map(
             (t) => `<option value="${escapeHtml(t)}">${escapeHtml(t)}</option>`,
           )

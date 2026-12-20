@@ -1673,17 +1673,11 @@ function findPlayOnWristband(play) {
   const canonicalCall = normalizeWristbandCall(play);
   const canonicalMatches = [];
   for (let cardIdx = 0; cardIdx < scriptWristband.cards.length; cardIdx++) {
-    const card = scriptWristband.cards[cardIdx];
-    for (
-      let cellIdx = 0;
-      cellIdx < Math.min(card.data.length, cellsPerCard);
-      cellIdx++
-    ) {
-      const wristbandPlay = card.data[cellIdx];
+    for (const { play: wristbandPlay, custom, cellIdx } of getWristbandRecordCells(scriptWristband, cardIdx)) {
       if (!wristbandPlay || (wristbandPlay.seasonMediaIsolated === true) !== (play.seasonMediaIsolated === true)) continue;
       const wristbandNumber = getWristbandRecordCellNumber(scriptWristband, cardIdx, cellIdx, cellsPerCard);
       if (play.wristbandLinkId && wristbandPlay.wristbandLinkId === play.wristbandLinkId) return wristbandNumber;
-      if ((wristbandPlay.personnelVariantId || "base") !== variant) continue;
+      if (getWristbandVariantId(wristbandPlay, custom) !== variant) continue;
       const cellId = getStablePlaySourceId(wristbandPlay);
       if (sourceId && cellId) {
         if (cellId === sourceId && sourceNumber == null) sourceNumber = wristbandNumber;

@@ -20,15 +20,7 @@ function openScriptWristbandNumbersModal() {
   }
 
   const options = saved.map((wristband) => {
-    const cellsPerCard = getWristbandRecordCellCount(wristband);
-    const count = Array.isArray(wristband.cards)
-      ? wristband.cards.reduce((total, card) => {
-        const cells = Array.isArray(card?.data) ? card.data : card;
-        return total + (Array.isArray(cells)
-          ? cells.slice(0, cellsPerCard).filter((play) => play && typeof play === "object").length
-          : 0);
-      }, 0)
-      : 0;
+    const count = countWristbandRecordPlays(wristband);
     const selected = Number(scriptWristband?.id) === Number(wristband.id) ? " selected" : "";
     return `<option value="${escapeHtml(String(wristband.id))}"${selected}>${escapeHtml(wristband.title)} · ${count} plays</option>`;
   }).join("");
@@ -94,10 +86,7 @@ function _getScriptWristbandRepairCells(wristband) {
   const cellsPerCard = getWristbandRecordCellCount(wristband);
   const cells = [];
   wristband.cards.forEach((card, cardIdx) => {
-    const data = Array.isArray(card?.data) ? card.data : card;
-    if (!Array.isArray(data)) return;
-    data.slice(0, cellsPerCard).forEach((play, cellIdx) => {
-      if (!play || typeof play !== "object") return;
+    getWristbandRecordCells(wristband, cardIdx).forEach(({ play, cellIdx }) => {
       cells.push({
         number: getWristbandRecordCellNumber(wristband, cardIdx, cellIdx, cellsPerCard),
         play,
@@ -206,15 +195,7 @@ function openLoadWristbandToScriptModal() {
 
   const wristbandOptions = saved
     .map((wristband, index) => {
-      const cellsPerCard = getWristbandRecordCellCount(wristband);
-      const totalPlays = Array.isArray(wristband.cards)
-        ? wristband.cards.reduce((sum, card) => {
-          const cellData = Array.isArray(card?.data) ? card.data : card;
-          return sum + (Array.isArray(cellData)
-            ? cellData.slice(0, cellsPerCard).filter((play) => play && typeof play === "object").length
-            : 0);
-        }, 0)
-        : 0;
+      const totalPlays = countWristbandRecordPlays(wristband);
       return `<option value="${index}">${escapeHtml(wristband.title)} (${totalPlays} plays)</option>`;
     })
     .join("");
@@ -284,15 +265,11 @@ function refreshLoadWbToScriptCards() {
   const review = _scriptWristbandReviews.get(document.getElementById("loadWbToScriptModal"));
   const wristband = review?.wristbands[parseInt(wristbandSelect.value, 10)];
   const cards = Array.isArray(wristband?.cards) ? wristband.cards : [];
-  const cellsPerCard = getWristbandRecordCellCount(wristband);
   const options = ["<option value=\"all\">All cards</option>"];
   let totalPlays = 0;
 
   cards.forEach((card, index) => {
-    const cellData = Array.isArray(card?.data) ? card.data : card;
-    const playCount = Array.isArray(cellData)
-      ? cellData.slice(0, cellsPerCard).filter((play) => play && typeof play === "object").length
-      : 0;
+    const playCount = getWristbandRecordCells(wristband, index).length;
     totalPlays += playCount;
     const label = String(card?.name || `Card ${index + 1}`).trim() || `Card ${index + 1}`;
     options.push(`<option value="${index + 1}">${escapeHtml(label)} · ${playCount} play${playCount === 1 ? "" : "s"}</option>`);
@@ -333,17 +310,12 @@ function executeLoadWbToScript() {
   const destination = overlay.querySelector("#wbToScriptDestination").value;
   const cardChoice = overlay.querySelector("#wbToScriptCards").value;
   const playsToAdd = [];
-  const cellsPerCard = getWristbandRecordCellCount(wristband);
   wristband.cards.forEach((card, cardIndex) => {
     if (cardChoice !== "all" && parseInt(cardChoice, 10) !== cardIndex + 1) {
       return;
     }
-    // Saved classic cards use card.data; accept the legacy array-shaped card
-    // as well. Player cards intentionally expose only their active rows.
-    const cellData = Array.isArray(card?.data) ? card.data : card;
-    if (!Array.isArray(cellData)) return;
-    cellData.slice(0, cellsPerCard).forEach((play) => {
-      if (!play || typeof play !== "object") return;
+    getWristbandRecordCells(wristband, cardIndex).forEach((cell) => {
+      const play = getWristbandOutputPlay(cell.play, cell.custom);
       playsToAdd.push(
         typeof copyPlayWithSourceIdentity === "function"
           ? copyPlayWithSourceIdentity(play, { id: Date.now() + Math.random() })

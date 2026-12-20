@@ -33,7 +33,7 @@ assert.match(pageActions, /label: "Save safely"/, "copy creation is grouped with
 assert.match(pageActions, /label: "Review & sideline"/, "Call Sheet review tools have a named home");
 assert.match(pageActions, /label: "Layout"/, "Call Sheet layout controls have a named home");
 assert.doesNotMatch(pageActions, /label: "Saved Call Sheets"/, "saved-sheet browsing has one owner through Templates & saves");
-assert.match(filters, /play\?\.playbookId, play\?\.sourcePlayId, play\?\.originalPlayId, play\?\.wristbandLinkId/, "Call Sheet wristband matching starts with durable play identity");
+assert.match(filters, /item\.wristbandLinkId === play\.wristbandLinkId[\s\S]*?const stableId = getStablePlaySourceId\(play\)[\s\S]*?getStablePlaySourceId\(item\) === stableId/, "Call Sheet wristband matching starts with durable play identity");
 assert.match(filters, /typeof playsMatch === "function"/, "Call Sheet wristband matching shares the canonical compare-key fallback");
 assert.match(filters, /Legacy imports may lack source identity metadata/, "display-text matching is explicitly retained only for legacy wristbands");
 assert.match(callsheet, /function toggleCallSheetCategoryColumns\(categoryId\)/, "each Call Sheet category can switch between hash and sequence layouts");

@@ -661,8 +661,8 @@ function _gpVisibleWristbandCalls(cardIndexes) {
       const card = wristbandCards[cardIndex];
       const play = (Array.isArray(card) ? card : card?.data)?.[cellIndex];
       if (!play || absorbed.has(cellIndex)) return [];
-      const variant = cellCustomizations[getWristbandCellCustomizationKey(cardIndex, cellIndex)]?.personnelVariantId;
-      return [variant ? { ...play, personnelVariantId: variant } : play];
+      const custom = cellCustomizations[getWristbandCellCustomizationKey(cardIndex, cellIndex)];
+      return [getWristbandOutputPlay(play, custom)];
     });
   });
 }

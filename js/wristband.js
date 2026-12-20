@@ -1007,6 +1007,31 @@ function getWristbandEffectiveCellPlay(play, custom, sourcePlay = null) {
   return effective?.personnelVariantId === variantId ? { ...effective, play: play?.play ?? effective.play } : play;
 }
 
+// A cell selection outranks an incoming Script version. Keep the number
+// tied to that version even if its Playbook definition has been removed.
+function getWristbandVariantId(play, custom) {
+  return String(custom?.personnelVariantId || play.scriptPersonnelVariantId || play.personnelVariantId || "base").trim();
+}
+
+// Read-only projection for counts, exports and handoffs. Retain the card's
+// wording, repair link and identity when applying a cell's approved overrides.
+function getWristbandOutputPlay(play, custom) {
+  const variant = getWristbandVariantId(play, custom);
+  const source = resolveWorkflowPlay(play);
+  const selected = variant === "base" ? source : getPlayPersonnelVariant(source, variant);
+  const output = { ...play, ...getWristbandEffectiveCellPlay(play, custom, source) };
+  if (selected) {
+    output.type = source.type ?? "";
+    output.personnel = variant === "base"
+      ? play.scriptPersonnelOverride || source.personnel || ""
+      : selected.personnel;
+  }
+  if (custom?.personnelVariantId && selected) delete output.scriptPersonnelOverride;
+  if (variant !== "base" || play.personnelVariantId) output.personnelVariantId = variant;
+  if (play.scriptPersonnelVariantId) output.scriptPersonnelVariantId = variant;
+  return output;
+}
+
 function normalizeWbComponentOrder(order) {
   if (!Array.isArray(order)) return null;
   const seen = new Set();
@@ -2114,6 +2139,33 @@ function getWristbandRecordCellNumber(record, cardIdx, cellIdx, cellsPerCard = g
     columns: getWristbandRecordColumns(record),
     player: record?.wristbandType === "player",
   });
+}
+
+// Keep the original object available for explicit link repairs. Callers
+// displaying or importing a cell can project its current labels separately.
+function getWristbandRecordCells(record, cardIdx) {
+  const card = record.cards[cardIdx];
+  const cellData = Array.isArray(card?.data) ? card.data : card;
+  if (!Array.isArray(cellData)) return [];
+  const cellsPerCard = getWristbandRecordCellCount(record);
+  const columns = getWristbandRecordColumns(record);
+  const absorbed = record.wristbandType === "player"
+    ? new Set()
+    : getWristbandAbsorbedSet(card.merges, columns);
+  const cells = [];
+  getWristbandCellIndexesInNumberOrder(cellsPerCard, columns).forEach((cellIdx) => {
+    const play = cellData[cellIdx];
+    if (!play || typeof play !== "object" || absorbed.has(cellIdx)) return;
+    const custom = record.cellStyles?.[getWristbandCellCustomizationKey(cardIdx, cellIdx)];
+    cells.push({ play, custom, cellIdx });
+  });
+  return cells;
+}
+
+function countWristbandRecordPlays(record) {
+  return Array.isArray(record?.cards)
+    ? record.cards.reduce((sum, _, index) => sum + getWristbandRecordCells(record, index).length, 0)
+    : 0;
 }
 
 function getWristbandRecordCellCount(record) {

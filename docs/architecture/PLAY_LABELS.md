@@ -1,6 +1,6 @@
 # How BCOffense labels a play
 
-Updated for v2241. Use this guide when a call looks assigned somewhere unexpected.
+Updated for v2242. Use this guide when a call looks assigned somewhere unexpected.
 
 ## Review practice coverage
 
@@ -13,6 +13,14 @@ Updated for v2241. Use this guide when a call looks assigned somewhere unexpecte
 **Script → Reconcile with Game Plan** offers the same review across drafted buckets. Previous Script rows stay in place, including older calls removed from the board. The separate **Load Game Plan** and **Load JV** library actions include Holding. **Create Script** in Game Plan appends new periods for unscheduled calls in board order.
 
 All four paths resolve the current Playbook source and approved personnel version, retaining the season boundary. Board-only personnel labels stay local. A Script personnel override counts toward matching personnel only. Missing or ambiguous sources and removed variants stay at the source for review.
+
+## Check a Wristband number
+
+The Wristband library groups aliases under the editor type. **Run Option** finds both Option and Run Option. The run/pass totals and CSV use the current type for a uniquely linked call, including a cleared type. The CSV keeps the call name on the card and includes the personnel version selected in the cell.
+
+Script and Call Sheet read visible calls in printed number order. Merged slots and inactive Player rows have no separate number. A cell selection takes priority over the version sent from Script. A missing version keeps its saved reference. A missing or ambiguous source keeps the saved labels. No lookup rewrites the saved card.
+
+If an older call has more than one possible number, check **Script → Wristband Numbers** and repair the link. An explicit Script repair takes priority. In Call Sheet, a selected matching cell can disambiguate repeated wording.
 
 ## Check printed calls, exports and saved templates
 

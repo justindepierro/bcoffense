@@ -13,20 +13,12 @@
 
 function buildCallSheetWristbandPlays(record, { cardIndex } = {}) {
   const cellsPerCard = getWristbandRecordCellCount(record);
-  const columns = getWristbandRecordColumns(record);
-  const indexes = getWristbandCellIndexesInNumberOrder(cellsPerCard, columns);
   const plays = [];
   record.cards.forEach((card, cardIdx) => {
     if (cardIndex !== undefined && cardIdx !== cardIndex) return;
-    const cells = card?.data || card;
-    if (!Array.isArray(cells)) return;
-    const absorbed = record.wristbandType === "player" ? null : getWristbandAbsorbedSet(card?.merges, columns);
-    indexes.forEach((cellIdx) => {
-      const play = cells[cellIdx];
-      if (!play || (!play.formation && !play.play && !play.oneWord) || absorbed?.has(cellIdx)) return;
-      const variantId = record.cellStyles?.[getWristbandCellCustomizationKey(cardIdx, cellIdx)]?.personnelVariantId;
-      const effective = variantId ? getEffectivePlayVariant(getWristbandCanonicalPlaySource(play), variantId) : play;
-      const call = effective?.personnelVariantId === variantId ? effective : play;
+    getWristbandRecordCells(record, cardIdx).forEach(({ play, custom, cellIdx }) => {
+      if (!play.formation && !play.play && !play.oneWord) return;
+      const call = getWristbandOutputPlay(play, custom);
       const wristbandNumber = getWristbandRecordCellNumber(record, cardIdx, cellIdx, cellsPerCard);
       plays.push(typeof copyPlayWithSourceIdentity === "function"
         ? copyPlayWithSourceIdentity(call, { wristbandNumber })
@@ -69,79 +61,27 @@ function getWristbandNumberForPlay(play, wristbandPlays) {
   const selectedCell = play?.wristbandNumber == null
     ? null
     : candidates.find((item) => item.wristbandNumber === play.wristbandNumber);
-  const findMatch = (matches, source = candidates) =>
-    selectedCell && source.includes(selectedCell) && matches(selectedCell) ? selectedCell : source.find(matches);
+  const findMatch = (matches) =>
+    selectedCell && matches(selectedCell) ? selectedCell : candidates.find(matches);
+  if (play?.wristbandLinkId) {
+    const linked = findMatch((item) => item.wristbandLinkId === play.wristbandLinkId);
+    if (linked) return linked.wristbandNumber;
+  }
   const stableId = getStablePlaySourceId(play);
   if (stableId) {
     const stableMatch = findMatch((item) => getStablePlaySourceId(item) === stableId);
     if (stableMatch?.wristbandNumber != null) return stableMatch.wristbandNumber;
   }
   if (play?.seasonMediaIsolated === true) return null;
-  const persistentIds = new Set(
-    [play?.playbookId, play?.sourcePlayId, play?.originalPlayId, play?.wristbandLinkId, play?.id]
-      .map((value) => String(value || "").trim())
-      .filter(Boolean),
-  );
-  if (persistentIds.size) {
-    const persistentMatch = findMatch((wristbandPlay) => {
-      const wristbandIds = [
-        wristbandPlay?.playbookId,
-        wristbandPlay?.sourcePlayId,
-        wristbandPlay?.originalPlayId,
-        wristbandPlay?.wristbandLinkId,
-        wristbandPlay?.id,
-      ]
-        .map((value) => String(value || "").trim())
-        .filter(Boolean);
-      return wristbandIds.some((id) => persistentIds.has(id));
-    });
-    if (persistentMatch && persistentMatch.wristbandNumber != null) {
-      return persistentMatch.wristbandNumber;
-    }
-  }
 
-  // Retain the shared cross-surface matcher before the legacy text matching.
-  // It recognizes canonical source/compare keys without requiring the same
-  // exact display formatting in every workspace.
-  const legacy = stableId ? candidates.filter((item) => !getStablePlaySourceId(item)) : candidates;
-  if (typeof playsMatch === "function") {
-    const identityMatch = findMatch((wristbandPlay) => playsMatch(play, wristbandPlay), legacy);
-    if (identityMatch && identityMatch.wristbandNumber != null) {
-      return identityMatch.wristbandNumber;
-    }
-  }
-
-  // Legacy imports may lack source identity metadata. Match the displayed
-  // call only as the final fallback.
-  let match = findMatch(
-    (wp) =>
-      wp.formation === play.formation &&
-      wp.play === play.play &&
-      wp.personnel === play.personnel,
-    legacy,
-  );
-
-  // If no exact match, try matching without personnel
-  if (!match) {
-    match = findMatch(
-      (wp) => wp.formation === play.formation && wp.play === play.play,
-      legacy,
-    );
-  }
-
-  // If still no match, try case-insensitive matching
-  if (!match) {
-    const playForm = (play.formation || "").toLowerCase().trim();
-    const playName = (play.play || "").toLowerCase().trim();
-    match = findMatch(
-      (wp) =>
-        (wp.formation || "").toLowerCase().trim() === playForm &&
-        (wp.play || "").toLowerCase().trim() === playName,
-      legacy,
-    );
-  }
-
-  return match ? match.wristbandNumber : null;
+  // Legacy imports may lack source identity metadata. Only use wording
+  // when at least one side lacks an ID and the number is unambiguous.
+  const legacy = candidates.filter((item) => !stableId || !getStablePlaySourceId(item));
+  const matches = legacy.filter((wristbandPlay) =>
+    matchesWorkflowPlay(wristbandPlay, play) ||
+    (typeof playsMatch === "function" && playsMatch(play, wristbandPlay)));
+  if (selectedCell && matches.includes(selectedCell)) return selectedCell.wristbandNumber;
+  return matches.length === 1 ? matches[0].wristbandNumber : null;
 }
 
 /**

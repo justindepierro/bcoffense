@@ -8,24 +8,25 @@ const source = await readFile(
   "utf8",
 );
 
+const core = await readFile(new URL("js/wristband.js", `file://${root}/`), "utf8");
 assert.match(
   source,
-  /const cellsPerCard = getWristbandRecordCellCount\(wristband\);/,
+  /getWristbandRecordCells\(wristband, cardIndex\).*forEach[\s\S]*?getWristbandOutputPlay\(cell.play, cell.custom\)/,
   "script import honors the saved wristband's active cell count",
 );
 assert.match(
-  source,
+  core,
   /const cellData = Array\.isArray\(card\?\.data\) \? card\.data : card;/,
   "script import accepts legacy array-shaped cards",
 );
 assert.match(
-  source,
-  /cellData\.slice\(0, cellsPerCard\)\.forEach\(\(play\) => \{/,
+  core,
+  /getWristbandCellIndexesInNumberOrder\(cellsPerCard, columns\)\.forEach\(\(cellIdx\) => \{/,
   "script import never includes inactive player-card rows",
 );
 assert.match(
-  source,
-  /if \(!play \|\| typeof play !== "object"\) return;/,
+  core,
+  /if \(!play \|\| typeof play !== "object" \|\| absorbed\.has\(cellIdx\)\) return;/,
   "script import ignores empty or malformed cells",
 );
 assert.match(

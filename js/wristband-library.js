@@ -138,7 +138,7 @@ function findWristbandPlayFilterMatch(play, filterState, opts = {}) {
   const candidates = typeof getPlayFilterVariants === "function" ? getPlayFilterVariants(play) : [play];
   const type = String(filterState.type || "").toLowerCase();
   return candidates.find((candidate) => {
-    if (type && String(candidate.type || "").trim().toLowerCase() !== type) return false;
+    if (type && !matchesPlayType(candidate.type, [type])) return false;
     if (filterState.selectedTempos.length > 0 && !filterState.selectedTempos.includes(candidate.tempo)) return false;
     if (filterState.selectedPersonnel.length > 0 && !filterState.selectedPersonnel.includes(candidate.personnel)) return false;
     if (!filterState.search) return true;
@@ -166,13 +166,22 @@ function clearWbSearch() {
   filterWristbandPlays();
 }
 
+// Selection can outlive a Playbook reorder. Never retain a legacy row index.
+function getWristbandUsageKey(play) {
+  const linked = getStablePlaySourceId(play) ? play : resolveWorkflowPlay(play);
+  if (!linked) return "";
+  return getStablePlaySourceId(linked) ? workflowLocationKey(linked) : playRefKey(linked);
+}
+
 function getWristbandPlayUsageMap() {
   const usage = new Map();
   const cellsPerCard = getActiveWristbandCellCount();
-  wristbandCards.forEach((card) => {
-    (card?.data || []).slice(0, cellsPerCard).forEach((play) => {
-      if (!play) return;
-      const signature = playRefKey(play);
+  wristbandCards.forEach((card, cardIdx) => {
+    const absorbed = getWristbandCardAbsorbedSet(cardIdx);
+    (card?.data || card || []).slice(0, cellsPerCard).forEach((play, index) => {
+      if (!play || absorbed.has(index)) return;
+      const signature = getWristbandUsageKey(play);
+      if (!signature) return;
       usage.set(signature, (usage.get(signature) || 0) + 1);
     });
   });
@@ -183,7 +192,7 @@ function getWristbandFillCandidates(candidates) {
   if (!wbPreventDuplicates) return candidates;
   const used = new Set(getWristbandPlayUsageMap().keys());
   return candidates.filter((play) => {
-    const key = playRefKey(play);
+    const key = getWristbandUsageKey(play);
     if (used.has(key)) return false;
     used.add(key);
     return true;
@@ -344,7 +353,7 @@ function getWristbandLibraryMatches(filterState = getWristbandFilterState()) {
       if (wbLibraryQuickFilter === "pinned") return favoriteSet.has(key);
       if (wbLibraryQuickFilter === "recent") return recentOrder.has(key);
       if (wbLibraryQuickFilter === "not-on-card") {
-        return !usageMap.has(playRefKey(play));
+        return !usageMap.has(getWristbandUsageKey(play));
       }
       return true;
     });
@@ -378,7 +387,7 @@ function renderWristbandPlays() {
   container.innerHTML = visible
     .map(({ play, index, key }) => {
       const isFav = favoriteSet.has(key);
-      const onCardCount = usageMap.get(playRefKey(play)) || 0;
+      const onCardCount = usageMap.get(getWristbandUsageKey(play)) || 0;
       const duplicateBlocked = wbPreventDuplicates && onCardCount > 0;
       const emoji =
         displayOptions.showEmoji && play.personnel
@@ -390,7 +399,7 @@ function renderWristbandPlays() {
       const typeKey = play.type
         ? String(play.type).trim().toLowerCase().replace(/\s+/g, "-").replace(/[^a-z-]/g, "")
         : "untyped";
-      const selected = wbLibrarySelectMode && wbLibrarySelected.has(playRefKey(play));
+      const selected = wbLibrarySelectMode && wbLibrarySelected.has(getWristbandUsageKey(play));
       const selectBox = wbLibrarySelectMode
         ? `<input type="checkbox" class="wb-select-check" data-onchange="toggleWbLibraryPlaySelected" data-arg="${index}" data-pass="event" ${selected ? "checked" : ""} aria-label="Select ${escapeAttr(play.play || "play")}" />`
         : "";
@@ -470,14 +479,14 @@ function _addPlayToNextEmpty(playIndex) {
 function addPlayToNextEmpty(playIndex, opts = {}) {
   const play = plays[playIndex];
   if (!play) return;
-  const key = playRefKey(play);
+  const key = getWristbandUsageKey(play);
   const isDuplicate = getWristbandPlayUsageMap().has(key);
   if (wbPreventDuplicates && isDuplicate && !opts.forceDuplicate) {
     showToast("This play is already on a wristband card.", {
       type: "warning",
       duration: 5000,
       actionLabel: "Add anyway",
-      action: () => _addPlayToNextEmpty(plays.findIndex((candidate) => playRefKey(candidate) === key)),
+      action: () => _addPlayToNextEmpty(plays.findIndex((candidate) => getWristbandUsageKey(candidate) === key)),
     });
     return;
   }
@@ -543,12 +552,15 @@ function updateWbStats() {
   let passCount = 0;
   const activeCellCount = getActiveWristbandCellCount();
 
-  wristbandCards.forEach((card) => {
+  wristbandCards.forEach((card, cardIdx) => {
+    const absorbed = getWristbandCardAbsorbedSet(cardIdx);
     const cells = (card.data || card || []).slice(0, activeCellCount);
-    cells.forEach((cell) => {
+    cells.forEach((cell, index) => {
+      if (absorbed.has(index)) return;
       if (cell) {
         totalPlays += 1;
-        const balance = classifyRunPass(cell.type);
+        const custom = cellCustomizations[getWristbandCellCustomizationKey(cardIdx, index)];
+        const balance = classifyRunPass(getWristbandOutputPlay(cell, custom).type);
         if (balance === "run") runCount += 1;
         else if (balance === "pass") passCount += 1;
       } else {
@@ -579,7 +591,7 @@ const wbLibrarySelected = new Set();
 function updateWristbandLibraryBulkBar(matchCount) {
   // Drop selected plays that no longer exist in the playbook.
   if (wbLibrarySelected.size) {
-    const live = new Set(plays.map((play) => playRefKey(play)));
+    const live = new Set(plays.map((play) => getWristbandUsageKey(play)));
     [...wbLibrarySelected].forEach((key) => {
       if (!live.has(key)) wbLibrarySelected.delete(key);
     });
@@ -593,7 +605,7 @@ function updateWristbandLibraryBulkBar(matchCount) {
   controls?.classList.toggle("hidden", !wbLibrarySelectMode);
   if (!wbLibrarySelectMode) return;
   const matches = Number.isInteger(matchCount) ? matchCount : getWristbandLibraryMatches().length;
-  const allSelected = matches > 0 && getWristbandLibraryMatches().every(({ play }) => wbLibrarySelected.has(playRefKey(play)));
+  const allSelected = matches > 0 && getWristbandLibraryMatches().every(({ play }) => wbLibrarySelected.has(getWristbandUsageKey(play)));
   const selectAll = document.getElementById("wbSelectAllBtn");
   if (selectAll) {
     selectAll.textContent = allSelected ? "Deselect all" : `Select all ${matches}`;
@@ -617,7 +629,7 @@ function toggleWbLibrarySelectMode() {
 function toggleWbLibraryPlaySelected(arg, event) {
   const index = parseInt(arg, 10);
   if (!Number.isInteger(index) || !plays[index]) return;
-  const key = playRefKey(plays[index]);
+  const key = getWristbandUsageKey(plays[index]);
   const shouldSelect = event?.target && "checked" in event.target
     ? event.target.checked
     : !wbLibrarySelected.has(key);
@@ -630,10 +642,10 @@ function toggleWbLibraryPlaySelected(arg, event) {
 
 function selectAllWbLibraryPlays() {
   const matches = getWristbandLibraryMatches();
-  const everySelected = matches.length > 0 && matches.every(({ play }) => wbLibrarySelected.has(playRefKey(play)));
+  const everySelected = matches.length > 0 && matches.every(({ play }) => wbLibrarySelected.has(getWristbandUsageKey(play)));
   matches.forEach(({ play }) => {
-    if (everySelected) wbLibrarySelected.delete(playRefKey(play));
-    else wbLibrarySelected.add(playRefKey(play));
+    if (everySelected) wbLibrarySelected.delete(getWristbandUsageKey(play));
+    else wbLibrarySelected.add(getWristbandUsageKey(play));
   });
   renderWristbandPlays();
   const status = document.getElementById("wbLibraryStatus");
@@ -655,18 +667,18 @@ function clearWbLibrarySelection() {
 // to continue on new cards.
 async function addSelectedWbLibraryPlays() {
   if (!wbLibrarySelected.size) return;
-  const onScreen = getWristbandLibraryMatches().filter(({ play }) => wbLibrarySelected.has(playRefKey(play)));
-  const onScreenKeys = new Set(onScreen.map(({ play }) => playRefKey(play)));
+  const onScreen = getWristbandLibraryMatches().filter(({ play }) => wbLibrarySelected.has(getWristbandUsageKey(play)));
+  const onScreenKeys = new Set(onScreen.map(({ play }) => getWristbandUsageKey(play)));
   // Selected plays hidden by a later search or filter follow, in playbook order.
   const hidden = plays
     .map((play, index) => ({ play, index }))
-    .filter(({ play }) => wbLibrarySelected.has(playRefKey(play)) && !onScreenKeys.has(playRefKey(play)));
+    .filter(({ play }) => wbLibrarySelected.has(getWristbandUsageKey(play)) && !onScreenKeys.has(getWristbandUsageKey(play)));
   const usage = getWristbandPlayUsageMap();
   const seen = new Set();
   const chosen = [];
   let skipped = 0;
   [...onScreen, ...hidden].forEach((entry) => {
-    const key = playRefKey(entry.play);
+    const key = getWristbandUsageKey(entry.play);
     if ((wbPreventDuplicates && usage.has(key)) || seen.has(key)) {
       skipped += 1;
       return;

@@ -217,7 +217,7 @@ async function workspaceExport(page, tab) {
   return page.locator("#pageActionsSheet").getByRole("button", { name: "Export CSV", exact: true });
 }
 
-test("Wristband exports every numbered card with canonical play fields", async ({ page }, testInfo) => {
+test("Wristband exports every numbered card with its selected personnel version", async ({ page }, testInfo) => {
   await goToTab(page, "wristband");
   await page.evaluate(({ power, counter }) => {
     hydrateWristbandState({
@@ -235,7 +235,7 @@ test("Wristband exports every numbered card with canonical play fields", async (
   const wb = await workspaceExport(page, "wristband");
   const wristbandCsv = await downloadText(page, wb, testInfo, filenamePrefix + "_Wristband_" + date + ".csv");
   expect(csvRecords(wristbandCsv)).toMatchObject([
-    { Card: 'Red, "Élan"', "Cell#": "A11", Formation: power.formation, Protection: "Slide", Play: power.play, Personnel: "11", BgColor: "#fff1b2" },
+    { Card: 'Red, "Élan"', "Cell#": "A11", Formation: "Heavy Ω", Protection: "Max", Play: power.play, Personnel: "12", BgColor: "#fff1b2" },
     { Card: 'Red, "Élan"', "Cell#": "A12", Play: counter.play, Personnel: "21" },
     { Card: "Blå", "Cell#": "B11", Play: counter.play, Personnel: "21" },
   ]);

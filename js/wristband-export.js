@@ -282,11 +282,12 @@ function exportWristbandCSV() {
   wristbandCards.forEach((card, cardIdx) => {
     const absorbedCells = getWristbandCardAbsorbedSet(cardIdx);
     cellIndexes.forEach((cellIdx) => {
-      const play = card.data[cellIdx];
-      if (!play || absorbedCells.has(cellIdx)) return;
+      const saved = (card.data || card)[cellIdx];
+      if (!saved || absorbedCells.has(cellIdx)) return;
       const cellNum = getWristbandCellNumber(cardIdx, cellIdx, cellsPerCard);
       const key = `${cardIdx}-${cellIdx}`;
       const custom = cellCustomizations[key] || {};
+      const play = getWristbandOutputPlay(saved, custom);
       rows.push([
         card.name,
         cellNum,

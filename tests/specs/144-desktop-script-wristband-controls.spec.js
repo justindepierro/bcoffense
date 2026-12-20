@@ -105,6 +105,19 @@ test("repair saves the exact wristband number on both records through reload", a
 });
 
 test("adding one card keeps the chosen wristband after the save list reorders", async ({ page }, info) => {
+  await page.evaluate(() => {
+    const bands = storageManager.get(STORAGE_KEYS.SAVED_WRISTBANDS, []);
+    const band = bands[1];
+    band.cellStyles = { "1-0": { personnelVariantId: "heavy" } };
+    band.cards[1].merges = [0];
+    band.cards[1].data.push({ id: "hidden", play: "Covered slot" });
+    plays = [{
+      ...band.cards[1].data[0], play: "New name", type: "Option",
+      personnelVariants: [{ id: "heavy", personnel: "12", overrides: { formation: "Heavy" } }],
+    }];
+    invalidatePlaybookRuntimeIndex();
+    storageManager.set(STORAGE_KEYS.SAVED_WRISTBANDS, bands, { skipCloudAutoPush: true });
+  });
   const loader = page.getByRole("dialog", { name: /Add Wristband Plays/ });
   const select = loader.getByLabel("Select Wristband:");
   const showLoader = async () => {
@@ -135,6 +148,9 @@ test("adding one card keeps the chosen wristband after the save list reorders", 
   await expect(row(page, "Matched Sweep")).toHaveCount(1);
   expect(await page.evaluate(() => script.map((play) => play.isSeparator ? play.label : getStablePlaySourceId(play))))
     .toEqual(["Existing Period", "controls-matched", "controls-unresolved", selectedBand, "controls-selected"]);
+  expect(await page.evaluate(() => script.at(-1))).toMatchObject({
+    play: "Band Counter", type: "Option", personnelVariantId: "heavy", personnel: "12", formation: "Heavy",
+  });
 });
 
 test("a changed saved card needs a new review before it can append to the script", async ({ page }) => {

@@ -344,3 +344,49 @@ test("Quick Search matches a trimmed line call and returns keyboard focus", asyn
   await expect(cell(page, 0)).toContainText("Keep Right");
   await expect(cell(page, 0)).not.toContainText("Heavy Alert");
 });
+
+test("Wristband labels and numbers follow visible cells and approved versions without rewriting cards", async ({ page }) => {
+  const source = play("option", "Current", {
+    type: "Option",
+    personnelVariants: [{ id: "heavy", personnel: "12", overrides: { formation: "Heavy" } }],
+  });
+  const hidden = play("hidden", "Hidden", { type: "Pass" });
+  const old = play("option", "Friday wording", { type: "Pass" });
+  await useFixture(page, [source, hidden, play("other", "Keep", { type: "Run Option" }), play("cleared", "Reset", { type: "" })],
+    { cards: [[old, hidden, old]] });
+
+  const result = await page.evaluate(() => {
+    wristbandCards[0].merges = [0];
+    cellCustomizations["0-0"] = { personnelVariantId: "heavy" };
+    scriptWristband = { cards: wristbandCards, cellStyles: cellCustomizations, wristbandColumns: 2 };
+    const before = JSON.stringify(scriptWristband);
+    updateWbStats();
+    const calls = buildCallSheetWristbandPlays(scriptWristband);
+    const heavy = { ...plays[0], personnelVariantId: "heavy" };
+    const missing = getWristbandOutputPlay(wristbandCards[0].data[0], { personnelVariantId: "retired" });
+    const legacy = { play: "Friday wording", formation: "Trips" };
+    return {
+      calls: calls.map((p) => [p.play, p.type, p.personnel, p.wristbandNumber]),
+      scriptNumbers: [heavy, plays[0], plays[1]].map(findPlayOnWristband),
+      sheetNumbers: [heavy, plays[0], plays[1]].map((p) => getWristbandNumberForPlay(p, calls)),
+      hiddenUsed: getWristbandPlayUsageMap().has(getWristbandUsageKey(plays[1])),
+      missing: [missing.personnelVariantId, missing.type, getWristbandNumberForPlay(plays[0], [missing])],
+      conflicting: getWristbandNumberForPlay({ ...legacy, playbookId: "a", id: "local" },
+        [{ ...legacy, playbookId: "b", id: "local", wristbandNumber: 11 }]),
+      ambiguous: getWristbandNumberForPlay(legacy, [11, 12].map((wristbandNumber) => ({ ...legacy, wristbandNumber }))),
+      isolated: getWristbandOutputPlay({ ...plays[0], type: "Screen", seasonMediaIsolated: true, mediaId: "option" }).type,
+      cleared: getWristbandOutputPlay({ id: "cleared", type: "Pass" }).type,
+      unchanged: JSON.stringify(scriptWristband) === before,
+    };
+  });
+  expect(result).toEqual({
+    calls: [["Friday wording", "Option", "12", 11], ["Friday wording", "Option", "11", 12]],
+    scriptNumbers: [11, 12, null], sheetNumbers: [11, 12, null],
+    hiddenUsed: false, missing: ["retired", "Pass", null], conflicting: null, ambiguous: null, isolated: "Screen", cleared: "", unchanged: true,
+  });
+  await expect(page.locator("#wbStatRun")).toHaveText("2");
+  await expect(page.locator("#wbStatPass")).toHaveText("0");
+  await expect(page.locator("#wbStatEmpty")).toHaveText("37");
+  await page.locator("#wbFilterType").selectOption("Run Option", { force: true });
+  await expect(names(page)).toHaveCount(2);
+});
