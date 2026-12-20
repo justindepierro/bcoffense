@@ -1,6 +1,6 @@
 # How BCOffense labels a play
 
-Updated for v2232. Use this guide when a call looks assigned somewhere unexpected.
+Updated for v2233. Use this guide when a call looks assigned somewhere unexpected.
 
 ## Check a call on the sheet
 

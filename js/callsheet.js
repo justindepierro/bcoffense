@@ -1577,7 +1577,7 @@ function refreshCallSheetFromPlaybook() {
       "playType", "wristbandNumber", "highlighted", "highlightColor",
       "borderColor", "cellBg", "cellTextColor", "cellBold", "cellItalic",
       "cellUnderline", "cellStrikethrough", "cellFontSize", "cellNote",
-      "cellFormationTags", "cellBackTags", "personnelVariantId", "cellPlacement",
+      "cellFormationTags", "cellBackTags", "personnelVariantId",
       "personnelDisplayVariantIds",
       ...CALLSHEET_CELL_DISPLAY_OVERRIDE_PROPS,
     ];
@@ -1599,7 +1599,12 @@ function refreshCallSheetFromPlaybook() {
         if (!snap || snap._blank || snap._divider) return;
         const fresh = resolveWorkflowPlay(snap);
         if (fresh) {
-          changes.push({ array: arr, index: i, oldPlay: snap, newPlay: copyPlayForCallSheet(fresh, getLocalOverrides(snap)) });
+          const newPlay = copyPlayForCallSheet(fresh, getLocalOverrides(snap));
+          // History compares serialized rows. Append provenance after source
+          // identity just as on initial placement, so key order alone cannot
+          // create an Undo step when reopening the sheet.
+          if (snap.cellPlacement) newPlay.cellPlacement = snap.cellPlacement;
+          changes.push({ array: arr, index: i, oldPlay: snap, newPlay });
         }
       });
     });
@@ -1607,8 +1612,6 @@ function refreshCallSheetFromPlaybook() {
   if (changes.length > 0) {
     _csReconcileIndexCardRefresh(changes);
     changes.forEach(({ array, index, newPlay }) => { array[index] = newPlay; });
-    // Refreshing linked snapshots on tab entry is not another coaching edit.
-    saveCallSheetState({ recordHistory: false });
     saveCallSheet({ localOnly: true });
   }
   return changes.length;

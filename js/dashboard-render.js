@@ -1270,7 +1270,7 @@ function _dashDraftedTargets(opponent) {
   const source = _csDraftedSource(opponent);
   const plan = planCallSheetPlayTransfer(source.entries);
   const targets = new Map(plan.categories.map(({ id, routed }) => [id, routed.map((item) => ({
-    play: item.play,
+    play: _csDraftedCall(item.play),
     explicit: item.explicitTargets.has(id),
   }))]));
   return { count: source.calls.length, targets };

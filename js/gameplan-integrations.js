@@ -27,6 +27,16 @@ function _gpCallSheetTransferEntries(board, boxId) {
   }));
 }
 
+// Match the linked snapshot shape used when the sheet opens. This prevents
+// board-only fields and synthesized empty preferences creating a second Undo.
+function _csDraftedCall(play) {
+  const current = resolveWorkflowPlay(play);
+  if (!current) return play;
+  return play.personnelVariantId
+    ? { ...current, personnelVariantId: play.personnelVariantId }
+    : current;
+}
+
 // Dashboard and suggestions read a single saved board without initializing it.
 // Keep distinct personnel versions, and retain each box for explicit destinations.
 function _csDraftedSource(opponent = _gpActiveOpponentKey()) {
@@ -39,7 +49,7 @@ function _csDraftedSource(opponent = _gpActiveOpponentKey()) {
         if (!play || play._blank || play._divider) continue;
         entries.push({ play, sourceBoxId: id, sourceBoard: board });
         const key = callSheetVariantKey(play) || _gpAssignmentIdentity(play);
-        if (!unique.has(key)) unique.set(key, _csRoutingPlay(play));
+        if (!unique.has(key)) unique.set(key, _csDraftedCall(play));
       }
     }
   }
