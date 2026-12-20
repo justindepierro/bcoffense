@@ -426,7 +426,7 @@ for (const route of ["script", "period", "gameplan", "box", "filtered", "collect
         if (kind === "box") await pushGamePlanBoxToCallSheet("Run");
         if (kind === "filtered") await sendFilteredToCallSheet();
         if (kind === "collection") await sendCollectionToCallSheet(0);
-        if (kind === "command") _commandAddPlayToCallSheet(play);
+        if (kind === "command") await _commandAddPlayToCallSheet(play);
         return {
           existing: callSheet["must-haves"]?.left.map((row) => row.play),
           persisted: storageManager.get(STORAGE_KEYS.CALL_SHEET, {})["must-haves"]?.left.map((row) => row.play),
@@ -3711,6 +3711,9 @@ test("Game Plan sends every drafted call across Wristband cards and into the Cal
   await cards.selectOption("2");
   await expect(toCallSheet.locator("[data-transfer-preview]")).toContainText("1 selected");
   await cards.selectOption({ label: "All cards (41 plays)" });
+  await expect(toCallSheet.getByLabel("Category for unmatched plays")).toHaveValue("");
+  await expect(toCallSheet.locator("[data-transfer-preview]")).toContainText("1 without a category");
+  await toCallSheet.getByLabel("Category for unmatched plays").selectOption("must-haves");
   await expect(toCallSheet.locator("[data-transfer-preview]")).toContainText("40 to add");
   await expect(toCallSheet.locator("[data-transfer-preview]")).toContainText("1 already placed");
   await expect(toCallSheet.locator("[data-transfer-preview]")).toContainText("1 existing row");
@@ -3721,6 +3724,7 @@ test("Game Plan sends every drafted call across Wristband cards and into the Cal
   await goToTab(page, "wristband");
   await runAction("wristband", "Send to Call Sheet");
   await expect(toCallSheet.locator("[data-transfer-preview]")).toContainText("0 to add");
+  await toCallSheet.getByLabel("Category for unmatched plays").selectOption("must-haves");
   await expect(toCallSheet.locator("[data-transfer-preview]")).toContainText("41 already placed");
   await toCallSheet.getByRole("button", { name: "Append to Call Sheet" }).click();
   await expect(toCallSheet).toBeHidden();
@@ -3739,4 +3743,87 @@ test("Game Plan sends every drafted call across Wristband cards and into the Cal
   expect(result.ids.sort()).toEqual(allIds.sort());
   expect(result.firstCall).toEqual({ note: "Keep this note", number: "A11" });
   expect(result.fallback).toEqual([{ id: "transfer-unmatched", number: "B11" }]);
+});
+
+test("Auto-Populate previews only additions and preserves coaching edits, hidden and manual buckets", async ({ page }) => {
+  const before = await page.evaluate(() => {
+    plays = [
+      { id: "keep", play: "Original", type: "Pass", preferredDown: "3", preferredDistance: "Short" },
+      { id: "new", play: "New call", type: "Pass", preferredDown: "2, 3", preferredDistance: "Short" },
+      { id: "no", play: "Unmatched", type: "Tricks" },
+    ];
+    invalidatePlaybookRuntimeIndex();
+    callSheetSettings.hiddenCategoryIds = ["base-pass"];
+    callSheet["base-pass"].right = [{ play: "Hidden" }];
+    callSheet["3rd-short-2down"].left = [{ play: "Manual" }];
+    callSheet["3rd-short-1-3"].right = [
+      { _divider: true, label: "Start" }, { _blank: true },
+      copyPlayForCallSheet(plays[0], { cellNote: "Keep", cellBold: true }),
+    ];
+    saveCallSheet();
+    return safeDeepClone(callSheet);
+  });
+  const open = async () => {
+    const setup = page.locator('#csPhoneSetup[aria-expanded="false"]');
+    if (await setup.isVisible()) await setup.click();
+    await page.locator("#csAutoPopulate").click();
+  };
+  const review = page.getByRole("dialog", { name: "Auto-Populate Call Sheet" });
+  await open();
+  await review.locator("summary").click();
+  await expect(review).toContainText("New call");
+  await expect(review).toContainText("Original");
+  await expect(review).toContainText("Without a category");
+  await expect(review).not.toContainText("Base Pass");
+  await review.getByRole("button", { name: "Cancel" }).click();
+  expect(await page.evaluate(() => callSheet)).toEqual(before);
+  await open();
+  await review.getByRole("button", { name: "Add 1 entry" }).click();
+  const after = await page.evaluate(() => storageManager.get(STORAGE_KEYS.CALL_SHEET));
+  const added = after["3rd-short-1-3"].left.pop();
+  expect(added.play).toBe("New call");
+  expect(after).toEqual(before);
+  await open();
+  await expect(review.getByRole("button", { name: "Close" })).toBeVisible();
+});
+
+test("Game Plan placements follow current editor fields and only deliberate box targets", async ({ page }) => {
+  const result = await page.evaluate(() => {
+    plays = [{ id: "live", play: "Mesh", type: "Pass", preferredDown: "2", preferredDistance: "Short" }];
+    invalidatePlaybookRuntimeIndex();
+    const play = { ...plays[0], type: "Run", preferredDown: "3" };
+    const board = _gpCreateEmptyBoard();
+    board.assignments.Run = [play];
+    const route = () => planCallSheetPlayTransfer([{ play, sourceBoxId: "Run", sourceBoard: board }]);
+    const ids = (plan) => plan.categories.map((cat) => cat.id).sort();
+    const plain = ids(route());
+    board.boxMeta.Run = { callSheetCategoryId: "3rd-short-2down" };
+    board.assignments.Pass = [play];
+    board.boxMeta.Pass = { callSheetCategoryId: "openers" };
+    const multiple = planCallSheetPlayTransfer(_gpDrawerTransferEntries([play], [board]));
+    const preview = renderCallSheetPlayTransferPreview(multiple);
+    callSheetSettings.hiddenCategoryIds = ["3rd-short-2down"];
+    return { plain, multiple: ids(multiple), hidden: ids(route()), preview };
+  });
+  expect(result.plain).toEqual(["base-pass"]);
+  expect(result.multiple).toEqual(["3rd-short-2down", "base-pass", "openers"]);
+  expect(result.hidden).toEqual(["base-pass"]);
+  expect(result.preview).toContain("Coach-selected Game Plan targets");
+});
+
+test("Index Card planning leaves restricted, unmatched and overflow calls off the sheet", async ({ page }) => {
+  const result = await page.evaluate(() => {
+    const types = ["Run", "Pass", "Screen", "Quick", "RPO", "Movement", "Play Action", "Tricks"];
+    const entries = types.map((type) => ({ id: "index-" + type, type, play: "Card " + type }));
+    callSheetSettings.hiddenCategoryIds = ["must-haves"];
+    const full = _csSmartIndexPlan(entries);
+    callSheetSettings.allowedPlayTypes = ["Pass"];
+    const restricted = _csSmartIndexPlan(entries);
+    return [full, restricted].map((plan) => ({
+      count: plan.playCount, skipped: plan.skipped.length, ids: plan.groups.map(([id]) => id),
+    }));
+  });
+  expect(result[0]).toMatchObject({ count: 6, skipped: 2 });
+  expect(result[0].ids).not.toContain("must-haves");
+  expect(result[1]).toEqual({ count: 1, skipped: 7, ids: ["base-pass"] });
 });

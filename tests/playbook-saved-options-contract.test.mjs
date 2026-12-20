@@ -163,7 +163,16 @@ const transferContext = vm.createContext({
   },
   renderScriptSoon() {},
   findMatchingCategories: () => ["category"],
-  gamePlanTransferCallsMatch: (a, b) => a.id === b.id,
+  callSheetSettings: {},
+  getHiddenCallSheetCategoryIds: () => new Set(),
+  isCallSheetPlayAllowed: () => true,
+  getCategoryDisplayName: (category) => category.id,
+  getWristbandNumberForPlay: () => null,
+  getCallSheetEffectivePlay: (play) => play,
+  buildPlayerCategoryAutoFillTargets: () => [],
+  resolveWorkflowPlay: (play) => play,
+  _gpAssignmentVariantId: () => "base",
+  samePlayRef: (a, b) => a.id === b.id,
   copyPlayForCallSheet: (play, fields) => ({ ...play, ...fields }),
   _csPrepareTransfer: () => sheetPending ? null : JSON.stringify(transferContext.callSheet),
   _csTransferIsCurrent: (snapshot) => !sheetPending && snapshot === JSON.stringify(transferContext.callSheet),
@@ -173,6 +182,7 @@ const transferContext = vm.createContext({
   scheduleRenderCallSheet() {},
   console,
 });
+vm.runInContext(await readFile(new URL("../js/gameplan-integrations.js", import.meta.url), "utf8"), transferContext);
 vm.runInContext(collectionsSource, transferContext);
 fields.pbFilterDown = { value: "3" };
 fields.pbGamePlanFilter.checked = true;

@@ -464,7 +464,7 @@ function buildPlayerCategoryAutoFillTargets(items, options = {}) {
 
   const candidates = source.flatMap((item, index) => {
     const play = getPlay(item);
-    if (!play || !isCallSheetPlayAllowed(play)) return [];
+    if (!play || item?.wristbandCategory || !isCallSheetPlayAllowed(play)) return [];
     return [{
       index,
       key: callSheetAutoFillKey(play),
@@ -477,7 +477,10 @@ function buildPlayerCategoryAutoFillTargets(items, options = {}) {
     const playerName = getCallSheetPlayerCategoryName(cat);
     if (!playerName) return;
 
-    const assigned = new Set();
+    const bucket = options.existingSheet?.[cat.id];
+    const existing = [...(bucket?.left || []), ...(bucket?.right || [])]
+      .filter((row) => row && !row._blank && !row._divider);
+    const assigned = new Set(existing.map(callSheetAutoFillKey));
     for (const { first, key, index } of candidates) {
       if (first !== playerName || assigned.has(key)) continue;
       assigned.add(key);

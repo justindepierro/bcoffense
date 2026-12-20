@@ -32,39 +32,28 @@ function _gpRenderHandoffReview(groups) {
     `<li><strong>${escapeHtml(label)}</strong><ul>${plays.map((play) => `<li>${escapeHtml(play.play || play.oneWord || "Unnamed play")}</li>`).join("")}</ul></li>`).join("")}</ul>`;
 }
 
-/**
- * Build the set of call sheet category ids a single play should fan-out to.
- * - findMatchingCategories() handles all auto categories (front-page situations,
- *   down/distance, field position, back-page play types).
- * - Player buckets are added later as a group so Key Player 1 can be
- *   prioritized before Key Player 2 backfill.
- * - Source box id is included as a fallback so the box's natural type
- *   bucket gets filled even when the play lacks preferred fields.
- */
-function _gpComputeCallSheetTargets(play, sourceBoxId, sourceBoard) {
+// Resolve the editor fields used for a new placement without editing either
+// the saved source or the coach's existing Call Sheet rows.
+function _csRoutingPlay(play) {
+  const current = resolveWorkflowPlay(play);
+  if (!current || current === play) return play;
+  return { ...withCurrentPlayPreferences(play), type: current.type || "" };
+}
+
+// A box only contributes a destination when the coach configured one.
+// Its name and ID are never evidence of play type or situation.
+function _gpComputeCallSheetTargets(play, sourceBoxId, sourceBoard, explicitTargets) {
   if (!isCallSheetPlayAllowed(play)) return new Set();
-  const targets = new Set();
-  // 1) Auto categories (front + back via preferred fields and play type)
-  if (typeof findMatchingCategories === "function") {
-    try {
-      findMatchingCategories(play).forEach((id) => targets.add(id));
-    } catch (error) { console.warn("Call sheet category matching failed for a game plan play:", error); }
-  }
-  // 2) Box-meta override: explicit Push-to-Call-Sheet category set on this box
+  const targets = new Set(findMatchingCategories(play));
   if (sourceBoxId) {
-    try {
-      const board = sourceBoard || _gpEnsureBoard();
-      const meta = _gpGetBoxMeta(board, sourceBoxId);
-      if (meta.callSheetCategoryId) targets.add(meta.callSheetCategoryId);
-    } catch (error) { console.warn("Game plan box category override could not be read:", error); }
+    const board = sourceBoard || _gpEnsureBoard();
+    const id = _gpGetBoxMeta(board, sourceBoxId).callSheetCategoryId;
+    if (id && !getHiddenCallSheetCategoryIds().has(id) && CALLSHEET_CATEGORIES.some((cat) => cat.id === id)) {
+      targets.add(id);
+      explicitTargets?.add(id);
+    }
   }
-  // 3) Source box → type bucket fallback (always include if box maps to one)
-  const fb = sourceBoxId ? GP_BOX_TO_CALLSHEET[sourceBoxId] : null;
-  if (fb) targets.add(fb);
-  const hidden = getHiddenCallSheetCategoryIds();
-  return new Set([...targets].filter((id) =>
-    !hidden.has(id) && CALLSHEET_CATEGORIES.some((category) => category.id === id),
-  ));
+  return targets;
 }
 
 /**
@@ -88,7 +77,7 @@ function _gpPushPlayIntoCategory(play, categoryId, fallbackWristbandNumber = nul
   return true;
 }
 
-function _gpAppendCallSheetPlay(play, categoryId, wristbandNumber) {
+function _gpAppendCallSheetPlay(play, categoryId, wristbandNumber, placementHash) {
   const externalPlay = _gpExternalPlayCopy(play);
   if (!callSheet[categoryId]) callSheet[categoryId] = { left: [], right: [] };
   const bucket = callSheet[categoryId];
@@ -110,7 +99,7 @@ function _gpAppendCallSheetPlay(play, categoryId, wristbandNumber) {
       cellFontSize: null,
       cellNote: null,
     };
-  const hash = String(externalPlay.preferredHash || "").toLowerCase().trim();
+  const hash = String(placementHash || externalPlay.preferredHash || "").toLowerCase().trim();
   if (hash === "left" || hash === "l") {
     bucket.left.push(entry);
   } else if (hash === "right" || hash === "r") {
@@ -127,35 +116,51 @@ function getCallSheetTransferCategories() {
   return CALLSHEET_CATEGORIES.filter((category) => !hidden.has(category.id));
 }
 
-function planCallSheetPlayTransfer(entries, { fallbackCategoryId = "", numberSource } = {}) {
+function planCallSheetPlayTransfer(entries, { fallbackCategoryId = "", numberSource, autoPopulate = false } = {}) {
   const visibleCategories = getCallSheetTransferCategories();
   const visibleIds = new Set(visibleCategories.map((category) => category.id));
   const eligible = [];
   const excluded = [];
   for (const entry of entries) {
-    if (isCallSheetPlayAllowed(entry.play)) {
-      eligible.push({ ...entry, play: withCurrentPlayPreferences(entry.play) });
+    const play = _csRoutingPlay(entry.play);
+    if (isCallSheetPlayAllowed(play)) {
+      eligible.push({ ...entry, play });
     } else {
       excluded.push(entry);
     }
   }
-  const playerTargets = buildPlayerCategoryAutoFillTargets(eligible);
+  const playerTargets = buildPlayerCategoryAutoFillTargets(eligible, { existingSheet: autoPopulate ? callSheet : null });
   const plays = [];
+  // Index identified calls for full-Playbook previews. Only unlinked copies
+  // need the legacy comparison against names and adjusted call fields.
+  const identified = new Map();
+  const legacy = [];
+  let activeBoard;
   const linkedWristband = callSheetSettings.loadedWristbandId || callSheetSettings.loadedWristbandName;
-  eligible.forEach(({ play, sourceBoxId, wristbandNumber }, index) => {
-    let item = plays.find((candidate) => gamePlanTransferCallsMatch(candidate.play, play));
+  eligible.forEach(({ play, sourceBoxId, sourceBoard, wristbandNumber, wristbandCategory, placementHash }, index) => {
+    const id = getStablePlaySourceId(play);
+    const key = id && JSON.stringify([id, play.seasonMediaIsolated === true, _gpAssignmentVariantId(play)]);
+    let item = identified.get(key) || (key ? legacy : plays).find((candidate) =>
+      gamePlanTransferCallsMatch(candidate.play, play));
     if (!item) {
       const linkedNumber = getWristbandNumberForPlay(
         { ...play, wristbandNumber: wristbandNumber ?? play.wristbandNumber },
-        callSheetSettings.loadedWristbandPlays,
+        callSheetSettings.loadedWristbandPlays || [],
       );
       const sourceNumber = numberSource === "saved" ||
         ((numberSource === "live" || numberSource === "board") && !linkedWristband);
-      item = { play, wristbandNumber: (sourceNumber ? wristbandNumber : linkedNumber) ?? null, targets: new Set() };
+      item = { play, placementHash, wristbandNumber: (sourceNumber ? wristbandNumber : linkedNumber) ?? null, targets: new Set(), explicitTargets: new Set() };
       plays.push(item);
+      if (key) identified.set(key, item);
+      else legacy.push(item);
     }
-    const targets = _gpComputeCallSheetTargets(play, sourceBoxId);
-    [...targets, ...playerTargets[index]].forEach((id) => {
+    if (wristbandCategory) {
+      if (visibleIds.has(wristbandCategory)) item.targets.add(wristbandCategory);
+      return;
+    }
+    if (sourceBoxId && !sourceBoard) activeBoard ||= _gpEnsureBoard();
+    const targets = _gpComputeCallSheetTargets(play, sourceBoxId, sourceBoard || activeBoard, item.explicitTargets);
+    [...targets, ...(playerTargets[index] || [])].forEach((id) => {
       if (visibleIds.has(id)) item.targets.add(id);
     });
   });
@@ -166,13 +171,28 @@ function planCallSheetPlayTransfer(entries, { fallbackCategoryId = "", numberSou
 
   const added = new Set();
   let addedEntries = 0;
+  let deferred = 0;
   const categories = visibleCategories.flatMap((category) => {
-    const routed = plays.filter(({ targets }) => targets.has(category.id));
+    let routed = plays.filter(({ targets }) => targets.has(category.id));
     if (!routed.length) return [];
     const bucket = callSheet[category.id];
     const existing = [...(bucket?.left || []), ...(bucket?.right || [])]
       .filter((play) => play && !play._blank && !play._divider);
-    const additions = routed.filter((item) => !existing.some((play) => gamePlanTransferCallsMatch(item.play, play)));
+    let additions = routed.filter((item) => !existing.some((play) => gamePlanTransferCallsMatch(item.play, play)));
+    if (autoPopulate && typeof isVisionMode === "function" && isVisionMode() && typeof getPlayPicture === "function") {
+      const limit = (typeof VISION_2026 !== "undefined" && VISION_2026.bucketTargets?.targetMax) || 10;
+      const order = { wideZone: 0, pullers: 1, downhill: 2, antiFront: 3 };
+      const rank = (item) => order[getPlayPicture(item.play)] ?? 99;
+      const room = Math.max(0, limit - existing.length);
+      const skipped = new Set(additions.sort((a, b) => rank(a) - rank(b)).slice(room));
+      deferred += skipped.size;
+      additions = additions.slice(0, room);
+      if (skipped.size) {
+        for (const item of skipped) item.targets.delete(category.id);
+        routed = routed.filter((item) => !skipped.has(item));
+        if (!routed.length) return [];
+      }
+    }
     additions.forEach((item) => added.add(item));
     addedEntries += additions.length;
     return [{ id: category.id, name: getCategoryDisplayName(category), routed, additions }];
@@ -183,6 +203,7 @@ function planCallSheetPlayTransfer(entries, { fallbackCategoryId = "", numberSou
   const numberUpdates = [];
   if (numberSource) {
     Object.entries(callSheet).forEach(([categoryId, bucket]) => {
+      if (!visibleIds.has(categoryId)) return;
       [...(bucket?.left || []), ...(bucket?.right || [])].forEach((row) => {
         if (!row || row._blank || row._divider) return;
         const item = plays.find(({ play }) => gamePlanTransferCallsMatch(play, row));
@@ -194,7 +215,7 @@ function planCallSheetPlayTransfer(entries, { fallbackCategoryId = "", numberSou
   }
   const routedPlays = plays.filter(({ targets }) => targets.size > 0).length;
   return {
-    entries, categories, numberUpdates, unmatched, usesFallback, excluded,
+    entries, categories, numberUpdates, unmatched, usesFallback, excluded, deferred,
     routedPlays, repeats: eligible.length - plays.length,
     addedPlays: added.size, addedEntries, alreadyPresent: routedPlays - added.size,
     totalEntries: categories.reduce((sum, category) => sum + category.routed.length, 0),
@@ -219,12 +240,19 @@ function getCallSheetPlayTransferReceipt(plan, { replace = false } = {}) {
 function renderCallSheetPlayTransferPreview(plan) {
   const playLabel = (entry) => {
     const play = getCallSheetEffectivePlay(entry);
-    return [play.formation, play.play || play.oneWord].filter(Boolean).join(" · ") || "Unnamed play";
+    return [play.personnel, play.formation, play.play || play.oneWord].filter(Boolean).join(" · ") || "Unnamed play";
   };
-  const breakdown = plan.categories.map(({ name, routed, additions }) =>
-    `<li><strong>${escapeHtml(name)}</strong> · ${additions.length} new, ${routed.length - additions.length} already placed
-       <ul>${routed.map(({ play, wristbandNumber }) =>
-         `<li>${wristbandNumber == null ? "" : `#${escapeHtml(wristbandNumber)} `}${escapeHtml(playLabel(play))}</li>`).join("")}</ul></li>`);
+  const breakdown = plan.categories.map(({ id, name, routed, additions }) => {
+    const pending = new Set(additions);
+    const rows = routed.map((item) => {
+      const { play, wristbandNumber, explicitTargets } = item;
+      const number = wristbandNumber == null ? "" : `#${escapeHtml(wristbandNumber)} `;
+      const reason = explicitTargets.has(id) ? " · Game Plan target" : "";
+      return `<li>${number}${escapeHtml(playLabel(play))} · ${pending.has(item) ? "New" : "Already placed"}${reason}</li>`;
+    });
+    return `<li><strong>${escapeHtml(name)}</strong> · ${additions.length} new, ${routed.length - additions.length} already placed<ul>${rows.join("")}</ul></li>`;
+  });
+  const explicit = plan.categories.filter(({ id, routed }) => routed.some((item) => item.explicitTargets.has(id)));
   if (plan.excluded.length) {
     breakdown.push(`<li><strong>Excluded by Call Sheet play types</strong><ul>${plan.excluded.map(({ play }) =>
       `<li>${escapeHtml(playLabel(play))}</li>`).join("")}</ul></li>`);
@@ -237,15 +265,16 @@ function renderCallSheetPlayTransferPreview(plan) {
     <p>${plan.addedEntries} new category entries · ${plan.numberUpdates.length} existing rows get a number
       ${plan.repeats ? ` · ${plan.repeats} repeated in source` : ""}
       ${plan.excluded.length ? ` · ${plan.excluded.length} excluded by play type` : ""}
-      ${plan.unmatched.length ? ` · ${plan.unmatched.length} need a category` : ""}</p>
-    ${breakdown.length ? `<details><summary>Play and category details</summary><ul>${breakdown.join("")}</ul></details>` : ""}`;
+      ${plan.unmatched.length ? ` · ${plan.unmatched.length} ${plan.usesFallback ? "routed by fallback" : "without a category"}` : ""}</p>
+    ${plan.deferred ? `<p>Vision limits leave ${plan.deferred} additional entries off this sheet.</p>` : ""}
+    ${explicit.length ? `<p>Coach-selected Game Plan targets include ${explicit.map(({ name }) => escapeHtml(name)).join(", ")}.</p>` : ""}
+    ${breakdown.length ? `<details><summary>Play and category details</summary><ul>${breakdown.join("")}</ul></details>` : ""}`.replace(/\n/g, " ");
 }
 
 async function reviewCallSheetPlayTransfer(sources, {
-  title, allowReplace = true, useDefaultFallback = true, numberSource, numberSourceName,
+  title, allowReplace = true, numberSource, numberSourceName,
 } = {}) {
   const categories = getCallSheetTransferCategories();
-  const fallbackCategory = categories.find(({ id }) => id === "must-haves") || categories[0];
   const form = document.createElement("form");
   form.className = "cs-transfer-form";
   form.innerHTML = `
@@ -253,8 +282,8 @@ async function reviewCallSheetPlayTransfer(sources, {
       `<option value="${index}">${escapeHtml(label)}</option>`).join("")}</select></label>` : ""}
     <label data-transfer-fallback>Category for unmatched plays<select name="fallback">
       ${categories.map((category) =>
-        `<option value="${escapeAttr(category.id)}"${useDefaultFallback && category.id === fallbackCategory?.id ? " selected" : ""}>${escapeHtml(getCategoryDisplayName(category))}</option>`).join("")}
-      <option value=""${useDefaultFallback ? "" : " selected"}>Leave unmatched plays on source</option>
+        `<option value="${escapeAttr(category.id)}">${escapeHtml(getCategoryDisplayName(category))}</option>`).join("")}
+      <option value="" selected>Leave unmatched plays on source</option>
     </select></label>
     <div data-transfer-preview></div>
     ${allowReplace ? "<p>Replace clears the categories shown in the details before adding these plays.</p>" : ""}
@@ -308,8 +337,8 @@ function applyCallSheetPlayTransfer(plan, { replace = false } = {}) {
       _csClearCategoryPlays(id);
       replaced.add(id);
     }
-    (replace ? routed : additions).forEach(({ play, wristbandNumber }) => {
-      _gpAppendCallSheetPlay(play, id, wristbandNumber);
+    (replace ? routed : additions).forEach(({ play, wristbandNumber, placementHash }) => {
+      _gpAppendCallSheetPlay(play, id, wristbandNumber, placementHash);
       changed = true;
     });
   });
@@ -385,10 +414,13 @@ async function sendGamePlanToIndexCallSheet() {
   const opponent = typeof getGameWeek === "function" ? getGameWeek()?.opponentName : "";
   const name = `${opponent || "Game Day"} Call Card`;
   const plan = _csSmartIndexPlan(entries);
-  const repeated = entries.length - plan.playCount;
-  const groups = plan.groups.map(([categoryId, plays]) => ({ label: _csSmartIndexBucketLabel(categoryId), plays }));
+  const repeated = entries.length - plan.playCount - plan.skipped.length;
+  if (!plan.playCount) {
+    showToast("No drafted calls match a visible Call Sheet category.", { type: "warning" });
+    return;
+  }
   const confirmed = await showConfirm(
-    `<p>Build <strong>${escapeHtml(name)}</strong> in Call Sheet → Index Cards with ${plan.playCount} drafted call${plan.playCount === 1 ? "" : "s"}${repeated ? ` · ${repeated} repeated` : ""}.</p>${_gpRenderHandoffReview(groups)}`,
+    `<p>Build <strong>${escapeHtml(name)}</strong> in Call Sheet → Index Cards with ${plan.playCount} drafted call${plan.playCount === 1 ? "" : "s"}${repeated ? ` · ${repeated} repeated` : ""}.</p>${_csIndexPlanPreview(plan)}`,
     { title: "Build Index Card", iconName: "cards", confirmText: "Build Card" },
   );
   if (!confirmed) return;
@@ -517,7 +549,6 @@ async function pushGamePlanBoxToCallSheet(boxId) {
   const box = _gpGetBoardBoxes(board, { includeHidden: true }).find(({ id }) => id === boxId);
   const transfer = await reviewCallSheetPlayTransfer([{ label: box?.label || boxId, entries }], {
     title: "Push Box to Call Sheet",
-    useDefaultFallback: false,
     numberSource: "board",
     numberSourceName: board.loadedWristband?.name,
   });

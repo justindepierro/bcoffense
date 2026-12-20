@@ -235,6 +235,7 @@ test("period Call Sheet import uses the chosen categories and restores keyboard 
 test("Script Index Card hydrates the saved Sheet and groups both approved reps", async ({ page }, info) => {
   await usePeriodTool(page, period, `Select or deselect plays in ${period}`);
   await openHandoff(page, "Index Card");
+  await button(dialog(page, "Build Index Card"), "Build Card").press("Enter");
   const card = page.locator("#callsheet .cs-index-card--editor");
   await expect(card.getByRole("textbox", { name: "Index Card title" })).toHaveValue(`${practice} Selected Calls`);
   const rows = card.locator(".cs-index-play-text");

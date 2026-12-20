@@ -380,7 +380,7 @@ function getHelpDataForTab(tab) {
           items: [
             { key: "Front / Back", desc: "Switch call sheet page" },
             { key: "📄 / 📃", desc: "Portrait / Landscape" },
-            { key: "⚡ Auto-Populate", desc: "Auto-fill from playbook" },
+            { key: "⚡ Auto-Populate", desc: "Preview full Playbook matches and add missing calls. Existing rows stay in place." },
             { key: "📋 Load Wristband", desc: "Import from saved wristband" },
             { key: "🖨️ Print", desc: "Print call sheet" },
             { key: "🗑️ Clear", desc: "Clear all plays" },

@@ -483,14 +483,25 @@ function _commandAddPlayToGamePlan(play) {
   if (typeof showTab === "function") showTab("gameplan");
 }
 
-function _commandAddPlayToCallSheet(play) {
+async function _commandAddPlayToCallSheet(play) {
   if (!_canUseMutatingCommand()) return;
   if (typeof _addPlaysToCallSheet !== "function") {
     showToast("Call sheet tools are not ready yet.", { type: "error" });
     return;
   }
 
-  const placed = _addPlaysToCallSheet([play]);
+  const snapshot = _csPrepareTransfer();
+  if (!snapshot) return;
+  const plan = planCallSheetPlayTransfer([{ play }]);
+  const confirmed = await showConfirm(renderCallSheetPlayTransferPreview(plan), {
+    title: "Send to Call Sheet", confirmText: plan.addedEntries ? "Place Plays" : "Close",
+  });
+  if (!confirmed || !plan.addedEntries || !_canUseMutatingCommand()) return;
+  if (!_csTransferIsCurrent(snapshot)) {
+    _csTransferChanged();
+    return;
+  }
+  const placed = _addPlaysToCallSheet(plan);
   if (placed === null) return;
   if (placed > 0) {
     showToast(`Placed ${placed} call sheet entr${placed === 1 ? "y" : "ies"}`, {

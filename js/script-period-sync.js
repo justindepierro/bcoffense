@@ -226,8 +226,13 @@ async function pushPeriodToCallSheet(separatorIndex, trigger) {
   const scriptRef = script;
   const scriptState = JSON.stringify(script);
 
+  const plan = planCallSheetPlayTransfer(periodPlays.map((play) => ({
+    play: _scriptBoardHandoffPlay(_scriptIntegrationPlaySnapshot(play)),
+    placementHash: play.hash,
+  })));
   const ok = await showConfirm(
-    `Push ${periodPlays.length} play(s) from <b>${escapeHtml(periodLabel)}</b> to matching call sheet categories?\n\nPlays will be placed using their preferred metadata (down, distance, situation, hash). Plays already on the sheet will be skipped.`,
+    `Push ${periodPlays.length} play(s) from <b>${escapeHtml(periodLabel)}</b> to matching Call Sheet categories? Existing rows stay in place.\n` +
+      renderCallSheetPlayTransferPreview(plan),
     { title: "📋 Push to Call Sheet", icon: "📋", confirmText: "Push", returnFocus: trigger },
   );
   if (!ok) return;
@@ -235,64 +240,7 @@ async function pushPeriodToCallSheet(separatorIndex, trigger) {
     _csTransferChanged();
     return;
   }
-
-  let placed = 0;
-  let skipped = 0;
-  let noMatch = 0;
-
-  periodPlays.forEach((play) => {
-    const handoffPlay = _scriptBoardHandoffPlay(_scriptIntegrationPlaySnapshot(play));
-    const matches =
-      typeof findMatchingCategories === "function"
-        ? findMatchingCategories(handoffPlay)
-        : [];
-    if (matches.length === 0) {
-      noMatch++;
-      return;
-    }
-
-    matches.forEach((catId) => {
-      if (!callSheet[catId]) callSheet[catId] = { left: [], right: [] };
-
-      const data = callSheet[catId];
-      const alreadyThere = [...(data.left || []), ...(data.right || [])].some(
-        (existing) => gamePlanTransferCallsMatch(existing, handoffPlay),
-      );
-      if (alreadyThere) {
-        skipped++;
-        return;
-      }
-
-      const hash = (play.hash || play.preferredHash || "").trim().toUpperCase();
-      const side = hash === "R" || hash === "RIGHT" ? "right" : "left";
-
-      const csPlay = typeof copyPlayForCallSheet === "function"
-        ? copyPlayForCallSheet(handoffPlay)
-        : {
-          ...handoffPlay,
-          playType: play.type,
-          wristbandNumber: null,
-          highlighted: false,
-          borderColor: null,
-          cellBg: null,
-          cellTextColor: null,
-          cellBold: false,
-          cellItalic: false,
-          cellUnderline: false,
-          cellStrikethrough: false,
-          cellFontSize: null,
-          cellNote: null,
-        };
-
-      callSheet[catId][side].push(csPlay);
-      placed++;
-    });
-  });
-
-  const saved = saveCallSheet();
-  if (saved && !hasUnsavedCallSheetWrites()) showToast(
-    `📋 Pushed from ${periodLabel}: ${placed} placed, ${skipped} already on sheet, ${noMatch} no match`,
-  );
+  finishCallSheetPlayTransfer(plan, false, "Period transfer undone");
 }
 
 const _scriptCallSheetImports = new WeakMap();

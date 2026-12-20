@@ -622,18 +622,13 @@ const CS_INDEX_SMART_CATEGORY_PRIORITY = [
 ];
 
 function _csSmartIndexCategoryForPlay(play, sourceBoxId = "") {
-  const targets = typeof _gpComputeCallSheetTargets === "function"
-    ? [..._gpComputeCallSheetTargets(play, sourceBoxId)].filter((id) => CALLSHEET_CATEGORIES.some((category) => category.id === id))
-    : [];
-  if (!targets.length && typeof findMatchingCategories === "function") {
-    try { targets.push(...findMatchingCategories(play)); } catch (_err) { /* best-effort routing */ }
-  }
+  const targets = [..._gpComputeCallSheetTargets(play, sourceBoxId)];
   const ranked = targets.sort((a, b) => {
     const ai = CS_INDEX_SMART_CATEGORY_PRIORITY.indexOf(a);
     const bi = CS_INDEX_SMART_CATEGORY_PRIORITY.indexOf(b);
     return (ai < 0 ? 999 : ai) - (bi < 0 ? 999 : bi);
   });
-  return ranked[0] || "must-haves";
+  return ranked[0] || "";
 }
 
 function _csSmartIndexBucketLabel(categoryId) {
@@ -643,16 +638,22 @@ function _csSmartIndexBucketLabel(categoryId) {
 function _csSmartIndexPlan(entries) {
   const seen = new Set();
   const groups = new Map();
+  const skipped = [];
   (Array.isArray(entries) ? entries : []).forEach((entry) => {
     // A Script gives us play objects directly; a Game Plan supplies wrapper
     // entries ({ play, sourceBoxId }). Do not use `entry.play || entry` here:
     // on a normal play object `play` is the call-name string, not the object.
-    const play = entry && typeof entry.play === "object" ? entry.play : entry;
-    if (!play || typeof play !== "object") return;
+    const source = entry && typeof entry.play === "object" ? entry.play : entry;
+    if (!source || typeof source !== "object") return;
+    const play = _csRoutingPlay(source);
     const identity = _csIndexIdentity(play);
     if (!identity || seen.has(identity)) return;
     seen.add(identity);
     const categoryId = _csSmartIndexCategoryForPlay(play, entry?.sourceBoxId || "");
+    if (!categoryId) {
+      skipped.push(play);
+      return;
+    }
     if (!groups.has(categoryId)) groups.set(categoryId, []);
     groups.get(categoryId).push(play);
   });
@@ -661,23 +662,17 @@ function _csSmartIndexPlan(entries) {
     const bi = CS_INDEX_SMART_CATEGORY_PRIORITY.indexOf(b);
     return (ai < 0 ? 999 : ai) - (bi < 0 ? 999 : bi) || bPlays.length - aPlays.length;
   });
-  // Six focused groups (three per side) keep a portrait 4×6 card usable. Any
-  // lower-priority overflow becomes one deliberately named Core Calls group.
+  // Six groups (three per side). Keep overflow on the source instead of
+  // writing unrelated calls into a manual or hidden Must Haves category.
   const primary = ranked.slice(0, 6);
-  const overflow = ranked.slice(6).flatMap(([, plays]) => plays);
-  if (overflow.length) {
-    const existing = primary.find(([id]) => id === "must-haves");
-    if (existing) existing[1].push(...overflow);
-    else if (primary.length < 6) primary.push(["must-haves", overflow]);
-    else primary[primary.length - 1] = ["must-haves", [...primary[primary.length - 1][1], ...overflow]];
-  }
+  skipped.push(...ranked.slice(6).flatMap(([, plays]) => plays));
   const sides = { front: [], back: [] };
   const rowCounts = { front: 0, back: 0 };
   primary.forEach(([categoryId, plays], index) => {
     const side = rowCounts.front <= rowCounts.back ? "front" : "back";
     sides[side].push({
       id: `bucket-${Date.now()}-${index}-${Math.random().toString(36).slice(2, 5)}`,
-      label: categoryId === "must-haves" && overflow.length ? "Core Calls" : _csSmartIndexBucketLabel(categoryId),
+      label: _csSmartIndexBucketLabel(categoryId),
       categoryId,
       hash: "both",
       targetHash: "left",
@@ -686,7 +681,13 @@ function _csSmartIndexPlan(entries) {
     });
     rowCounts[side] += plays.length;
   });
-  return { sides, groups: primary, playCount: seen.size };
+  return { sides, groups: primary, skipped, playCount: seen.size - skipped.length };
+}
+
+function _csIndexPlanPreview(plan) {
+  const groups = plan.groups.map(([categoryId, plays]) => ({ label: _csSmartIndexBucketLabel(categoryId), plays }));
+  if (plan.skipped.length) groups.push({ label: "Left on source · no eligible category or outside the first six groups", plays: plan.skipped });
+  return `<p>Building this card also adds missing calls to the listed Call Sheet categories. Existing rows stay in place.</p>${_gpRenderHandoffReview(groups)}`;
 }
 
 function createSmartCallSheetIndexCard(entries, options = {}) {

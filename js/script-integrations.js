@@ -444,13 +444,10 @@ async function sendScriptToCallSheet(trigger = document.activeElement) {
   }
 
   const label = source.selected ? `${source.plays.length} selected play${source.plays.length !== 1 ? "s" : ""}` : `${source.plays.length} script play${source.plays.length !== 1 ? "s" : ""}`;
-  const summaryItems = plan.categories.map(({ name, routed }) =>
-    `<li>${escapeHtml(name)}: <strong>${routed.length}</strong></li>`,
-  ).join("");
-
   const choice = await showChoice(
-    `<p>Send <strong>${label}</strong> into <strong>${filledCatIds.length}</strong> call sheet categor${filledCatIds.length !== 1 ? "ies" : "y"}?</p>
-     <details style="font-size:var(--font-size-sm);"><summary style="cursor:pointer;color:var(--color-text-muted);">Show breakdown</summary><ul style="margin:var(--space-xs) 0 0 var(--space-md);">${summaryItems}</ul></details>`,
+    `<p>Send <strong>${label}</strong> into <strong>${filledCatIds.length}</strong> call sheet categor${filledCatIds.length !== 1 ? "ies" : "y"}?</p>` +
+      renderCallSheetPlayTransferPreview(plan) +
+      "<p>Replace clears all rows in the listed target categories.</p>",
     { title: "Send Script to Call Sheet", icon: "📄", option1: "Append to existing", option2: "Replace categories", returnFocus: trigger }
   );
   if (!choice) return;
@@ -480,7 +477,7 @@ async function sendScriptToCallSheet(trigger = document.activeElement) {
   );
 }
 
-function sendScriptToIndexCallSheet() {
+async function sendScriptToIndexCallSheet() {
   const source = _getScriptIntegrationSource();
   if (!source.plays.length) {
     showToast("Script is empty", { type: "warning" });
@@ -490,9 +487,22 @@ function sendScriptToIndexCallSheet() {
     showToast("Index Card builder is unavailable", { type: "warning" });
     return;
   }
-  if (!_csPrepareTransfer()) return;
+  const snapshot = _csPrepareTransfer();
+  if (!snapshot) return;
   const scriptName = document.getElementById("scriptName")?.value.trim() || "Practice Script";
-  createSmartCallSheetIndexCard(source.plays.map(_scriptBoardHandoffPlay), {
+  const entries = source.plays.map(_scriptBoardHandoffPlay);
+  const plan = _csSmartIndexPlan(entries);
+  if (!plan.playCount) {
+    showToast("No Script calls match a visible Call Sheet category.", { type: "warning" });
+    return;
+  }
+  const before = JSON.stringify(entries);
+  if (!await showConfirm(_csIndexPlanPreview(plan), { title: "Build Index Card", confirmText: "Build Card" })) return;
+  if (!_csTransferIsCurrent(snapshot) || before !== JSON.stringify(_getScriptIntegrationSource().plays.map(_scriptBoardHandoffPlay))) {
+    _csTransferChanged();
+    return;
+  }
+  createSmartCallSheetIndexCard(entries, {
     name: source.selected ? `${scriptName} Selected Calls` : `${scriptName} Call Card`,
   });
 }

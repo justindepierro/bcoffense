@@ -518,154 +518,39 @@ function initCallSheet() {
   }
 }
 
-/**
- * Auto-populate call sheet from playbook based on preferred fields
- */
+// Preview and apply the same append-only plan. The linked wristband can
+// contribute passing calls without replacing any manually arranged rows.
 async function autoPopulateCallSheet() {
   try {
-    const originalGeneration = _csAuthGeneration;
-    const originalState = JSON.stringify([callSheet, callSheetSettings, CALLSHEET_CATEGORIES, plays]);
-    const originalVision = typeof isVisionMode === "function" && isVisionMode();
+    const snapshot = _csPrepareTransfer();
+    if (!snapshot) return;
+    const visionOn = () => typeof isVisionMode === "function" && isVisionMode();
+    const before = visionOn();
+    const entries = plays.map((play) => ({ play }));
+    const wristbandCategory = getCallSheetWristbandAutoCategory()?.id;
+    if (wristbandCategory && !getHiddenCallSheetCategoryIds().has(wristbandCategory)) {
+      const passing = collectCallSheetWristbandPassingPlays(callSheetSettings.loadedWristbandPlays);
+      for (const play of passing) entries.push({ play, wristbandCategory });
+    }
+    const plan = planCallSheetPlayTransfer(entries, { autoPopulate: true });
     const ok = await showConfirm(
-      "Replace the current Call Sheet using the full Playbook, including calls outside Game Plan? Placement uses preferred fields and play types. By default, 3rd and Short requires both down 3 and Short distance. The 2 Down category is manual.",
+      `<p>Review matches from the full Playbook, including calls outside Game Plan.${entries.length > plays.length ? " Linked wristband passes are included." : ""} Existing rows and hidden categories stay in place.</p>` +
+      renderCallSheetPlayTransferPreview(plan),
       {
         title: "Auto-Populate Call Sheet",
         icon: "⚡",
-        confirmText: "Populate",
+        confirmText: plan.addedEntries ? `Add ${plan.addedEntries} ${plan.addedEntries === 1 ? "entry" : "entries"}` : "Close",
       },
     );
     if (!ok) return;
-    if (originalGeneration !== _csAuthGeneration ||
-        originalState !== JSON.stringify([callSheet, callSheetSettings, CALLSHEET_CATEGORIES, plays]) ||
-        originalVision !== (typeof isVisionMode === "function" && isVisionMode())) {
-      showToast("The Call Sheet or playbook changed. Review it before auto-populating.", { type: "warning" });
+    if (!_csTransferIsCurrent(snapshot) || before !== visionOn()) {
+      _csTransferChanged();
       return;
     }
-
-    // Clear existing
-    CALLSHEET_CATEGORIES.forEach((cat) => {
-      _csClearCategoryPlays(cat.id);
-    });
-
-    // Track which plays go where for dedup per category
-    const seen = {}; // { catId: Set of play keys }
-    let totalPlaced = 0;
-    let unmatched = 0;
-    let excluded = 0;
-
-    const playerTargets = buildPlayerCategoryAutoFillTargets(plays);
-
-    // Go through each play and categorize
-    plays.forEach((play, playIndex) => {
-      if (!isCallSheetPlayAllowed(play)) {
-        excluded++;
-        return;
-      }
-      const categories = new Set(findMatchingCategories(play));
-      (playerTargets[playIndex] || new Set()).forEach((catId) => categories.add(catId));
-
-      if (categories.size === 0) {
-        unmatched++;
-        return;
-      }
-
-      categories.forEach((catId) => {
-        // Dedup: don't add same play to same category twice
-        if (!seen[catId]) seen[catId] = new Set();
-        const key = callSheetAutoFillKey(play);
-        if (seen[catId].has(key)) return;
-        seen[catId].add(key);
-
-        const hash = (play.preferredHash || "").toLowerCase().trim();
-        const playWithNum = copyPlayForCallSheet(play, { wristbandNumber: getWristbandNumberForPlay(play) });
-
-        if (hash === "left" || hash === "l") {
-          callSheet[catId].left.push(playWithNum);
-        } else if (hash === "right" || hash === "r") {
-          callSheet[catId].right.push(playWithNum);
-        } else {
-          // Unspecified hash — distribute evenly (alternate L/R)
-          const leftLen = callSheet[catId].left.length;
-          const rightLen = callSheet[catId].right.length;
-          if (leftLen <= rightLen) {
-            callSheet[catId].left.push(playWithNum);
-          } else {
-            callSheet[catId].right.push(playWithNum);
-          }
-        }
-        totalPlaced++;
-      });
-    });
-
-    const wristbandSynced =
-      typeof syncLoadedWristbandToCallSheetCategory === "function"
-        ? syncLoadedWristbandToCallSheetCategory()
-        : 0;
-    totalPlaced += wristbandSynced;
-
-    const eligibleCount = plays.length - excluded;
-    let msg = `⚡ Placed ${totalPlaced} entries from ${eligibleCount} eligible plays`;
-    if (unmatched > 0) {
-      msg += ` (${unmatched} unmatched)`;
-    }
-    if (excluded > 0) {
-      msg += ` (${excluded} excluded by template)`;
-    }
-    if (wristbandSynced > 0) {
-      msg += ` • ${wristbandSynced} wristband passes synced`;
-    }
-    // Vision Mode: re-sort each bucket so Picture-tagged families lead
-    // (Wide Zone first, then Pullers, Downhill, Anti-front, then untagged)
-    // and trim to bucketTargets.targetMax (default 10).
-    const visionOn = typeof isVisionMode === "function" && isVisionMode();
-    if (visionOn && typeof getPlayPicture === "function") {
-      const order = { wideZone: 0, pullers: 1, downhill: 2, antiFront: 3 };
-      const targetMax =
-        (typeof VISION_2026 !== "undefined" &&
-          VISION_2026.bucketTargets &&
-          VISION_2026.bucketTargets.targetMax) ||
-        10;
-      let trimmed = 0;
-      Object.keys(callSheet).forEach((catId) => {
-        ["left", "right"].forEach((side) => {
-          const arr = callSheet[catId][side];
-          if (!Array.isArray(arr) || arr.length === 0) return;
-          arr.sort((a, b) => {
-            const pa = getPlayPicture(a);
-            const pb = getPlayPicture(b);
-            const oa = pa && order[pa] !== undefined ? order[pa] : 99;
-            const ob = pb && order[pb] !== undefined ? order[pb] : 99;
-            return oa - ob;
-          });
-        });
-        // Trim combined bucket size to targetMax (preserve hash split)
-        const total = callSheet[catId].left.length + callSheet[catId].right.length;
-        if (total > targetMax) {
-          const overflow = total - targetMax;
-          let remaining = overflow;
-          // Trim from end of right first, then left
-          while (remaining > 0 && callSheet[catId].right.length > 0) {
-            callSheet[catId].right.pop();
-            remaining--;
-            trimmed++;
-          }
-          while (remaining > 0 && callSheet[catId].left.length > 0) {
-            callSheet[catId].left.pop();
-            remaining--;
-            trimmed++;
-          }
-        }
-      });
-      msg += ` • 🎯 Vision: prioritized by Picture${trimmed > 0 ? `, trimmed ${trimmed} over target` : ""}`;
-    }
-    renderCallSheet();
-    if (saveCallSheet()) showToast(msg);
+    if (plan.addedEntries) finishCallSheetPlayTransfer(plan, false, "Auto-Populate undone");
   } catch (err) {
     console.error("autoPopulateCallSheet error:", err);
-    showToast("❌ Error auto-populating call sheet.", {
-      duration: 4000,
-      type: "error",
-    });
+    showToast("Could not auto-populate the Call Sheet.", { type: "error" });
   }
 }
 
@@ -1271,6 +1156,7 @@ function _csTransferIsCurrent(snapshot) {
   return snapshot.generation === _csAuthGeneration &&
     !callSheetNeedsInit && !hasUnsavedCallSheetWrites() &&
     snapshot.sheet === callSheet && snapshot.settings === callSheetSettings &&
+    (snapshot.playbook === undefined || snapshot.playbook === JSON.stringify(plays)) &&
     snapshot.state === JSON.stringify([callSheet, callSheetSettings, CALLSHEET_CATEGORIES, csCategoryOrder]);
 }
 
@@ -1284,7 +1170,9 @@ function _csPrepareTransfer() {
     _csShowRecoveryCaptureStatus("Call Sheet changes could not be saved. Keep this page open and retry before sending plays.");
     return null;
   }
-  return _csTransferSnapshot();
+  // A linked editor change can invalidate both eligibility and destinations
+  // while the review is open. Undo only needs to check the sheet itself.
+  return { ..._csTransferSnapshot(), playbook: JSON.stringify(plays) };
 }
 
 function _csTransferChanged() {

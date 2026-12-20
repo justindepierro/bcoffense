@@ -336,8 +336,9 @@ async function sendCollectionToCallSheet(index) {
   const sheetTransfer = _csPrepareTransfer();
   if (!sheetTransfer) return;
   const transfer = _pbCollectionTransferSnapshot(matchedPlays, index, coll);
+  const plan = planCallSheetPlayTransfer(matchedPlays.map((play) => ({ play })));
   const ok = await showConfirm(
-    `Auto-place ${matchedPlays.length} plays from "${escapeHtml(coll.name)}" onto the call sheet based on their preferred fields?\n\nExisting call sheet plays will NOT be removed.`,
+    `Auto-place ${matchedPlays.length} plays from "${escapeHtml(coll.name)}" onto the call sheet based on their preferred fields?\n\nExisting Call Sheet rows stay in place.` + renderCallSheetPlayTransferPreview(plan),
     { title: "Send to Call Sheet", icon: "📊", confirmText: "Place Plays" },
   );
   if (!ok) return;
@@ -346,7 +347,7 @@ async function sendCollectionToCallSheet(index) {
     return;
   }
 
-  const placed = _addPlaysToCallSheet(matchedPlays);
+  const placed = _addPlaysToCallSheet(plan);
   if (placed !== null) showToast(`Placed ${placed} entries on call sheet`, { type: "success" });
 }
 
@@ -473,8 +474,9 @@ async function sendFilteredToCallSheet(trigger = document.activeElement) {
   const sheetTransfer = _csPrepareTransfer();
   if (!sheetTransfer) return;
   const transfer = _pbCollectionTransferSnapshot(filteredPlays);
+  const plan = planCallSheetPlayTransfer(transfer.selected.map((play) => ({ play })));
   const ok = await showConfirm(
-    `Auto-place ${transfer.selected.length} filtered plays onto the call sheet based on their preferred fields?\n\nExisting call sheet plays will NOT be removed.`,
+    `Auto-place ${transfer.selected.length} filtered plays onto the call sheet based on their preferred fields?\n\nExisting Call Sheet rows stay in place.` + renderCallSheetPlayTransferPreview(plan),
     { title: "Send to Call Sheet", icon: "📊", confirmText: "Place Plays", returnFocus: trigger },
   );
   if (!ok) return;
@@ -483,7 +485,7 @@ async function sendFilteredToCallSheet(trigger = document.activeElement) {
     return;
   }
 
-  const placed = _addPlaysToCallSheet(transfer.selected);
+  const placed = _addPlaysToCallSheet(plan);
   if (placed === null) return;
   if (placed === 0) {
     showToast("No new entries to place on the Call Sheet", { type: "info" });
@@ -503,50 +505,11 @@ function _addPlaysToScript(playList) {
   if (typeof renderScript === "function") renderScript();
 }
 
-function _addPlaysToCallSheet(playList) {
-  if (!_csPrepareTransfer()) return null;
-  if (typeof findMatchingCategories !== "function") {
-    showToast("Call Sheet matching is unavailable.", { type: "error" });
-    return null;
-  }
-
-  let totalPlaced = 0;
-
-  for (const play of playList) {
-    const categories = findMatchingCategories(play);
-    if (categories.length === 0) continue;
-
-    const wristbandNumber =
-      typeof getWristbandNumberForPlay === "function"
-        ? getWristbandNumberForPlay(play)
-        : null;
-    const hash = (play.preferredHash || "").toLowerCase().trim();
-    for (const catId of categories) {
-      const category = callSheet[catId] ||= { left: [], right: [] };
-      const matches = (placed) => gamePlanTransferCallsMatch(placed, play);
-      if (category.left.some(matches) || category.right.some(matches)) continue;
-
-      let side;
-      if (hash === "left" || hash === "l") {
-        side = "left";
-      } else if (hash === "right" || hash === "r") {
-        side = "right";
-      } else {
-        side = category.left.length <= category.right.length ? "left" : "right";
-      }
-      category[side].push(copyPlayForCallSheet(play, { wristbandNumber }));
-      totalPlaced++;
-    }
-  }
-
-  if (totalPlaced === 0) return 0;
-  if (typeof scheduleRenderCallSheet === "function") {
-    scheduleRenderCallSheet();
-  } else if (typeof renderCallSheet === "function") {
-    renderCallSheet();
-  }
+function _addPlaysToCallSheet(plan) {
+  if (!applyCallSheetPlayTransfer(plan)) return 0;
+  scheduleRenderCallSheet();
   if (!saveCallSheet() || hasUnsavedCallSheetWrites()) return null;
-  return totalPlaced;
+  return plan.addedEntries;
 }
 
 function toggleCollectionsPanel({ returnFocus = true } = {}) {

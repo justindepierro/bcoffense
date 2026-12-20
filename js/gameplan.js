@@ -23,18 +23,6 @@ const GP_DEFAULT_BOXES = [
 const GP_HOLDING_ID = "__holding";
 const GP_HOLDING_BOX = { id: GP_HOLDING_ID, label: "📥 Holding" };
 
-// Map game-plan box id → call sheet category id (for "Push to Call Sheet")
-const GP_BOX_TO_CALLSHEET = {
-  Run: "base-run",
-  Pass: "base-pass",
-  Screen: "screen",
-  Quick: "quick",
-  "Play Action": "play-action",
-  RPO: "rpos",
-  "Run Option": "run-options",
-  Movement: "movement",
-};
-
 // In-memory state
 let _gpFilters = {
   search: "",

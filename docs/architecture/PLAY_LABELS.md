@@ -1,6 +1,14 @@
 # How BCOffense labels a play
 
-Updated for v2230. Use this guide when a call looks assigned somewhere unexpected.
+Updated for v2231. Use this guide when a call looks assigned somewhere unexpected.
+
+## Review Call Sheet placements
+
+**Auto-Populate** previews the full Playbook, including plays outside the weekly plan. It adds missing matches to visible categories. Existing rows, notes, styling, dividers and hidden categories stay in place. A linked wristband can contribute passing calls to its designated category. Vision prioritizes new entries within the remaining capacity.
+
+**Send Game Plan to Call Sheet** uses current linked editor preferences and type. A box name has no routing effect. A coach-selected destination in the box settings adds a visible target, including a manual category when explicitly selected. The preview identifies those destinations. Unmatched plays stay at the source unless you select a category. Append keeps existing placements. Replace clears the listed target categories.
+
+Game Plan and Script Index Card previews show up to six matching groups. Restricted, unmatched and overflow calls remain at the source. Older saved sheets keep their existing placements.
 
 ## Trace a Game Plan placement
 

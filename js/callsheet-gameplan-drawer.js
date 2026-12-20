@@ -80,21 +80,24 @@ function _gpDrawerSourcePlays() {
   return plays.filter((play) => all.has(playSignature(play)));
 }
 
-function _gpDrawerSourceBox(play) {
-  const key = _gpDrawerPlayKey(play);
-  if (!key) return {};
-  const boards = [];
-  if (typeof _gpEnsureBoard === "function") boards.push(_gpEnsureBoard());
-  if (_gpDrawerState.scope === "all" && typeof _gpLoadBoards === "function") {
-    boards.push(...Object.values(_gpLoadBoards() || {}));
-  }
+// One shown call can have several coach-selected destinations. Retain
+// each source board until the transfer planner combines its targets.
+function _gpDrawerTransferEntries(visible, boards) {
+  const sources = new Map();
   for (const board of boards) {
     for (const [boxId, bucket] of Object.entries(board?.assignments || {})) {
-      if (typeof GP_HOLDING_ID !== "undefined" && boxId === GP_HOLDING_ID) continue;
-      if ((bucket || []).some((entry) => _gpDrawerPlayKey(entry) === key)) return { boxId, board };
+      if (boxId === GP_HOLDING_ID || !board.boxMeta?.[boxId]?.callSheetCategoryId) continue;
+      for (const entry of bucket || []) {
+        const key = _gpDrawerPlayKey(entry);
+        if (!sources.has(key)) sources.set(key, []);
+        sources.get(key).push({ sourceBoxId: boxId, sourceBoard: board });
+      }
     }
   }
-  return {};
+  return visible.flatMap((play) => {
+    const boxes = sources.get(_gpDrawerPlayKey(play));
+    return boxes ? boxes.map((source) => ({ play, ...source })) : [{ play }];
+  });
 }
 
 function _gpDrawerFilterAndSort(source, usageMap) {
@@ -563,66 +566,25 @@ async function autoRouteGameplanDrawerPlays() {
     showToast("No shown Game Plan plays to route.", { type: "warning" });
     return;
   }
-  if (typeof _gpComputeCallSheetTargets !== "function" || typeof _gpPushPlayIntoCategory !== "function") {
-    showToast("Game Plan routing is still loading. Try again in a moment.", { type: "warning" });
-    return;
-  }
-
-  const generation = _csAuthGeneration;
-  const state = JSON.stringify([visible, callSheet, callSheetSettings]);
+  const snapshot = _csPrepareTransfer();
+  if (!snapshot) return;
+  const readBoards = () => _gpDrawerState.scope === "all" ? Object.values(_gpLoadBoards()) : [_gpEnsureBoard()];
+  const boards = readBoards();
+  const state = (source) => JSON.stringify([_gpDrawerState.scope, _gpActiveOpponentKey(), source, window._gpDrawerVisiblePlays]);
+  const before = state(boards);
+  const plan = planCallSheetPlayTransfer(_gpDrawerTransferEntries(visible, boards));
   const ok = await showConfirm(
-    `Auto-route the ${visible.length} currently shown Game Plan play${visible.length === 1 ? "" : "s"}? Existing calls stay in place; only missing calls will be added to their matching situations.`,
+    `<p>Review the ${visible.length} shown Game Plan play${visible.length === 1 ? "" : "s"}. Existing calls stay in place.</p>` +
+      renderCallSheetPlayTransferPreview(plan),
     { title: "Auto-route Game Plan", icon: "⚡", confirmText: "Auto-route" },
   );
   if (!ok) return;
-  const currentVisible = Array.isArray(window._gpDrawerVisiblePlays)
-    ? window._gpDrawerVisiblePlays.filter((play) => play && !play._blank)
-    : [];
-  if (generation !== _csAuthGeneration || state !== JSON.stringify([currentVisible, callSheet, callSheetSettings])) {
-    showToast("The Game Plan or Call Sheet changed. Review the shown calls before routing.", { type: "warning" });
+  if (!_csTransferIsCurrent(snapshot) || before !== state(readBoards())) {
+    _csTransferChanged();
     return;
   }
-
-  let added = 0;
-  let alreadyThere = 0;
-  let unmatched = 0;
-  const routedCategories = new Set();
-  const playerTargets = typeof buildPlayerCategoryAutoFillTargets === "function"
-    ? buildPlayerCategoryAutoFillTargets(visible)
-    : [];
-  visible.forEach((play, index) => {
-    // If the same play appears in several Game Plan boxes, routing remains
-    // idempotent because _gpPushPlayIntoCategory dedupes by canonical identity.
-    const { boxId, board } = _gpDrawerSourceBox(play);
-    const targets = _gpComputeCallSheetTargets(play, boxId, board);
-    (playerTargets[index] || new Set()).forEach((id) => targets.add(id));
-    if (!targets.size) {
-      unmatched += 1;
-      return;
-    }
-    targets.forEach((categoryId) => {
-      if (_gpPushPlayIntoCategory(play, categoryId)) {
-        added += 1;
-        routedCategories.add(categoryId);
-      } else {
-        alreadyThere += 1;
-      }
-    });
-  });
-
-  if (!added) {
-    showToast(unmatched
-      ? "No new calls were routed. Some plays need a Game Plan box, preferred situation, or play type."
-      : "Those shown Game Plan plays are already on the Call Sheet.", { type: "warning", duration: 3600 });
-    return;
-  }
-  if (typeof renderCallSheet === "function") renderCallSheet();
-  const saved = saveCallSheet();
+  finishCallSheetPlayTransfer(plan, false, "Game Plan routing undone");
   _gpDrawerRender();
-  const parts = [`Added ${added} call${added === 1 ? "" : "s"} to ${routedCategories.size} situation${routedCategories.size === 1 ? "" : "s"}`];
-  if (alreadyThere) parts.push(`${alreadyThere} already placed`);
-  if (unmatched) parts.push(`${unmatched} need routing details`);
-  if (saved && !hasUnsavedCallSheetWrites()) showToast(parts.join(" · "), { type: "success", duration: 4200 });
 }
 
 /* ---------- Boot ----------------------------------------------------------- */

@@ -1979,8 +1979,10 @@ function checkPlayIdentityHandoffFixtures() {
     !/copyPlayForCallSheet\(s\.play\)/.test(callsheetSmart) ||
     // Game Plan removes board-only fields before creating a Call Sheet record.
     !/copyPlayForCallSheet\(externalPlay, \{ wristbandNumber \}\)/.test(gameplanIntegrations) ||
-    !/const handoffPlay = _scriptBoardHandoffPlay\(_scriptIntegrationPlaySnapshot\(play\)\)/.test(scriptPeriodSync) ||
-    !/copyPlayForCallSheet\(handoffPlay\)/.test(scriptPeriodSync) ||
+    // Period pushes now reach copyPlayForCallSheet through the shared planner.
+    !/planCallSheetPlayTransfer\(periodPlays\.map[\s\S]*?play: _scriptBoardHandoffPlay\(_scriptIntegrationPlaySnapshot\(play\)\)/.test(scriptPeriodSync) ||
+    !/finishCallSheetPlayTransfer\(plan, false,/.test(scriptPeriodSync) ||
+    !/function applyCallSheetPlayTransfer[\s\S]*?_gpAppendCallSheetPlay\(play, id, wristbandNumber/.test(gameplanIntegrations) ||
     !/copyPlayWithSourceIdentity\(play\)/.test(gameplanDnd) ||
     !/copyPlayWithSourceIdentity\(play\)/.test(gameplanSmart) ||
     !/copyPlayWithSourceIdentity\(play, \{ id: Date\.now\(\) \+ Math\.random\(\) \}\)/.test(scriptExport) ||
