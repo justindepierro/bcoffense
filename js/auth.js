@@ -714,27 +714,9 @@ const STUDY_PORTAL_TABS = [...AUTH_CORE_PLAYER_TABS.player, "quiz"];
     document.body?.classList.toggle("coach-study-portal", isManagedCoachUser());
     const dashboardTab = document.getElementById("tab-dashboard");
     const playbookTab = document.getElementById("tab-playbook");
-    const bulletinTab = document.getElementById("tab-bulletinboard");
     const tabStrip = playbookTab?.parentElement;
     const utilitiesWrap = document.querySelector(".tabs-utilities");
-    const utilitiesMenu = utilitiesWrap?.querySelector(".tabs-utilities-menu");
-    if (dashboardTab && tabStrip && utilitiesMenu) {
-      if (isStudyPortal) {
-        dashboardTab.classList.add("tab");
-        dashboardTab.setAttribute("role", "tab");
-        dashboardTab.setAttribute("aria-controls", "dashboard");
-        dashboardTab.dataset.shortLabel = "Home";
-        const firstStudyTab = bulletinTab || playbookTab;
-        if (dashboardTab.nextElementSibling !== firstStudyTab) tabStrip.insertBefore(dashboardTab, firstStudyTab);
-      } else {
-        dashboardTab.classList.remove("tab");
-        if (dashboardTab.getAttribute("role") === "tab") dashboardTab.removeAttribute("tabindex");
-        dashboardTab.setAttribute("role", "menuitem");
-        dashboardTab.removeAttribute("aria-controls");
-        delete dashboardTab.dataset.shortLabel;
-        utilitiesMenu.insertBefore(dashboardTab, utilitiesMenu.firstElementChild);
-      }
-    }
+    if (dashboardTab) dashboardTab.dataset.shortLabel = isStudyPortal ? "Home" : "Dashboard";
     if (utilitiesWrap) utilitiesWrap.hidden = isStudyPortal;
 
     // Auth projection runs asynchronously as player surfaces render. Keep the

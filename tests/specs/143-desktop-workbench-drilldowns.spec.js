@@ -17,8 +17,10 @@ test("Call Sheet suggestions add the chosen calls to the exact category and hash
   await page.evaluate(async () => {
     const source = { type: "Run", personnel: "11", formation: "Trips", preferredDown: "2", preferredDistance: "Medium" };
     plays = [
-      { ...source, id: "suggest-counter", play: "Check Counter" },
+      { ...source, id: "suggest-counter", play: "Check Counter", preferredDown: "2nd / 3rd", preferredDistance: "Medium / Long" },
       { ...source, id: "suggest-sweep", play: "Check Sweep" },
+      { ...source, id: "outside", play: "Library only" },
+      { ...source, id: "parked", play: "Parked call" },
     ];
     await storageManager.setPlaybook(plays);
     invalidatePlaybookRuntimeIndex();
@@ -28,6 +30,14 @@ test("Call Sheet suggestions add the chosen calls to the exact category and hash
     tendenciesOpponents = opponents;
     storageManager.set(STORAGE_KEYS.DEFENSIVE_TENDENCIES, opponents);
     setGameWeek(0, "Suggestion week");
+    const board = _gpCreateEmptyBoard();
+    board.assignments[GP_HOLDING_ID] = [plays[3]];
+    board.assignments.Run = [
+      ...plays.slice(0, 2),
+      { ...source, play: "Wrong down", preferredDown: "3" },
+      { ...source, play: "Wrong distance", preferredDistance: "Long" },
+    ];
+    _gpSaveBoards({ "Suggestion Owls": board });
     callSheet["2nd-medium"] = { left: [], right: [] };
     callSheet["2nd-long"] = { left: [{ id: "suggest-decoy", play: "Keep Separate", type: "Run" }], right: [] };
     saveCallSheet();
@@ -43,6 +53,12 @@ test("Call Sheet suggestions add the chosen calls to the exact category and hash
   await expect(dialog.locator(".cs-suggest-intel")).toContainText(/\b1 play\b/);
   await expect(dialog.locator(".cs-suggest-intel")).toContainText("Cover 3");
   const card = (name) => dialog.locator(".cs-suggest-item").filter({ hasText: name });
+  await expect(dialog.locator(".cs-suggest-item")).toHaveCount(2);
+  await expect(card("Check Counter").locator(".cs-suggest-score")).toHaveText("50");
+  await dialog.getByRole("button", { name: "Find More Plays" }).click();
+  await expect(dialog.locator(".cs-suggest-item")).toHaveCount(1);
+  await expect(card("Library only")).toBeVisible();
+  await dialog.getByRole("button", { name: "Back to Drafted" }).click();
   await card("Check Sweep").getByRole("button", { name: "← L", exact: true }).click();
   await expect(card("Check Sweep")).toContainText("On Sheet");
   await expect(card("Check Sweep").getByRole("button")).toHaveCount(0);

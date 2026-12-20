@@ -559,6 +559,60 @@ function hasUnsavedCallSheetNoteDraft() {
   return Boolean(input && input.value.trim() !== input.defaultValue.trim());
 }
 
+// Keep the last known placement on this sheet row. Never infer a historical
+// action from current rules or backfill existing calls when opening a sheet.
+function _csRecordPlacement(row, categoryId, method, fromId) {
+  const from = fromId && CALLSHEET_CATEGORIES.find((cat) => cat.id === fromId);
+  const category = CALLSHEET_CATEGORIES.find((cat) => cat.id === categoryId);
+  const rule = category && findMatchingCategories(row).includes(categoryId)
+    ? [category.down && `Down ${category.down}`, category.distance, category.playType, category.position, category.situation]
+      .filter(Boolean).join(" + ")
+    : "";
+  row.cellPlacement = {
+    categoryId, method, at: Date.now(),
+    ...(rule && categoryId !== "p-and-10" ? { rule } : {}),
+    ...(from ? { from: getCategoryDisplayName(from) } : {}),
+  };
+}
+
+function _csPlacementExplanation(row, categoryId) {
+  const category = CALLSHEET_CATEGORIES.find((cat) => cat.id === categoryId);
+  if (!category) return "This category is no longer available.";
+  const placement = row.cellPlacement;
+  const recorded = placement?.categoryId === categoryId && placement.method;
+  const history = recorded
+    ? [placement.method, placement.from && `from ${placement.from}`, new Date(placement.at).toLocaleString()].filter(Boolean).join(" · ")
+    : "Original placement was not recorded.";
+  const originalMatch = recorded && placement.rule
+    ? `<br>Matched at placement · ${escapeHtml(placement.rule)}` : "";
+  const source = resolveWorkflowPlay(row);
+  const play = source || row;
+  const fields = [
+    ["Type", play.type], ["Down", play.preferredDown], ["Distance", play.preferredDistance],
+    ["Situation", play.preferredSituation], ["Field position", play.preferredFieldPosition],
+  ].filter(([, value]) => value).map(([name, value]) => `${name} · ${value}`);
+  const matches = findMatchingCategories(play).includes(categoryId);
+  let status = matches ? "Matches the category rules." : "Does not match the current category rules.";
+  if (!isCallSheetPlayAllowed(play)) status = "This sheet excludes the current play type.";
+  else if (getHiddenCallSheetCategoryIds().has(categoryId)) status = "This category is hidden.";
+  else if (category.playerSpecific) {
+    const name = getCallSheetPlayerCategoryName(category);
+    const first = normalizeCallSheetPlayerName(resolveKeyPlayerName(play, 1));
+    const second = normalizeCallSheetPlayerName(resolveKeyPlayerName(play, 2));
+    status = name && name === first ? "Matches Key Player 1." : name && name === second
+      ? "Key Player 2 can fill this bucket below its minimum." : "No matching key player.";
+  } else if (category.manual && !category.criteria) status = "Manual category. A coach can select it as a destination.";
+  else if (category.down && !category.criteria) {
+    const rule = [`Down ${category.down}`, category.distance].filter(Boolean).join(" + ");
+    status = `${rule} · ${matches ? "Match" : "No match"}`;
+  }
+  const label = getCategoryDisplayName(category);
+  return `<p><strong>${escapeHtml(label)}</strong><br>${escapeHtml(history)}${originalMatch}</p>
+    <p><strong>${source ? "Current Play Editor" : "Saved call · no unique editor link"}</strong><br>
+      ${fields.map(escapeHtml).join("<br>") || "No preferences recorded."}</p>
+    <p>${escapeHtml(status)}</p>`;
+}
+
 /**
  * Show context menu for play (border color, copy to category, move)
  */
@@ -768,7 +822,12 @@ function showPlayContextMenu(event, categoryId, hash, index, replacingMenu = nul
   });
   menuHtml += `</div></div>`;
 
-  menu.innerHTML = menuHtml;
+  menu.innerHTML = `<details class="cs-placement-info"><summary>Why is this here?</summary>
+    <div></div></details>` + menuHtml;
+  const placement = menu.querySelector(".cs-placement-info");
+  placement.addEventListener("toggle", () => {
+    if (placement.open) placement.querySelector("div").innerHTML = _csPlacementExplanation(play, categoryId);
+  });
 
   const reopenMenu = ({ preserveNote = true } = {}) => {
     const rect = menu.getBoundingClientRect();
@@ -986,6 +1045,7 @@ function showPlayContextMenu(event, categoryId, hash, index, replacingMenu = nul
         return;
       }
       const copy = { ...p };
+      _csRecordPlacement(copy, targetCat, "Manual copy", categoryId);
       const targetData = callSheet[targetCat] || { left: [], right: [] };
       if (!Array.isArray(targetData.left)) targetData.left = [];
       if (!Array.isArray(targetData.right)) targetData.right = [];
@@ -1517,7 +1577,7 @@ function refreshCallSheetFromPlaybook() {
       "playType", "wristbandNumber", "highlighted", "highlightColor",
       "borderColor", "cellBg", "cellTextColor", "cellBold", "cellItalic",
       "cellUnderline", "cellStrikethrough", "cellFontSize", "cellNote",
-      "cellFormationTags", "cellBackTags", "personnelVariantId",
+      "cellFormationTags", "cellBackTags", "personnelVariantId", "cellPlacement",
       "personnelDisplayVariantIds",
       ...CALLSHEET_CELL_DISPLAY_OVERRIDE_PROPS,
     ];
@@ -1547,6 +1607,8 @@ function refreshCallSheetFromPlaybook() {
   if (changes.length > 0) {
     _csReconcileIndexCardRefresh(changes);
     changes.forEach(({ array, index, newPlay }) => { array[index] = newPlay; });
+    // Refreshing linked snapshots on tab entry is not another coaching edit.
+    saveCallSheetState({ recordHistory: false });
     saveCallSheet({ localOnly: true });
   }
   return changes.length;

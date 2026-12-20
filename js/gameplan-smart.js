@@ -1230,7 +1230,7 @@ async function pushSmartGamePlanRecommendationsToCallSheet() {
   const source = _gpSmartTransferSource(entries);
   const plan = planCallSheetPlayTransfer(entries.map(({ play, group }) => ({
     play, sourceBoxId: group?.targetId,
-  })));
+  })), { method: "Smart Builder" });
   const confirmed = await showConfirm(renderCallSheetPlayTransferPreview(plan), {
     title: "Push Smart Picks to Call Sheet", icon: "➡️", confirmText: "Push",
   });

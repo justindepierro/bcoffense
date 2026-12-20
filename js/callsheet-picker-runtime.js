@@ -497,6 +497,7 @@ function addCallSheetPlayFromPicker(playData) {
     ? copyPlayForCallSheet(playData, { wristbandNumber })
     : { ...playData, wristbandNumber };
   delete play._sourceIdx;
+  _csRecordPlacement(play, editingCategory, "Manual selection");
 
   // On an Index Card, re-use an existing canonical Call Sheet call when this
   // exact play is already present in the target column. The card can then add
@@ -645,6 +646,7 @@ function syncLoadedWristbandToCallSheetCategory(
     const entry = typeof copyPlayForCallSheet === "function"
       ? copyPlayForCallSheet(play, { wristbandNumber: play.wristbandNumber || null })
       : { ...play };
+    _csRecordPlacement(entry, categoryId, "Linked wristband");
     const hash = String(play.preferredHash || "").trim().toLowerCase();
     if (hash === "left" || hash === "l") {
       callSheet[categoryId].left.push(entry);
@@ -936,6 +938,9 @@ function handleCallSheetDrop(event, targetCategory, targetHash, indexCardBucketI
       return;
     }
 
+    if (categoryId !== targetCategory && !play._divider && !play._blank) {
+      _csRecordPlacement(play, targetCategory, "Manual move", categoryId);
+    }
     if (
       insertIdx >= 0 &&
       insertIdx < callSheet[targetCategory][targetHash].length
@@ -994,6 +999,7 @@ function handleCallSheetDrop(event, targetCategory, targetHash, indexCardBucketI
 
   const playToInsert = { ...droppedPlay };
   delete playToInsert._sourceIdx;
+  _csRecordPlacement(playToInsert, targetCategory, "Manual drop");
   if (typeof getWristbandNumberForPlay === "function") {
     playToInsert.wristbandNumber = getWristbandNumberForPlay(playToInsert);
   }

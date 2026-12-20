@@ -3123,7 +3123,7 @@ function checkActionGridContract() {
 }
 
 function checkPrimaryNavContract() {
-  // Immediate fix #7: reduce main navigation to six core workflow tools plus
+  // Immediate fix #7: group primary workflow tools alongside
   // a single Utilities ("More") menu holding the supporting pages.
   const html = read("index.html");
   const nav = read("js/app-navigation.js");
@@ -3137,7 +3137,7 @@ function checkPrimaryNavContract() {
   const util = utilBlock ? utilBlock[0] : "";
 
   // Supporting pages must live inside the Utilities menu, not as primary tabs.
-  for (const id of ["tab-dashboard", "tab-installation", "tab-identity", "tab-offensebuilder"]) {
+  for (const id of ["tab-installation", "tab-identity", "tab-offensebuilder"]) {
     if (!new RegExp(`id="${id}"[^>]*role="menuitem"`).test(util)) {
       fail(`${id} is not inside the Utilities menu as a menuitem`);
     }
@@ -3154,6 +3154,7 @@ function checkPrimaryNavContract() {
 
   // The core tools must remain primary role="tab" buttons.
   for (const id of [
+    "tab-dashboard",
     "tab-bulletinboard",
     "tab-playbook",
     "tab-tendencies",

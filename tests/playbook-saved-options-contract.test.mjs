@@ -172,6 +172,7 @@ const transferContext = vm.createContext({
   buildPlayerCategoryAutoFillTargets: () => [],
   resolveWorkflowPlay: (play) => play,
   _gpAssignmentVariantId: () => "base",
+  _csRecordPlacement() {},
   samePlayRef: (a, b) => a.id === b.id,
   copyPlayForCallSheet: (play, fields) => ({ ...play, ...fields }),
   _csPrepareTransfer: () => sheetPending ? null : JSON.stringify(transferContext.callSheet),

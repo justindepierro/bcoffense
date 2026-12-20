@@ -115,14 +115,7 @@ function _dashCountCallSheetPlays() {
 }
 
 function _dashGetBoardGamePlanCount() {
-  try {
-    if (typeof getGamePlanBoardSignatures === "function") {
-      return getGamePlanBoardSignatures().size;
-    }
-  } catch (_err) {
-    return 0;
-  }
-  return 0;
+  return _csDraftedSource().calls.length;
 }
 
 function _dashGetScriptPlayCount() {
@@ -813,9 +806,7 @@ function _dashBuildGameWeekMetrics(gw, opponents) {
   const activeGame = _dashFindScheduleGame(gw, schedule);
   const playbookCount = _dashGetPlaybookCount();
   const scoutCount = opponent?.plays?.length || 0;
-  const taggedPlanCount = gw.opponentName
-    ? _dashGetGamePlanPlaysForOpponent(gw.opponentName).length
-    : 0;
+  const taggedPlanCount = gw.opponentName ? (getGamePlanTags()[gw.opponentName] || []).length : 0;
   const boardPlanCount = _dashGetBoardGamePlanCount();
   const scriptCount = _dashGetScriptPlayCount();
   const wristbandCount = _dashGetWristbandPlayCount();
@@ -825,7 +816,7 @@ function _dashBuildGameWeekMetrics(gw, opponents) {
     playbookCount > 0,
     Boolean(gw.opponentName),
     scoutCount > 0,
-    taggedPlanCount > 0 || boardPlanCount > 0,
+    boardPlanCount > 0,
     scriptCount > 0,
     wristbandCount > 0,
     callSheetCount > 0,
@@ -870,7 +861,7 @@ function _dashBuildActionAttrs(action, arg) {
 }
 
 function _dashBuildPrepChecklist(metrics, gw) {
-  const gamePlanCount = metrics.taggedPlanCount || metrics.boardPlanCount;
+  const gamePlanCount = metrics.boardPlanCount;
   return [
     {
       label: "Playbook loaded",
@@ -1267,7 +1258,7 @@ function _dashSyncNotesTextareas(value, sourceId) {
 
 function _dashCategoryStats(catId) {
   const data = (typeof callSheet !== "undefined" && callSheet[catId]) || {};
-  const filled = (data.left || []).length + (data.right || []).length;
+  const filled = [...(data.left || []), ...(data.right || [])].filter((row) => row && !row._blank && !row._divider).length;
   const target =
     typeof csTargets !== "undefined" && csTargets && csTargets[catId]
       ? Number(csTargets[catId])
@@ -1275,34 +1266,14 @@ function _dashCategoryStats(catId) {
   return { filled, target };
 }
 
-function _dashGetGamePlanPlaysForOpponent(opponentName) {
-  if (!opponentName || typeof plays === "undefined") return [];
-  const tags = (typeof getGamePlanTags === "function" ? getGamePlanTags() : {}) || {};
-  const sigs = new Set(tags[opponentName] || []);
-  if (sigs.size === 0) return [];
-  return plays.filter((p) => sigs.has(playSignature(p)));
-}
-
-function _dashPlaysMatchingCategory(categoryId, gpPlays) {
-  if (!Array.isArray(gpPlays) || gpPlays.length === 0) return [];
-  const cat =
-    Array.isArray(CALLSHEET_CATEGORIES)
-      ? CALLSHEET_CATEGORIES.find((item) => item.id === categoryId)
-      : null;
-  if (cat?.playerSpecific && typeof buildPlayerCategoryAutoFillTargets === "function") {
-    const targets = buildPlayerCategoryAutoFillTargets(gpPlays);
-    return gpPlays.filter((_, index) => targets[index]?.has(categoryId));
-  }
-  return gpPlays.filter((play) => {
-    if (typeof _gpComputeCallSheetTargets === "function") {
-      const set = _gpComputeCallSheetTargets(play, null);
-      return set.has(categoryId);
-    }
-    if (typeof findMatchingCategories === "function") {
-      return findMatchingCategories(play).includes(categoryId);
-    }
-    return false;
-  });
+function _dashDraftedTargets(opponent) {
+  const source = _csDraftedSource(opponent);
+  const plan = planCallSheetPlayTransfer(source.entries);
+  const targets = new Map(plan.categories.map(({ id, routed }) => [id, routed.map((item) => ({
+    play: item.play,
+    explicit: item.explicitTargets.has(id),
+  }))]));
+  return { count: source.calls.length, targets };
 }
 
 function _animateCountUp(el, target, duration) {
@@ -2290,9 +2261,7 @@ function renderMobileCoachNotesCard(gw, opponents, archive) {
   const scoutCount = archive && !canAccessTab("tendencies") ? null : opponent?.plays?.length || 0;
   const scriptCount = archive ? archivedCount("script") : _dashGetScriptPlayCount();
   const callSheetCount = archive ? archivedCount("callsheet") : _dashCountCallSheetPlays();
-  const gamePlanCount = archive ? archivedCount("gameplan") : (
-    gw.opponentName ? _dashGetGamePlanPlaysForOpponent(gw.opponentName).length : _dashGetBoardGamePlanCount()
-  );
+  const gamePlanCount = archive ? archivedCount("gameplan") : _dashGetBoardGamePlanCount();
   const metrics = { scoutCount, scriptCount, callSheetCount, gamePlanCount };
   const reminders = archive ? [] : _dashBuildMobileCoachReminders(gw, metrics);
   const statusText = gw.opponentName
@@ -2699,32 +2668,14 @@ function renderGamePlanSummary(archive = getSelectedGameWeekArchive()) {
     return;
   }
 
-  const tags = getGamePlanTags();
-  const tagged = tags[gw.opponentName] || [];
-  const taggedCount = tagged.length;
-
-  if (taggedCount === 0) {
-    section.innerHTML = `<div class="dash-gameplan-card">
-      <h3 class="dash-section-title">${communicationIcon("target")} Game Plan — ${escapeHtml(gw.opponentName)}</h3>
-      <p class="dash-gameplan-empty">No plays tagged for this opponent yet. Open the <strong>Playbook</strong>, double-click a play, and check <strong>In Game Plan</strong> to start building your game plan.</p>
-      <div class="dash-gameplan-actions">
-        <button class="btn btn-sm btn-success" data-action="sendDashboardGamePlanToBoxes" title="Auto-place tagged plays into the Game Plan boxes">${communicationIcon("target")} Send to Game Plan</button>
-      </div>
-    </div>`;
-    return;
+  const { calls, entries, holding } = _csDraftedSource(gw.opponentName);
+  const boardSize = calls.length;
+  const typeCounts = new Map();
+  for (const play of calls) {
+    const type = canonicalPlayType(play.type) || "Other";
+    typeCounts.set(type, (typeCounts.get(type) || 0) + 1);
   }
-
-  const typeCounts = {};
-  (typeof plays !== "undefined" ? plays : []).filter((p) => {
-    if (tagged.includes(playSignature(p))) {
-      const type = p.type || "Other";
-      typeCounts[type] = (typeCounts[type] || 0) + 1;
-      return true;
-    }
-    return false;
-  });
-
-  const breakdownHtml = Object.entries(typeCounts)
+  const breakdownHtml = [...typeCounts]
     .sort((a, b) => b[1] - a[1])
     .map(
       ([type, count]) =>
@@ -2732,19 +2683,16 @@ function renderGamePlanSummary(archive = getSelectedGameWeekArchive()) {
     )
     .join("");
 
-  // Game Plan flag counts from the current board.
-  const wbCount = (typeof getGamePlanFlaggedCount === "function")
-    ? getGamePlanFlaggedCount("wb") : 0;
-  const jvCount = (typeof getGamePlanFlaggedCount === "function")
-    ? getGamePlanFlaggedCount("jv") : 0;
-  const boardSize = (typeof getGamePlanBoardSignatures === "function")
-    ? getGamePlanBoardSignatures().size : 0;
+  const flagCount = (flag) => new Set(entries.filter(({ play }) => _gpHasFlag(play, flag))
+    .map(({ play }) => callSheetVariantKey(play) || _gpAssignmentIdentity(play))).size;
+  const wbCount = flagCount("wb");
+  const jvCount = flagCount("jv");
   const flagsHtml = `
     <div class="dash-gp-flags">
-      <div class="dash-gp-flag dash-gp-flag-board" title="Plays drafted on the Game Plan board">
+      <div class="dash-gp-flag dash-gp-flag-board" title="Parked in Holding and excluded from drafted totals">
         <span class="dash-gp-flag-icon">${communicationIcon("target")}</span>
-        <span class="dash-gp-flag-num">${boardSize}</span>
-        <span class="dash-gp-flag-label">On Board</span>
+        <span class="dash-gp-flag-num">${holding}</span>
+        <span class="dash-gp-flag-label">Holding</span>
       </div>
       <div class="dash-gp-flag dash-gp-flag-wb" title="Plays marked for a wristband">
         <span class="dash-gp-flag-icon">${communicationIcon("device-watch")}</span>
@@ -2762,8 +2710,8 @@ function renderGamePlanSummary(archive = getSelectedGameWeekArchive()) {
     <h3 class="dash-section-title">${communicationIcon("target")} Game Plan — ${escapeHtml(gw.opponentName)}</h3>
     <div class="dash-gp-summary">
       <div class="dash-gp-total">
-        <div class="dash-gp-total-num">${taggedCount}</div>
-        <div class="dash-gp-total-label">Plays Tagged</div>
+        <div class="dash-gp-total-num">${boardSize}</div>
+        <div class="dash-gp-total-label">Drafted Calls</div>
       </div>
       <div class="dash-gp-breakdown">
         <div class="dash-gp-breakdown-title">By Type</div>
@@ -2772,8 +2720,8 @@ function renderGamePlanSummary(archive = getSelectedGameWeekArchive()) {
     </div>
     ${flagsHtml}
     <div class="dash-gameplan-actions">
-      <button class="btn btn-sm btn-primary" data-action="filterPlaybookToGamePlan">${communicationIcon("books")} View in Playbook</button>
-      <button class="btn btn-sm btn-success" data-action="sendDashboardGamePlanToBoxes" title="Auto-place tagged plays into the Game Plan boxes">${communicationIcon("target")} Send to Game Plan</button>
+      <button class="btn btn-sm btn-primary" data-action="filterPlaybookToGamePlan" title="View all board calls, including Holding">${communicationIcon("books")} View in Playbook</button>
+      <button class="btn btn-sm btn-success" data-action="sendDashboardGamePlanToBoxes" title="Auto-place tagged plays into the Game Plan boxes">${communicationIcon("target")} Import Tagged Calls</button>
     </div>
   </div>`;
 }
@@ -2790,10 +2738,10 @@ function renderDashCallSheetCleanup(archive = getSelectedGameWeekArchive()) {
   }
 
   const gw = getGameWeek();
-  const gpPlays = _dashGetGamePlanPlaysForOpponent(gw.opponentName);
+  const draft = gw.opponentName ? _dashDraftedTargets(gw.opponentName) : null;
 
   // Build per-category stats
-  const items = CALLSHEET_CATEGORIES.map((cat) => {
+  const items = getCallSheetTransferCategories().map((cat) => {
     const { filled, target } = _dashCategoryStats(cat.id);
     let status = "ok";
     if (filled === 0) status = "empty";
@@ -2818,14 +2766,12 @@ function renderDashCallSheetCleanup(archive = getSelectedGameWeekArchive()) {
 
   const oppLabel = gw.opponentName ? escapeHtml(gw.opponentName) : "—";
   const gpLabel = gw.opponentName
-    ? `<strong>${gpPlays.length}</strong> Game Plan plays available for ${oppLabel}`
+    ? `<strong>${draft.count}</strong> drafted Game Plan calls for ${oppLabel}`
     : `<em>No opponent selected — pick one above to fill from a Game Plan.</em>`;
 
   const itemsHtml = toFix
     .map(({ cat, filled, target, status }) => {
-      const matchCount = gpPlays.length
-        ? _dashPlaysMatchingCategory(cat.id, gpPlays).length
-        : 0;
+      const matchCount = draft?.targets.get(cat.id)?.length || 0;
       const cls = status === "empty" ? "is-empty" : "";
       const statPill =
         status === "empty"

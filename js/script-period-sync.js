@@ -229,7 +229,7 @@ async function pushPeriodToCallSheet(separatorIndex, trigger) {
   const plan = planCallSheetPlayTransfer(periodPlays.map((play) => ({
     play: _scriptBoardHandoffPlay(_scriptIntegrationPlaySnapshot(play)),
     placementHash: play.hash,
-  })));
+  })), { method: "Script period" });
   const ok = await showConfirm(
     `Push ${periodPlays.length} play(s) from <b>${escapeHtml(periodLabel)}</b> to matching Call Sheet categories? Existing rows stay in place.\n` +
       renderCallSheetPlayTransferPreview(plan),
@@ -388,6 +388,7 @@ function doImportFromCallSheet(separatorIndex, modal) {
       delete scriptPlay.cellUnderline;
       delete scriptPlay.cellStrikethrough;
       delete scriptPlay.cellFontSize;
+      delete scriptPlay.cellPlacement;
       delete scriptPlay.cellNote;
       delete scriptPlay.wristbandNumber;
 

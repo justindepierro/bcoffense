@@ -97,11 +97,14 @@ function buildDeadVsBadge(play, categoryId) {
   return `<span class="cs-dead-vs-badge" role="img" aria-label="Scouting warning: ${reason}" title="${reason}">${communicationIcon("alert-triangle")}</span>`;
 }
 
-/**
- * Open smart suggestions modal for a call sheet category
- */
-function openSmartSuggestionsModal(categoryId) {
-  const suggestions = getSmartSuggestions(categoryId, 25);
+function _csSuggestionPlaced(play, categoryId) {
+  const bucket = callSheet[categoryId];
+  return [...(bucket?.left || []), ...(bucket?.right || [])].some((row) =>
+    row && !row._blank && !row._divider && gamePlanTransferCallsMatch(play, row));
+}
+
+function openSmartSuggestionsModal(categoryId, libraryOnly = false) {
+  const suggestions = getSmartSuggestions(categoryId, 25, libraryOnly);
   const category = [...CALLSHEET_FRONT, ...CALLSHEET_BACK].find(
     (c) => c.id === categoryId,
   );
@@ -123,11 +126,13 @@ function openSmartSuggestionsModal(categoryId) {
   let listHtml = "";
   if (suggestions.length === 0) {
     listHtml =
-      '<div class="empty-state">No plays found for this situation</div>';
+      category.manual && !category.playerSpecific && !category.criteria
+        ? '<div class="empty-state">This category is manual. Use Add to choose a call.</div>'
+        : '<div class="empty-state">No matching calls in this group.</div>';
   } else {
     listHtml = suggestions
       .map((s, idx) => {
-        const fullCall = getFullCall(s.play, { showEmoji: true });
+        const fullCall = getFullCall(getCallSheetEffectivePlay(s.play), { showEmoji: true });
         const scoreClass =
           s.score >= 50
             ? "cs-score-high"
@@ -136,16 +141,16 @@ function openSmartSuggestionsModal(categoryId) {
               : "cs-score-low";
         const reasonsHtml =
           s.reasons.length > 0
-            ? `<span class="cs-suggest-reasons">✓ ${s.reasons.join(" • ")}</span>`
+            ? `<span class="cs-suggest-reasons">✓ ${escapeHtml(s.reasons.join(" • "))}</span>`
             : "";
         const warningsHtml =
           s.warnings.length > 0
-            ? `<span class="cs-suggest-warnings">${s.warnings.join(" • ")}</span>`
+            ? `<span class="cs-suggest-warnings">${escapeHtml(s.warnings.join(" • "))}</span>`
             : "";
         const deadVsNote = s.play.deadVs
           ? `<span class="cs-suggest-deadvs">Dead vs: ${escapeHtml(s.play.deadVs)}</span>`
           : "";
-        const alreadyOnSheet = isPlayOnCallSheet(s.play, categoryId);
+        const alreadyOnSheet = _csSuggestionPlaced(s.play, categoryId);
         const addedClass = alreadyOnSheet ? "cs-suggest-on-sheet" : "";
 
         return `<div class="cs-suggest-item ${addedClass}" data-idx="${idx}">
@@ -160,8 +165,8 @@ function openSmartSuggestionsModal(categoryId) {
           ${alreadyOnSheet
             ? '<span class="cs-suggest-added">✓ On Sheet</span>'
             : `
-          <button class="btn btn-sm btn-primary" data-action="addSuggestionToSheet" data-cat="${categoryId}" data-hash="left" data-idx="${idx}">← L</button>
-          <button class="btn btn-sm btn-primary" data-action="addSuggestionToSheet" data-cat="${categoryId}" data-hash="right" data-idx="${idx}">R →</button>
+          <button class="btn btn-sm btn-primary" data-action="addSuggestionToSheet" data-cat="${escapeAttr(categoryId)}" data-hash="left" data-idx="${idx}">← L</button>
+          <button class="btn btn-sm btn-primary" data-action="addSuggestionToSheet" data-cat="${escapeAttr(categoryId)}" data-hash="right" data-idx="${idx}">R →</button>
           `
           }
         </div>
@@ -178,6 +183,10 @@ function openSmartSuggestionsModal(categoryId) {
           <button data-action="closeCsSuggest" class="modal-close-btn" aria-label="Close smart suggestions">${communicationIcon("x")}</button>
         </div>
         ${intelHtml}
+        <div class="cs-suggest-scope">
+          <strong>${libraryOnly ? "Outside Game Plan" : "Drafted calls"}</strong>
+          <button type="button" class="btn btn-sm btn-secondary" data-action="toggleCsSuggestionScope">${libraryOnly ? "Back to Drafted" : "Find More Plays"}</button>
+        </div>
         <div class="cs-suggest-list">${listHtml}</div>
         <div class="cs-suggest-footer">
           <span class="cs-suggest-legend">Score = preferred field match − dead-vs penalties</span>
@@ -195,6 +204,10 @@ function openSmartSuggestionsModal(categoryId) {
       if (e.target.id === "csSuggestOverlay") closeCsSuggest();
     });
   const overlay = document.getElementById("csSuggestOverlay");
+  overlay.suggestionReview = {
+    categoryId, libraryOnly, opponent: _gpActiveOpponentKey(), generation: _csAuthGeneration,
+    calls: suggestions.map(({ play }) => JSON.stringify(play)),
+  };
   if (typeof openLayer === "function") {
     openLayer(overlay, {
       id: "csSuggestOverlay",
@@ -203,6 +216,14 @@ function openSmartSuggestionsModal(categoryId) {
       onEscape: () => closeCsSuggest(),
     });
   }
+}
+
+function toggleCsSuggestionScope() {
+  const review = document.getElementById("csSuggestOverlay")?.suggestionReview;
+  if (!review) return;
+  closeCsSuggest({ returnFocus: false });
+  openSmartSuggestionsModal(review.categoryId, !review.libraryOnly);
+  document.querySelector('[data-action="toggleCsSuggestionScope"]')?.focus();
 }
 
 function closeCsSuggest(options = {}) {
@@ -215,9 +236,15 @@ function closeCsSuggest(options = {}) {
  * Add a suggested play to the call sheet
  */
 function addSuggestionToSheet(categoryId, hash, suggestionIdx) {
-  const suggestions = getSmartSuggestions(categoryId, 25);
-  const s = suggestions[suggestionIdx];
-  if (!s) return;
+  const review = document.getElementById("csSuggestOverlay")?.suggestionReview;
+  if (!review || review.categoryId !== categoryId || !["left", "right"].includes(hash)) return;
+  const s = getSmartSuggestions(categoryId, 25, review.libraryOnly)[suggestionIdx];
+  if (!s || review.generation !== _csAuthGeneration || review.opponent !== _gpActiveOpponentKey() ||
+      JSON.stringify(s.play) !== review.calls[suggestionIdx] || _csSuggestionPlaced(s.play, categoryId)) {
+    closeCsSuggest();
+    showToast("Suggestions changed. Reopen the category to review the current calls.", { type: "warning" });
+    return;
+  }
 
   if (!callSheet[categoryId]) callSheet[categoryId] = { left: [], right: [] };
 
@@ -241,12 +268,13 @@ function addSuggestionToSheet(categoryId, hash, suggestionIdx) {
       cellNote: null,
     };
 
+  _csRecordPlacement(csPlay, categoryId, review.libraryOnly ? "Smart Suggestions · Playbook" : "Smart Suggestions · Drafted call");
   callSheet[categoryId][hash].push(csPlay);
   const saved = saveCallSheet();
   renderCallSheet();
 
   // Refresh the modal
   closeCsSuggest({ returnFocus: false });
-  openSmartSuggestionsModal(categoryId);
+  openSmartSuggestionsModal(categoryId, review.libraryOnly);
   if (saved && !hasUnsavedCallSheetWrites()) showToast(`💡 Added to ${hash} hash`);
 }

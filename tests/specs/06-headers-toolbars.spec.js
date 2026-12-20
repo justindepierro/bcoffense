@@ -565,13 +565,17 @@ test.describe("Header and toolbar contract", () => {
     await expect(tabStop).toHaveAttribute("id", "tab-callsheet");
     await expect(callSheet).toHaveAttribute("aria-selected", "true");
     await callSheet.press("ArrowRight");
+    const dashboard = page.getByRole("tab", { name: "Dashboard", exact: true });
+    await expect(dashboard).toBeFocused();
+    await expect(tabStop).toHaveAttribute("id", "tab-dashboard");
+    await dashboard.press("ArrowRight");
     await expect(board).toBeFocused();
     await expect(tabStop).toHaveAttribute("id", "tab-bulletinboard");
     await expect(board).toHaveAttribute("aria-selected", "true");
 
-    await page.locator("#utilitiesMenuBtn").click();
-    await page.locator("#tab-dashboard").click();
-    await expect(tabStop).toHaveAttribute("id", "tab-bulletinboard");
+    await dashboard.click();
+    await expect(tabStop).toHaveAttribute("id", "tab-dashboard");
+    await expect(page.locator("#dashboard.panel.active")).toBeVisible();
     await expect(board).toHaveAttribute("aria-selected", "false");
   });
 

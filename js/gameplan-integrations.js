@@ -27,6 +27,25 @@ function _gpCallSheetTransferEntries(board, boxId) {
   }));
 }
 
+// Dashboard and suggestions read a single saved board without initializing it.
+// Keep distinct personnel versions, and retain each box for explicit destinations.
+function _csDraftedSource(opponent = _gpActiveOpponentKey()) {
+  const board = _gpLoadBoards()[opponent || "__unassigned__"];
+  const entries = [];
+  const unique = new Map();
+  if (board) {
+    for (const { id } of _gpGetBoardBoxes(board, { includeHolding: false, includeHidden: true })) {
+      for (const play of board.assignments?.[id] || []) {
+        if (!play || play._blank || play._divider) continue;
+        entries.push({ play, sourceBoxId: id, sourceBoard: board });
+        const key = callSheetVariantKey(play) || _gpAssignmentIdentity(play);
+        if (!unique.has(key)) unique.set(key, _csRoutingPlay(play));
+      }
+    }
+  }
+  return { entries, calls: [...unique.values()], holding: board?.assignments?.[GP_HOLDING_ID]?.length || 0 };
+}
+
 function _gpRenderHandoffReview(groups) {
   return `<ul class="gp-handoff-review">${groups.map(({ label, plays }) =>
     `<li><strong>${escapeHtml(label)}</strong><ul>${plays.map((play) => `<li>${escapeHtml(play.play || play.oneWord || "Unnamed play")}</li>`).join("")}</ul></li>`).join("")}</ul>`;
@@ -62,7 +81,7 @@ function _gpComputeCallSheetTargets(play, sourceBoxId, sourceBoard, explicitTarg
  * An unlinked sheet can keep the number supplied by a wristband handoff.
  * Returns true if pushed, false if it was a duplicate.
  */
-function _gpPushPlayIntoCategory(play, categoryId, fallbackWristbandNumber = null) {
+function _gpPushPlayIntoCategory(play, categoryId, fallbackWristbandNumber = null, method = "Index Card") {
   const externalPlay = _gpExternalPlayCopy(play);
   if (!callSheet[categoryId]) callSheet[categoryId] = { left: [], right: [] };
   const bucket = callSheet[categoryId];
@@ -73,11 +92,11 @@ function _gpPushPlayIntoCategory(play, categoryId, fallbackWristbandNumber = nul
       ? getWristbandNumberForPlay(externalPlay)
       : null
   ) ?? fallbackWristbandNumber;
-  _gpAppendCallSheetPlay(externalPlay, categoryId, wb);
+  _gpAppendCallSheetPlay(externalPlay, categoryId, wb, null, method);
   return true;
 }
 
-function _gpAppendCallSheetPlay(play, categoryId, wristbandNumber, placementHash) {
+function _gpAppendCallSheetPlay(play, categoryId, wristbandNumber, placementHash, method) {
   const externalPlay = _gpExternalPlayCopy(play);
   if (!callSheet[categoryId]) callSheet[categoryId] = { left: [], right: [] };
   const bucket = callSheet[categoryId];
@@ -99,6 +118,7 @@ function _gpAppendCallSheetPlay(play, categoryId, wristbandNumber, placementHash
       cellFontSize: null,
       cellNote: null,
     };
+  _csRecordPlacement(entry, categoryId, method);
   const hash = String(placementHash || externalPlay.preferredHash || "").toLowerCase().trim();
   if (hash === "left" || hash === "l") {
     bucket.left.push(entry);
@@ -116,7 +136,7 @@ function getCallSheetTransferCategories() {
   return CALLSHEET_CATEGORIES.filter((category) => !hidden.has(category.id));
 }
 
-function planCallSheetPlayTransfer(entries, { fallbackCategoryId = "", numberSource, autoPopulate = false } = {}) {
+function planCallSheetPlayTransfer(entries, { fallbackCategoryId = "", numberSource, autoPopulate = false, method = "Playbook" } = {}) {
   const visibleCategories = getCallSheetTransferCategories();
   const visibleIds = new Set(visibleCategories.map((category) => category.id));
   const eligible = [];
@@ -155,6 +175,7 @@ function planCallSheetPlayTransfer(entries, { fallbackCategoryId = "", numberSou
       else legacy.push(item);
     }
     if (wristbandCategory) {
+      item.wristbandCategory = wristbandCategory;
       if (visibleIds.has(wristbandCategory)) item.targets.add(wristbandCategory);
       return;
     }
@@ -216,6 +237,8 @@ function planCallSheetPlayTransfer(entries, { fallbackCategoryId = "", numberSou
   const routedPlays = plays.filter(({ targets }) => targets.size > 0).length;
   return {
     entries, categories, numberUpdates, unmatched, usesFallback, excluded, deferred,
+    method: autoPopulate ? "Auto-Populate" : numberSource === "board" ? "Game Plan" :
+      ["live", "saved"].includes(numberSource) ? "Wristband" : method,
     routedPlays, repeats: eligible.length - plays.length,
     addedPlays: added.size, addedEntries, alreadyPresent: routedPlays - added.size,
     totalEntries: categories.reduce((sum, category) => sum + category.routed.length, 0),
@@ -337,8 +360,12 @@ function applyCallSheetPlayTransfer(plan, { replace = false } = {}) {
       _csClearCategoryPlays(id);
       replaced.add(id);
     }
-    (replace ? routed : additions).forEach(({ play, wristbandNumber, placementHash }) => {
-      _gpAppendCallSheetPlay(play, id, wristbandNumber, placementHash);
+    (replace ? routed : additions).forEach((item) => {
+      const { play, wristbandNumber, placementHash } = item;
+      const reason = item.explicitTargets.has(id) ? " · Game Plan target" :
+        plan.usesFallback && plan.unmatched.includes(item) ? " · Selected fallback" :
+          item.wristbandCategory === id ? " · Linked wristband" : "";
+      _gpAppendCallSheetPlay(play, id, wristbandNumber, placementHash, plan.method + reason);
       changed = true;
     });
   });

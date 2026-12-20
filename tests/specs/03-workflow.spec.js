@@ -19,7 +19,6 @@ const { test, expect } = require("@playwright/test");
 const { login, goToTab, dismissFirstUse } = require("./helpers");
 
 async function openDashboardSchedule(page) {
-  await page.locator("#utilitiesMenuBtn").click();
   await page.getByTestId("tab-dashboard").click();
   const schedule = page.locator("#dashScheduleSection");
   await expect(schedule).toBeVisible();

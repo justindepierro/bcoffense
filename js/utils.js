@@ -3354,36 +3354,24 @@ function getBestDefensiveLook(play) {
  * @param {number} [limit]    – Max suggestions to return (default 20)
  * @returns {Array<{ play: Object, score: number, reasons: string[], warnings: string[] }>}
  */
-function getSmartSuggestions(categoryId, limit = 20) {
-  const category = [
-    ...(typeof CALLSHEET_FRONT !== "undefined" ? CALLSHEET_FRONT : []),
-    ...(typeof CALLSHEET_BACK !== "undefined" ? CALLSHEET_BACK : []),
-  ].find((c) => c.id === categoryId);
+function getSmartSuggestions(categoryId, limit = 20, libraryOnly = false) {
+  const category = getCallSheetTransferCategories().find((cat) => cat.id === categoryId);
   if (!category) return [];
-
   const intel = getTendenciesForCategory(categoryId);
-
-  // Score every play in the playbook
-  const scored = (typeof plays !== "undefined" ? plays : []).map((play) => {
-    const { score, reasons, warnings } = scorePlayForSituation(
-      play,
-      category,
-      intel,
-    );
-    return { play, score, reasons, warnings };
-  });
-
-  // Sort by score descending, then by play name
-  scored.sort(
-    (a, b) =>
-      b.score - a.score || (a.play.play || "").localeCompare(b.play.play || ""),
-  );
-
-  // Return top N with score > 0 (or all if none match)
-  const filtered = scored.filter((s) => s.score > 0);
-  return filtered.length > 0
-    ? filtered.slice(0, limit)
-    : scored.slice(0, limit);
+  let candidates;
+  if (libraryOnly) {
+    const board = _gpLoadBoards()[_gpActiveOpponentKey()];
+    const onBoard = board && getGamePlanBoardMembership(board);
+    candidates = plays.filter((play) => !onBoard?.(play));
+  } else {
+    candidates = _csDraftedSource().calls;
+  }
+  const playerTargets = category.playerSpecific ? buildPlayerCategoryAutoFillTargets(candidates) : [];
+  return candidates
+    .filter((play, index) => findMatchingCategories(play).includes(categoryId) || playerTargets[index]?.has(categoryId))
+    .map((play) => ({ play, ...scorePlayForSituation(play, category, intel) }))
+    .sort((a, b) => b.score - a.score || String(a.play.play || "").localeCompare(String(b.play.play || "")))
+    .slice(0, limit);
 }
 
 // ============ Smart Print Title ============

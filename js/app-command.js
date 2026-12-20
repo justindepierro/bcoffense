@@ -492,7 +492,7 @@ async function _commandAddPlayToCallSheet(play) {
 
   const snapshot = _csPrepareTransfer();
   if (!snapshot) return;
-  const plan = planCallSheetPlayTransfer([{ play }]);
+  const plan = planCallSheetPlayTransfer([{ play }], { method: "Command palette" });
   const confirmed = await showConfirm(renderCallSheetPlayTransferPreview(plan), {
     title: "Send to Call Sheet", confirmText: plan.addedEntries ? "Place Plays" : "Close",
   });

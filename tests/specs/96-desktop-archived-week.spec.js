@@ -37,8 +37,7 @@ const button = (page, name) => dashboard(page).getByRole("button", { name, exact
 const metric = (page, label) => dashboard(page).locator(".dash-command-metrics").getByRole("button", { name: label });
 
 async function openDashboard(page) {
-  await page.getByRole("button", { name: "More tools", exact: true }).press("Enter");
-  await page.getByRole("menuitem", { name: "Dashboard", exact: true }).press("Enter");
+  await page.getByRole("tab", { name: "Dashboard", exact: true }).press("Enter");
   await expect(dashboard(page)).toHaveClass(/\bactive\b/);
 }
 

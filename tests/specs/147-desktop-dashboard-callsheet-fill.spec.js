@@ -42,10 +42,16 @@ test.beforeEach(async ({ page }, testInfo) => {
     tendenciesOpponents = opponents;
     storageManager.set(STORAGE_KEYS.DEFENSIVE_TENDENCIES, opponents, { skipCloudAutoPush: true });
     storageManager.set(STORAGE_KEYS.GAME_PLAN_TAGS, {
-      "Fill Owls": plays.slice(0, 4).map((play) => play.id),
+      "Fill Owls": [plays[4].id],
       "Fill Wolves": [plays[4].id],
     }, { skipCloudAutoPush: true });
     setGameWeek(0, "Fill week");
+    const board = _gpCreateEmptyBoard();
+    board.assignments.Run = plays.slice(0, 4);
+    board.assignments.Pass = [plays[1]];
+    board.hiddenBoxes = ["Run"];
+    board.assignments[GP_HOLDING_ID] = [plays[4]];
+    _gpSaveBoards({ "Fill Owls": board });
     callSheet[target] = { left: [copyPlayForCallSheet(plays[0])], right: [] };
     callSheet[other] = { left: [copyPlayForCallSheet(plays[3])], right: [] };
     csTargets[target] = 4;
@@ -167,4 +173,33 @@ test("Dashboard Fill distinguishes an approved variant and focuses Cleanup when 
   await expect(page.getByRole("heading", { name: "Call Sheet Cleanup", exact: true })).toBeFocused();
   expect(await page.evaluate((id) => callSheet[id].right.map(({ id, personnelVariantId }) => [id, personnelVariantId || "base"]), categoryId))
     .toEqual([["fill-right", "fill-heavy"], ["fill-right", "base"]]);
+});
+
+test("Why is this here separates placement records from current editor matches", async ({ page }) => {
+  await fill(page).click();
+  await button(page, "Add Selected").click();
+  await expect(picker(page)).toBeHidden();
+  await page.reload();
+  await dismissFirstUse(page);
+  await goToTab(page, "callsheet");
+  const row = (text) => page.locator('#callSheetGrid .callsheet-play[data-category="2nd-medium"]').filter({ hasText: text });
+  const explanation = page.locator(".cs-placement-info");
+  const show = async (text) => {
+    await row(text).locator('[data-action="openCallSheetCellMenu"]').click();
+    await explanation.getByText("Why is this here?").click();
+  };
+  await show("Existing Counter");
+  await expect(explanation).toContainText("Original placement was not recorded");
+  await page.keyboard.press("Escape");
+  await page.evaluate(() => {
+    plays.find((play) => play.id === "fill-left").preferredDown = "3";
+    invalidatePlaybookRuntimeIndex();
+  });
+  const before = await page.evaluate(() => JSON.stringify(callSheet));
+  await show("Boundary Sweep");
+  await expect(explanation).toContainText("Dashboard · Drafted call");
+  await expect(explanation).toContainText("Matched at placement · Down 2 + Medium");
+  await expect(explanation).toContainText("Down 2 + Medium · No match");
+  await expect(explanation).toContainText("Down · 3");
+  expect(await page.evaluate(() => JSON.stringify(callSheet))).toBe(before);
 });

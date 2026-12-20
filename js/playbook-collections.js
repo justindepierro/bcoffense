@@ -336,7 +336,7 @@ async function sendCollectionToCallSheet(index) {
   const sheetTransfer = _csPrepareTransfer();
   if (!sheetTransfer) return;
   const transfer = _pbCollectionTransferSnapshot(matchedPlays, index, coll);
-  const plan = planCallSheetPlayTransfer(matchedPlays.map((play) => ({ play })));
+  const plan = planCallSheetPlayTransfer(matchedPlays.map((play) => ({ play })), { method: "Playbook collection" });
   const ok = await showConfirm(
     `Auto-place ${matchedPlays.length} plays from "${escapeHtml(coll.name)}" onto the call sheet based on their preferred fields?\n\nExisting Call Sheet rows stay in place.` + renderCallSheetPlayTransferPreview(plan),
     { title: "Send to Call Sheet", icon: "📊", confirmText: "Place Plays" },

@@ -432,6 +432,7 @@ async function sendScriptToCallSheet(trigger = document.activeElement) {
   const sourceState = JSON.stringify([script, getScriptRowIndices(), source.plays]);
   const plan = planCallSheetPlayTransfer(
     source.plays.map((play) => ({ play: _scriptBoardHandoffPlay(play) })),
+    { method: "Practice Script" },
   );
   const filledCatIds = plan.categories.map(({ id }) => id);
 

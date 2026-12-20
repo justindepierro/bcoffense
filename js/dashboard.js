@@ -278,12 +278,12 @@ async function dashFillCategoryFromGamePlan(categoryId) {
   const dn =
     typeof getCategoryDisplayName === "function" ? getCategoryDisplayName(cat) : cat.name;
 
-  const gpPlays = _dashGetGamePlanPlaysForOpponent(gw.opponentName);
-  if (gpPlays.length === 0) {
-    showToast(`No Game Plan plays tagged for ${gw.opponentName}.`, { type: "warning" });
+  const draft = _dashDraftedTargets(gw.opponentName);
+  if (!draft.count) {
+    showToast(`No Game Plan plays drafted for ${gw.opponentName}.`, { type: "warning" });
     return;
   }
-  const matches = _dashPlaysMatchingCategory(categoryId, gpPlays);
+  const matches = draft.targets.get(categoryId) || [];
   if (matches.length === 0) {
     showToast(`No Game Plan plays match "${dn}" yet.`, { type: "warning", duration: 3500 });
     return;
@@ -292,9 +292,7 @@ async function dashFillCategoryFromGamePlan(categoryId) {
 
   // Identify which are already in this category to pre-disable
   const cur = callSheet[categoryId] || { left: [], right: [] };
-  const already = new Set(
-    [...(cur.left || []), ...(cur.right || [])].map(_gpAssignmentIdentity),
-  );
+  const already = [...(cur.left || []), ...(cur.right || [])].filter((row) => row && !row._blank && !row._divider);
 
   const findOpener = () => document.querySelector(
     `#dashCleanupSection [data-action="dashFillCategoryFromGamePlan"][data-arg="${CSS.escape(categoryId)}"]`,
@@ -310,15 +308,15 @@ async function dashFillCategoryFromGamePlan(categoryId) {
   overlay.className = "custom-modal-overlay visible";
   overlay.id = "dashFillPickerOverlay";
   const rows = matches
-    .map((p, i) => {
-      const isDup = already.has(_gpAssignmentIdentity(p));
+    .map(({ play: p, explicit }, i) => {
+      const isDup = already.some((row) => gamePlanTransferCallsMatch(row, p));
       const call =
         typeof getFullCall === "function"
-          ? getFullCall(p)
+          ? getFullCall(getCallSheetEffectivePlay(p))
           : escapeHtml(p.play || p.formation || "");
       return `<label class="dash-fill-row" style="display:flex;gap:var(--space-sm);padding:6px 8px;border-bottom:1px solid var(--color-border-light);${isDup ? "opacity:0.5;" : ""}">
         <input type="checkbox" class="dash-fill-check" data-idx="${i}" ${isDup ? "disabled" : "checked"} />
-        <span style="flex:1;font-family:var(--font-mono);font-size:var(--font-size-sm);">${call}</span>
+        <span style="flex:1;font-family:var(--font-mono);font-size:var(--font-size-sm);">${call}${explicit ? " · Game Plan target" : ""}</span>
         ${isDup ? `<span style="color:var(--color-text-muted);font-size:var(--font-size-xs);">already added</span>` : ""}
       </label>`;
     })
@@ -394,7 +392,7 @@ async function dashFillCategoryFromGamePlan(categoryId) {
     if (!_csTransferIsCurrent(target) || getSelectedGameWeekArchive() ||
         currentWeek.opponentId !== gw.opponentId || currentWeek.opponentName !== gw.opponentName ||
         currentWeek.weekLabel !== gw.weekLabel ||
-        JSON.stringify(_dashPlaysMatchingCategory(categoryId, _dashGetGamePlanPlaysForOpponent(gw.opponentName))) !== source) {
+        JSON.stringify(_dashDraftedTargets(gw.opponentName).targets.get(categoryId) || []) !== source) {
       close();
       _csTransferChanged();
       return;
@@ -402,8 +400,8 @@ async function dashFillCategoryFromGamePlan(categoryId) {
 
     let added = 0;
     checked.forEach((el) => {
-      const play = matches[Number(el.dataset.idx)];
-      if (play && _gpPushPlayIntoCategory(play, categoryId)) added += 1;
+      const item = matches[Number(el.dataset.idx)];
+      if (item && _gpPushPlayIntoCategory(item.play, categoryId, null, item.explicit ? "Dashboard · Game Plan target" : "Dashboard · Drafted call")) added += 1;
     });
     if (!added) {
       close();

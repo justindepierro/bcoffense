@@ -4,8 +4,7 @@ const { login, dismissFirstUse } = require("./helpers");
 test.use({ serviceWorkers: "block", viewport: { width: 1440, height: 900 } });
 
 async function openDashboard(page) {
-  await page.getByRole("button", { name: "More tools", exact: true }).click();
-  await page.getByRole("menuitem", { name: "Dashboard", exact: true }).click();
+  await page.getByRole("tab", { name: "Dashboard", exact: true }).click();
   await expect(page.locator("#dashboard")).toHaveClass(/\bactive\b/);
   await expect(page.locator(".dash-week-actions")).toBeVisible();
 }

@@ -1863,50 +1863,17 @@ function scorePlayForSituation(play, category, intel) {
   const reasons = [];
   const warnings = [];
 
-  // 1. Preferred down match
-  if (category.down && play.preferredDown) {
-    const downs = play.preferredDown
-      .toString()
-      .split(/[,\/]/)
-      .map((s) => s.trim());
-    if (downs.includes(category.down)) {
-      score += 30;
-      reasons.push(
-        `Preferred for ${category.down}${category.down === "1" ? "st" : category.down === "2" ? "nd" : category.down === "3" ? "rd" : "th"} down`,
-      );
-    }
-  }
-
-  // 2. Preferred distance match
-  if (category.distance && play.preferredDistance) {
-    const dist = play.preferredDistance.toLowerCase().trim();
-    const catDist = category.distance.toLowerCase().trim();
-    if (dist === catDist) {
-      score += 20;
-      reasons.push(`Preferred for ${catDist} distance`);
-    }
-  }
-
-  // 3. Preferred situation match
-  if (category.situation && play.preferredSituation) {
-    const sits = play.preferredSituation
-      .split(/[,\/]/)
-      .map((s) => s.trim().toLowerCase());
-    if (sits.includes(category.situation.toLowerCase())) {
-      score += 25;
-      reasons.push(`Preferred for ${category.situation}`);
-    }
-  }
-
-  // 4. Preferred field position match
-  if (category.position && play.preferredFieldPosition) {
-    const positions = play.preferredFieldPosition
-      .split(/[,\/]/)
-      .map((s) => s.trim().toLowerCase());
-    const catPos = category.position.toLowerCase();
-    if (positions.includes(catPos)) {
-      score += 15;
-      reasons.push(`Preferred for ${category.position}`);
+  // Eligibility is checked before ranking. Use the same aliases and
+  // multi-value fields as the editor for each scoring component.
+  for (const [field, value, points, reason] of [
+    ["preferredDown", category.down, 30, `Down ${category.down}`],
+    ["preferredDistance", category.distance, 20, category.distance],
+    ["preferredSituation", category.situation, 25, category.situation],
+    ["preferredFieldPosition", category.position, 15, category.position],
+  ]) {
+    if (value && playPreferenceMatches(play, field, [value])) {
+      score += points;
+      reasons.push(reason);
     }
   }
 

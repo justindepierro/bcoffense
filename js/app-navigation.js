@@ -17,7 +17,6 @@ const TAB_INDEX_MAP = {
 // Supporting utilities surfaced through the Utilities menu rather than as
 // equal-weight primary tabs (roadmap immediate fix #7).
 const UTILITY_TABS = new Set([
-  "dashboard",
   "installation",
   "identity",
   "offensebuilder",

@@ -55,7 +55,6 @@ test.describe("Opponent Scout (#11 #12 #13 #100)", () => {
     const scoutTab = page.getByTestId("tab-tendencies");
     const gameWeekOpponent = page.locator("#gwBarOpponent");
     const openDashboard = async () => {
-      await page.locator("#utilitiesMenuBtn").click();
       await page.getByTestId("tab-dashboard").click();
       await expect(opponent).toBeVisible();
     };

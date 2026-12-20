@@ -572,7 +572,7 @@ async function autoRouteGameplanDrawerPlays() {
   const boards = readBoards();
   const state = (source) => JSON.stringify([_gpDrawerState.scope, _gpActiveOpponentKey(), source, window._gpDrawerVisiblePlays]);
   const before = state(boards);
-  const plan = planCallSheetPlayTransfer(_gpDrawerTransferEntries(visible, boards));
+  const plan = planCallSheetPlayTransfer(_gpDrawerTransferEntries(visible, boards), { method: "Game Plan drawer" });
   const ok = await showConfirm(
     `<p>Review the ${visible.length} shown Game Plan play${visible.length === 1 ? "" : "s"}. Existing calls stay in place.</p>` +
       renderCallSheetPlayTransferPreview(plan),
@@ -755,6 +755,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
       const playToInsert = Object.assign({}, play);
       delete playToInsert._sourceIdx;
+      _csRecordPlacement(playToInsert, targetCat, "Manual drop from Game Plan");
       if (typeof getWristbandNumberForPlay === "function") {
         playToInsert.wristbandNumber = getWristbandNumberForPlay(playToInsert);
       }
