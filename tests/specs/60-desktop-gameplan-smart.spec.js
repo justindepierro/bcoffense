@@ -582,3 +582,19 @@ test("Smart Builder checks target rules, hidden boxes and passing-only plans bef
   expect(result.hidden).toEqual([]);
   expect(result.limited.every((type) => type === "Pass")).toBe(true);
 });
+
+test("Smart Builder blocks a changed film sample before a board write", async ({ page }) => {
+  await page.getByRole("button", { name: "Build Plan", exact: true }).click();
+  const builder = page.getByRole("dialog", { name: "Smart Game Plan Builder" });
+  await expect(builder).toContainText("Audit Owls · All situations · 2 of 2 snaps");
+  await expect(builder).toContainText("50% blitz · 1/2 marked");
+  const before = await page.evaluate(() => {
+    const opponents = storageManager.get(STORAGE_KEYS.DEFENSIVE_TENDENCIES, []);
+    opponents[0].plays[0].game = "New source";
+    storageManager.set(STORAGE_KEYS.DEFENSIVE_TENDENCIES, opponents);
+    return _gpLoadBoards();
+  });
+  await builder.locator('[data-action="addSmartGamePlanTopPicks"]').click();
+  await expect(page.locator(".toast.show")).toContainText("Scout report changed");
+  expect(await page.evaluate(() => _gpLoadBoards())).toEqual(before);
+});

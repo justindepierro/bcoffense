@@ -135,3 +135,36 @@ test("Game Plan Bucket Info describes the chosen bucket and returns focus to bot
   await expect(dialog).toBeHidden();
   await expect(opener).toBeFocused();
 });
+
+test("Suggestion review shows the exact sample and rejects changed film even when the call stays eligible", async ({ page }) => {
+  await goToTab(page, "callsheet");
+  await page.evaluate(() => {
+    const call = { id: "sample", play: "Test call", type: "Run", preferredDown: "3", preferredDistance: "Medium" };
+    plays = [call];
+    invalidatePlaybookRuntimeIndex();
+    storageManager.set(STORAGE_KEYS.DEFENSIVE_TENDENCIES, [{ id: "owl", name: "Owls", plays: [
+      { down: "3", distance: "6", defCoverage: "Cover 3", game: "North" },
+      { down: "3", distance: "7", defCoverage: "Cover 1", game: "South" },
+    ] }]);
+    setGameWeek(0);
+    const board = _gpCreateEmptyBoard();
+    board.assignments.Run.push(call);
+    _gpSaveBoards({ Owls: board });
+    callSheet["3rd-medium"] = { left: [], right: [] };
+    openSmartSuggestionsModal("3rd-medium");
+  });
+  const intel = page.locator(".cs-suggest-intel");
+  await expect(intel).toContainText("Owls · Down 3 · 4–6 yards · 1 of 2 snaps · North");
+  await expect(intel).not.toContainText("South");
+  await page.evaluate(() => {
+    const reports = storageManager.get(STORAGE_KEYS.DEFENSIVE_TENDENCIES, []);
+    reports[0].plays = [];
+    storageManager.set(STORAGE_KEYS.DEFENSIVE_TENDENCIES, reports);
+  });
+  await page.locator('#csSuggestOverlay [data-hash="left"]').click();
+  await expect(page.locator(".toast.show")).toContainText("Suggestions changed");
+  expect(await page.evaluate(() => callSheet["3rd-medium"].left)).toEqual([]);
+  await page.evaluate(() => openSmartSuggestionsModal("3rd-medium"));
+  await expect(intel).toContainText("No charted snaps");
+  await expect(intel).toContainText("Ranked by editor fields only");
+});

@@ -1,6 +1,16 @@
 # How BCOffense labels a play
 
-Updated for v2236. Use this guide when a call looks assigned somewhere unexpected.
+Updated for v2237. Use this guide when a call looks assigned somewhere unexpected.
+
+## Trace a Scout recommendation
+
+**Opponent Scout** shows the selected report across all situations. Each recommendation lists the front, coverage or blitz that matched the practice fields and how often it appeared. An explicit transfer can go to a different weekly plan. Check both names before confirming. The Playbook Scout filter follows the report you inspected while the selected report and active week remain unchanged.
+
+**Game Plan → Build Plan** ranks calls using the active week’s saved film across all situations. The board badge and suggested Script periods use that opponent too. An absent report cannot borrow the first opponent or the last report browsed. A changed film sample invalidates an open review.
+
+**Call Sheet → Smart Suggestions** shows the actual situation, matching snaps, total snaps and game labels. A second-down or third-down medium sample covers 4–6 yards. Long begins at 7. Editor rules control eligibility. Common opposing looks can reduce priority through Dead Vs. A missing sample leaves only the editor score. New Scout transfers to Game Plan and Smart Suggestions placements on the sheet retain the sample description in placement history.
+
+Blitz rates use only snaps with a marked blitz field. **None** counts as a marked snap without pressure. A blank stays unknown. Look counts such as Cover 3 use the entire matching sample. Cover 3, Cov 3 and C3 match the same practice preference. Related defensive families alone do not establish a match.
 
 ## Check a call on the sheet
 

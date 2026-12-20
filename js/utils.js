@@ -2990,7 +2990,7 @@ function ensureOpponentIds(opponents) {
   return changed;
 }
 
-function resolveGameWeekOpponent(opponents, gameWeek = getGameWeek()) {
+function resolveGameWeekOpponent(opponents, gameWeek = getGameWeek(), { strict = false } = {}) {
   const source = Array.isArray(opponents) ? opponents : [];
 
   // Prefer stable ID-based lookup first (#33)
@@ -2998,6 +2998,7 @@ function resolveGameWeekOpponent(opponents, gameWeek = getGameWeek()) {
   if (gwId) {
     const idIndex = source.findIndex((o) => o && o.id === gwId);
     if (idIndex >= 0) return { opponent: source[idIndex], index: idIndex };
+    if (strict) return { opponent: null, index: null };
   }
 
   // Fall back to name-based lookup
@@ -3009,9 +3010,11 @@ function resolveGameWeekOpponent(opponents, gameWeek = getGameWeek()) {
       (opponent) =>
         String(opponent?.name || "").trim().toLowerCase() === normalizedName,
     );
-    if (nameIndex >= 0) {
-      return { opponent: source[nameIndex], index: nameIndex };
+    if (strict && (nameIndex < 0 || source.some((opp, index) =>
+      index !== nameIndex && String(opp?.name || "").trim().toLowerCase() === normalizedName))) {
+      return { opponent: null, index: null };
     }
+    if (nameIndex >= 0) return { opponent: source[nameIndex], index: nameIndex };
   }
 
   const index = Number.isInteger(gameWeek?.opponentIndex)
@@ -3086,7 +3089,8 @@ function updateGameWeekBar() {
 function getActiveOpponent() {
   const gw = getGameWeek();
   const opponents = storageManager.get(STORAGE_KEYS.DEFENSIVE_TENDENCIES, []);
-  return resolveGameWeekOpponent(opponents, gw).opponent;
+  // A missing report must not borrow the film at a stale list position.
+  return resolveGameWeekOpponent(opponents, gw, { strict: true }).opponent;
 }
 
 /**
@@ -3232,7 +3236,7 @@ const SITUATION_TO_TENDENCIES = {
   "2nd-long": { down: ["2"], distRange: [7, 99] },
   "3rd-short-1-3": { down: ["3"], distRange: [1, 3] },
   "3rd-short-2down": { down: ["3"], distRange: [1, 3] },
-  "3rd-medium": { down: ["3"], distRange: [4, 7] },
+  "3rd-medium": { down: ["3"], distRange: [4, 6] },
   "3rd-long": { down: ["3"], distRange: [7, 99] },
   "4th-down": { down: ["4"] },
 
@@ -3267,21 +3271,6 @@ const SITUATION_TO_TENDENCIES = {
   rpos: {},
   movement: {},
 };
-
-/**
- * Query tendencies data for a specific context.
- * @param {Object} opponent   – Opponent object with .plays array
- * @param {Object} filters    – { down: ["3"], distRange: [7,99], situation: ["Red Zone"], etc. }
- * @returns {{ plays: Array, topFront: {term,count,pct}[], topCoverage: {term,count,pct}[], topBlitz: {term,count,pct}[], blitzRate: number, summary: string }}
- */
-
-
-/**
- * Get tendencies intel for a specific call sheet category.
- * @param {string} categoryId – e.g. "3rd-long", "rz-10"
- * @returns {Object|null} queryTendencies result or null if no opponent
- */
-
 
 /**
  * Get the best defensive look for a play context (used by Script auto-fill).

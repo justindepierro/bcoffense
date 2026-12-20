@@ -501,10 +501,6 @@ function _gpSmartTextHas(play, fields, needles) {
   return needles.some((needle) => haystack.includes(String(needle).toLowerCase()));
 }
 
-function _gpSmartNorm(value) {
-  return String(value || "").trim().toLowerCase();
-}
-
 function _gpSmartPlayLabel(play) {
   return [play?.type, play?.personnel, play?.formation, play?.play || play?.basePlay]
     .filter(Boolean)
@@ -523,35 +519,18 @@ function _gpSmartBuildTendencyContext(opponentName) {
   return {
     opponentName: opponent.name || opponentName || "",
     snapCount,
-    summary: intel.summary || "",
+    sample: scoutSampleLabel(intel),
     topFront: (intel.topFront || []).slice(0, 3),
     topCoverage: (intel.topCoverage || []).slice(0, 3),
     topBlitz: (intel.topBlitz || []).slice(0, 3),
-    blitzRate: intel.blitzRate || 0,
+    blitzRate: intel.blitzRate,
+    blitzCount: intel.blitzCount,
+    blitzSample: intel.blitzSample,
   };
 }
 
-function _gpSmartDefenseItemFamily(item, category) {
-  if (item?.family?.family) return item.family.family;
-  if (typeof item?.family === "string") return item.family;
-  if (typeof normalizeDefense !== "function") return "";
-  return normalizeDefense(item?.term || item, category)?.family || "";
-}
-
 function _gpSmartMatchesDefenseTerm(value, items, category) {
-  const actual = _gpSmartNorm(value);
-  if (!actual || !Array.isArray(items) || items.length === 0) return null;
-  const actualFamily = typeof normalizeDefense === "function"
-    ? normalizeDefense(value, category)?.family || ""
-    : "";
-  return items.find((item) => {
-    const term = _gpSmartNorm(item?.term || item);
-    if (!term) return false;
-    if (actual === term) return true;
-    if (actual.length >= 3 && term.length >= 3 && (actual.includes(term) || term.includes(actual))) return true;
-    const itemFamily = _gpSmartDefenseItemFamily(item, category);
-    return actualFamily && itemFamily && actualFamily === itemFamily;
-  }) || null;
+  return items.find((item) => scoutMatchesTerm(value, item.term, category)) || null;
 }
 
 function _gpSmartTendencyBoost(play, ctx) {
@@ -565,25 +544,25 @@ function _gpSmartTendencyBoost(play, ctx) {
   };
 
   const front = _gpSmartMatchesDefenseTerm(play?.practiceFront, tendency.topFront, "front");
-  if (front) add(16, `vs ${front.term || front} front`);
+  if (front) add(16, `vs ${front.term} front (${front.count}/${tendency.snapCount})`);
 
   const coverage = _gpSmartMatchesDefenseTerm(play?.practiceCoverage, tendency.topCoverage, "coverage");
-  if (coverage) add(18, `matches ${coverage.term || coverage}`);
+  if (coverage) add(18, `matches ${coverage.term} (${coverage.count}/${tendency.snapCount})`);
 
   if (tendency.blitzRate >= 35) {
     const isAnswerType = ["Screen", "Quick", "RPO", "Movement"].includes(canonicalPlayType(play?.type));
-    const tagsPressure = _gpSmartTextHas(play, ["notes", "deadVs", "practiceBlitz", "play", "basePlay"], [
+    const tagsPressure = _gpSmartTextHas(play, ["notes", "practiceBlitz", "play", "basePlay"], [
       "pressure",
       "blitz",
       "zero",
       "hot",
       "sight",
     ]);
-    if (isAnswerType || tagsPressure) add(16, `${tendency.blitzRate}% blitz answer`);
+    if (isAnswerType || tagsPressure) add(16, `${tendency.blitzRate}% blitz · ${tendency.blitzCount}/${tendency.blitzSample} marked`);
   }
 
   const blitz = _gpSmartMatchesDefenseTerm(play?.practiceBlitz, tendency.topBlitz, "blitz");
-  if (blitz) add(14, `preps ${blitz.term || blitz}`);
+  if (blitz) add(14, `preps ${blitz.term} (${blitz.count}/${tendency.snapCount})`);
 
   if (typeof checkDeadVs === "function" && (tendency.topCoverage[0]?.term || tendency.topFront[0]?.term)) {
     const dead = checkDeadVs(play, tendency.topCoverage[0]?.term || "", tendency.topFront[0]?.term || "");
@@ -1006,21 +985,23 @@ function _gpRenderSmartTendencySummary(tendency) {
   if (!tendency) {
     return `
       <div class="gp-smart-builder-tendency is-empty">
-        <span class="gp-smart-builder-tendency-label">No opponent tendency data connected yet.</span>
+        <span class="gp-smart-builder-tendency-label">${escapeHtml(getGameWeek().opponentName || "No active opponent")} · No charted report available. Rankings use play information only.</span>
       </div>`;
   }
   const chips = [];
   if (tendency.topFront[0]) chips.push(`<span class="gp-smart-builder-tendency-chip">${escapeHtml(tendency.topFront[0].term)} front · ${tendency.topFront[0].pct}%</span>`);
   if (tendency.topCoverage[0]) chips.push(`<span class="gp-smart-builder-tendency-chip">${escapeHtml(tendency.topCoverage[0].term)} · ${tendency.topCoverage[0].pct}%</span>`);
   if (tendency.topBlitz[0]) chips.push(`<span class="gp-smart-builder-tendency-chip">${escapeHtml(tendency.topBlitz[0].term)} · ${tendency.topBlitz[0].pct}%</span>`);
-  if (tendency.blitzRate > 0) chips.push(`<span class="gp-smart-builder-tendency-chip">${tendency.blitzRate}% blitz</span>`);
+  chips.push(`<span class="gp-smart-builder-tendency-chip">${tendency.blitzSample
+    ? `${tendency.blitzRate}% blitz · ${tendency.blitzCount}/${tendency.blitzSample} marked`
+    : "Blitz uncharted"}</span>`);
   return `
     <div class="gp-smart-builder-tendency">
-      <span class="gp-smart-builder-tendency-label">Tendency boost: ${escapeHtml(tendency.opponentName || "Opponent")}</span>
+      <span class="gp-smart-builder-tendency-label">${escapeHtml(tendency.sample)}</span>
       <div class="gp-smart-builder-tendency-items">
-        ${chips.join("") || `<span class="gp-smart-builder-tendency-chip">${escapeHtml(tendency.summary || `${tendency.snapCount} charted snaps`)}</span>`}
+        ${chips.join("")}
       </div>
-      <span class="gp-smart-builder-tendency-note">${tendency.snapCount} charted snap${tendency.snapCount === 1 ? "" : "s"} factored into the rankings.</span>
+      <span class="gp-smart-builder-tendency-note">All situations inform rankings. Editor rules still control bucket eligibility.</span>
     </div>`;
 }
 
@@ -1110,6 +1091,7 @@ function openSmartGamePlanBuilder() {
   const overlay = document.createElement("div");
   overlay.className = "custom-modal-overlay gp-modal-layer gp-smart-builder-overlay";
   overlay.id = "gpSmartBuilderOverlay";
+  overlay.scoutKey = scoutReviewKey();
   overlay.innerHTML = `
     <div class="custom-modal custom-modal-wide gp-legacy-modal gp-smart-builder-modal" role="dialog" aria-modal="true" aria-labelledby="gpSmartBuilderTitle">
       <div class="custom-modal-header">
@@ -1170,6 +1152,14 @@ function closeSmartGamePlanBuilder(options = {}) {
   else setTimeout(() => overlay.remove(), 180);
 }
 
+function _gpScoutReviewChanged() {
+  const overlay = document.getElementById("gpSmartBuilderOverlay");
+  if (!overlay || overlay.scoutKey === scoutReviewKey()) return false;
+  closeSmartGamePlanBuilder();
+  showToast("The opponent or Scout report changed. Reopen Smart Builder to review.", { type: "warning" });
+  return true;
+}
+
 function _gpEnsureSmartRecommendationBoxInBoard(board, group) {
   if (!board || !group?.targetId) return;
   if (!board.assignments || typeof board.assignments !== "object") board.assignments = {};
@@ -1199,6 +1189,7 @@ function _gpAddSmartRecommendations(group, sigs) {
 }
 
 function addSmartGamePlanRecommendationGroup(groupId) {
+  if (_gpScoutReviewChanged()) return;
   const recs = _gpBuildSmartPlanRecommendations();
   const group = recs.groups.find((item) => item.id === groupId);
   if (!group || group.candidates.length === 0) {
@@ -1209,6 +1200,7 @@ function addSmartGamePlanRecommendationGroup(groupId) {
 }
 
 function addSmartGamePlanRecommendation(arg) {
+  if (_gpScoutReviewChanged()) return;
   const data = safeJSONParse(arg, null);
   if (!data?.groupId || !data?.sig) return;
   const recs = _gpBuildSmartPlanRecommendations();
@@ -1221,6 +1213,7 @@ function addSmartGamePlanRecommendation(arg) {
 }
 
 function addSmartGamePlanBalanceComplement(arg) {
+  if (_gpScoutReviewChanged()) return;
   const data = safeJSONParse(arg, null);
   if (!data?.sig) return;
   const recs = _gpBuildSmartPlanRecommendations();
@@ -1234,6 +1227,7 @@ function addSmartGamePlanBalanceComplement(arg) {
 }
 
 function addSmartGamePlanTopPicks() {
+  if (_gpScoutReviewChanged()) return;
   const entries = _gpSmartCollectPushItems();
   if (entries.length === 0) {
     showToast("No smart recommendations available yet.", { type: "warning" });
@@ -1278,12 +1272,13 @@ function addSmartGamePlanTopPicks() {
 
 function _gpSmartTransferSource(entries = _gpSmartCollectPushItems()) {
   return JSON.stringify([
-    blockedArtifactReviewAuthGeneration, _gpActiveOpponentKey(), _gpEnsureBoard(),
+    blockedArtifactReviewAuthGeneration, _gpActiveOpponentKey(), scoutReviewKey(), _gpEnsureBoard(),
     entries.map(({ group, play }) => [group?.targetId, group?.label, play]),
   ]);
 }
 
 async function pushSmartGamePlanRecommendationsToCallSheet() {
+  if (_gpScoutReviewChanged()) return;
   const entries = _gpSmartCollectPushItems();
   if (!entries.length) {
     showToast("No smart recommendations available yet.", { type: "warning" });
@@ -1308,6 +1303,7 @@ async function pushSmartGamePlanRecommendationsToCallSheet() {
 }
 
 async function pushSmartGamePlanRecommendationsToScript() {
+  if (_gpScoutReviewChanged()) return;
   if (_storageArtifactHeldForReview("script", true)) return;
   const entries = _gpSmartCollectPushItems();
   if (!entries.length) {
@@ -1358,6 +1354,7 @@ async function pushSmartGamePlanRecommendationsToScript() {
 }
 
 async function pushSmartGamePlanRecommendationsToWristband() {
+  if (_gpScoutReviewChanged()) return;
   if (_storageArtifactHeldForReview("wristband", true)) return;
   if (wristbandCards.length >= MAX_CARDS) {
     showToast(`Maximum ${MAX_CARDS} wristband cards reached. Remove one first.`, { type: "error" });

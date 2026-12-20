@@ -185,47 +185,53 @@ let tdShowScoutOverview = true;
 
 // Playbook plays that match the current opponent's top tendencies (#79-82)
 let _tdScoutRecs = [];
-let _tdScoutRecTerms = { front: "", coverage: "", blitz: "" };
+let _tdScoutReviewKey = "";
 
-// Find plays from plays[] that match the opponent's dominant front/coverage/blitz.
-function _computeScoutRecs(intel, totalPlays) {
-  if (!Array.isArray(plays) || plays.length === 0) return [];
-  if (!totalPlays) return [];
+// Ratings use the charted term, never an arbitrary substring of a label.
+// Treat common numbered coverage abbreviations as the same look.
+function scoutMatchesTerm(raw, term, category) {
+  const normalize = (value) => {
+    const key = String(value || "").toLowerCase().trim().replace(/\s+/g, " ");
+    return category === "coverage" ? key.replace(/^(?:cover|cov|c)\s*(\d+)\b/, "cover $1") : key;
+  };
+  const target = normalize(term);
+  if (!target) return false;
+  return String(raw || "").split(/[,;|/]+/).some((value) => {
+    const text = normalize(value);
+    return (" " + text + " ").includes(" " + target + " ");
+  });
+}
 
-  const topFront = intel.topFront && intel.topFront.length ? intel.topFront[0].term : "";
-  const topCoverage = intel.topCoverage && intel.topCoverage.length ? intel.topCoverage[0].term : "";
-  const blitzEntry = intel.topBlitz && intel.blitzRate >= 20
-    ? (intel.topBlitz.find((b) => b.term !== "None") || null)
-    : null;
-  const topBlitz = blitzEntry ? blitzEntry.term : "";
+function _computeScoutRecs(intel) {
+  if (!Array.isArray(plays) || !intel.total) return [];
+  const looks = [
+    [intel.topFront[0], "front", ["practiceFront", "practiceDefense"]],
+    [intel.topCoverage[0], "coverage", ["practiceCoverage"]],
+    [intel.blitzRate >= 20 && intel.topBlitz[0], "blitz", ["practiceBlitz"]],
+  ].filter(([look]) => look);
+  const sample = scoutSampleLabel(intel);
+  return plays.map((play, idx) => {
+    const matches = looks.filter(([look, kind, fields]) =>
+      fields.some((field) => scoutMatchesTerm(play[field], look.term, kind)));
+    if (!matches.length) return null;
+    const reasons = matches.map(([look, kind]) => look.term + (kind === "blitz" ? " blitz" : ""));
+    const evidence = matches.map(([look, kind]) => `${kind} · ${look.term} · ${look.count}/${intel.total}`);
+    return { play, idx, reasons, evidence, sample };
+  }).filter(Boolean);
+}
 
-  _tdScoutRecTerms = { front: topFront, coverage: topCoverage, blitz: topBlitz };
-  if (!topFront && !topCoverage && !topBlitz) return [];
+// A coach may explicitly inspect a different report in Playbook. Honor
+// that handoff only while the same report and game week are still selected.
+function _tdPlaybookRecommendations() {
+  if (!_tdScoutReviewKey) return _tdScoutRecs;
+  const report = tendenciesOpponents[tendenciesCurrentOpponent];
+  if (!report || scoutReviewKey(report) !== _tdScoutReviewKey) return [];
+  _tdScoutRecs = _computeScoutRecs(queryTendencies(report, {}));
+  return _tdScoutRecs;
+}
 
-  const frontLower = topFront.toLowerCase();
-  const covLower = topCoverage.toLowerCase();
-  const blitzLower = topBlitz.toLowerCase();
-
-  return plays
-    .map((play, idx) => {
-      const pFront = (play.practiceFront || "").toLowerCase();
-      const pDef = (play.practiceDefense || "").toLowerCase();
-      const pCov = (play.practiceCoverage || "").toLowerCase();
-      const pBlitz = (play.practiceBlitz || "").toLowerCase();
-
-      const matchFront = frontLower && (pFront.includes(frontLower) || pDef.includes(frontLower));
-      const matchCov = covLower && pCov.includes(covLower);
-      const matchBlitz = blitzLower && pBlitz.includes(blitzLower);
-
-      if (!matchFront && !matchCov && !matchBlitz) return null;
-
-      const reasons = [];
-      if (matchFront) reasons.push(topFront);
-      if (matchCov) reasons.push(topCoverage);
-      if (matchBlitz) reasons.push(topBlitz + " blitz");
-      return { play, idx, reasons };
-    })
-    .filter(Boolean);
+function _tdActiveRecommendations() {
+  return _computeScoutRecs(queryTendencies(getActiveOpponent(), {}));
 }
 
 function renderScoutOverview() {
@@ -351,17 +357,18 @@ function renderScoutOverview() {
   }
 
   // Compute recommendations from playbook (#79-82)
-  _tdScoutRecs = _computeScoutRecs(intel, totalPlays);
+  _tdScoutReviewKey = scoutReviewKey(opp);
+  _tdScoutRecs = _computeScoutRecs(intel);
   const recsCardHtml = (() => {
     if (_tdScoutRecs.length === 0 || noData) return "";
-    const termList = [_tdScoutRecTerms.front, _tdScoutRecTerms.coverage, _tdScoutRecTerms.blitz]
+    const termList = [intel.topFront[0]?.term, intel.topCoverage[0]?.term, intel.blitzRate >= 20 && intel.topBlitz[0]?.term]
       .filter(Boolean)
       .map((t) => `<strong>${escapeHtml(t)}</strong>`)
       .join(" / ");
     const recItems = _tdScoutRecs.slice(0, 6).map((r) =>
       `<div class="td-ov-rec">
         <span class="td-ov-rec-call">${getFullCall(r.play, {})}</span>
-        <span class="td-ov-rec-tags">${r.reasons.map((t) => `<span class="td-ov-rec-tag">${escapeHtml(t)}</span>`).join("")}</span>
+        <span class="td-ov-rec-tags">${r.evidence.map((t) => `<span class="td-ov-rec-tag">${escapeHtml(t)}</span>`).join("")}</span>
         <button class="btn btn-sm btn-primary" data-action="sendOneRecToGamePlan" data-arg="${r.idx}" title="Send to Game Plan">+ Plan</button>
       </div>`,
     ).join("");
@@ -371,7 +378,8 @@ function renderScoutOverview() {
     return `
       <div class="td-ov-card td-ov-card--full td-ov-card--recs">
         <h3 class="td-ov-title">💡 What This Means For Us</h3>
-        <p class="td-ov-recs-sub">${_tdScoutRecs.length} play${_tdScoutRecs.length !== 1 ? "s" : ""} designed vs ${termList}</p>
+        <p class="td-ov-recs-sub">${_tdScoutRecs.length} play${_tdScoutRecs.length !== 1 ? "s" : ""} matching ${termList}</p>
+        <p class="td-ov-recs-sub">${escapeHtml(scoutSampleLabel(intel))}</p>
         <div class="td-ov-recs-list">${recItems}${moreHtml}</div>
         <div class="td-ov-recs-footer action-grid">
           <button class="btn btn-secondary" data-action="filterPlaybookForScout">🔍 All ${_tdScoutRecs.length} in Playbook</button>
@@ -443,7 +451,7 @@ function renderScoutOverview() {
         const gc = groups.filter((g) => g.label !== "No Game Label").length;
         return gc > 0 ? `<span>📅 ${gc} game${gc !== 1 ? "s" : ""}</span>` : "";
       })()}
-            ${intel.blitzRate > 0 ? `<span>⚡ Blitz ${intel.blitzRate}%</span>` : ""}
+            ${intel.blitzSample ? `<span>⚡ Blitz ${intel.blitzRate}% · ${intel.blitzCount}/${intel.blitzSample} marked</span>` : "<span>Blitz uncharted</span>"}
           </div>
         </div>
 
@@ -562,7 +570,7 @@ function openGamePlanFromScout() {
       const parts = [];
       if (intel.topFront && intel.topFront.length) parts.push(`${escapeHtml(intel.topFront[0].term)} ${intel.topFront[0].pct}%`);
       if (intel.topCoverage && intel.topCoverage.length) parts.push(`${escapeHtml(intel.topCoverage[0].term)} ${intel.topCoverage[0].pct}%`);
-      if (intel.blitzRate > 0) parts.push(`⚡ Blitz ${intel.blitzRate}%`);
+      if (intel.blitzSample) parts.push(`⚡ Blitz ${scoutBlitzLabel(intel)}`);
       if (parts.length) {
         showToast(`📋 ${escapeHtml(opp.name)}: ${parts.join(" • ")}`, {
           duration: 6000,
@@ -596,9 +604,7 @@ function renderOpponentDetail() {
     (p) =>
       p.offensePlayType && ["Pass", "Screen", "PA"].includes(p.offensePlayType),
   ).length;
-  const blitzPlays = opp.plays.filter(
-    (p) => p.defBlitz && p.defBlitz !== "None",
-  ).length;
+  const pressure = scoutBlitzStats(opp.plays);
   const canUndo = typeof historyManager !== "undefined" && historyManager.canUndo("tendencies");
   const canRedo = typeof historyManager !== "undefined" && historyManager.canRedo("tendencies");
 
@@ -651,7 +657,7 @@ function renderOpponentDetail() {
         <div class="td-stat"><span class="td-stat-value">${totalPlays}</span><span class="td-stat-label">Plays</span></div>
         <div class="td-stat td-stat-run"><span class="td-stat-value">${runPlays}</span><span class="td-stat-label">Run</span></div>
         <div class="td-stat td-stat-pass"><span class="td-stat-value">${passPlays}</span><span class="td-stat-label">Pass</span></div>
-        <div class="td-stat td-stat-blitz"><span class="td-stat-value">${blitzPlays}</span><span class="td-stat-label">Blitz</span></div>
+        <div class="td-stat td-stat-blitz"><span class="td-stat-value">${pressure.blitzSample ? pressure.blitzCount : "—"}</span><span class="td-stat-label">Blitz</span></div>
         ${(() => {
       const games = typeof _tdGetGameGroups === "function" ? _tdGetGameGroups(opp.plays) : [];
       const gameCount = games.filter((g) => g.label !== "No Game Label").length;
@@ -662,7 +668,7 @@ function renderOpponentDetail() {
         ${totalPlays > 0
       ? `
           <div class="td-stat td-stat-pct"><span class="td-stat-value">${Math.round((runPlays / totalPlays) * 100)}%</span><span class="td-stat-label">Run %</span></div>
-          <div class="td-stat td-stat-pct"><span class="td-stat-value">${Math.round((blitzPlays / totalPlays) * 100)}%</span><span class="td-stat-label">Blitz %</span></div>
+          <div class="td-stat td-stat-pct"><span class="td-stat-value">${pressure.blitzSample ? pressure.blitzRate + "%" : "—"}</span><span class="td-stat-label">Blitz % · ${pressure.blitzSample} marked</span></div>
         `
       : ""
     }
@@ -1042,13 +1048,13 @@ function renderStatsDashboard(opp) {
   plays.forEach((p) => {
     if (!p.down) return;
     if (!downStats[p.down])
-      downStats[p.down] = { total: 0, run: 0, pass: 0, blitz: 0 };
+      downStats[p.down] = { total: 0, run: 0, pass: 0, snaps: [] };
     downStats[p.down].total++;
     if (["Run", "Draw", "QB Run", "Option"].includes(p.offensePlayType))
       downStats[p.down].run++;
     if (["Pass", "Screen", "PA"].includes(p.offensePlayType))
       downStats[p.down].pass++;
-    if (p.defBlitz && p.defBlitz !== "None") downStats[p.down].blitz++;
+    downStats[p.down].snaps.push(p);
   });
 
   // Situation tendencies
@@ -1134,7 +1140,7 @@ function renderStatsDashboard(opp) {
                 <td>${s.total}</td>
                 <td>${s.total > 0 ? Math.round((s.run / s.total) * 100) : 0}%</td>
                 <td>${s.total > 0 ? Math.round((s.pass / s.total) * 100) : 0}%</td>
-                <td>${s.total > 0 ? Math.round((s.blitz / s.total) * 100) : 0}%</td>
+                <td>${scoutBlitzLabel(scoutBlitzStats(s.snaps))}</td>
               </tr>
             `,
       )
@@ -1382,7 +1388,8 @@ function renderFieldHtml(field) {
 function filterPlaybookForScout() {
   const opp = tendenciesOpponents[tendenciesCurrentOpponent];
   if (!opp) return;
-  _tdScoutRecs = _computeScoutRecs(queryTendencies(opp, {}), opp.plays.length);
+  _tdScoutReviewKey = scoutReviewKey(opp);
+  _tdScoutRecs = _computeScoutRecs(queryTendencies(opp, {}));
   if (!_tdScoutRecs.length) return;
   showTab("playbook");
   if (currentActiveTab !== "playbook") return;
@@ -1401,7 +1408,9 @@ function _tdScoutGamePlanReview() {
   const key = _gpActiveOpponentKey();
   return {
     opponent,
-    source: JSON.stringify(opponent.plays),
+    source: scoutReviewKey(opponent),
+    playbook: JSON.stringify(plays),
+    sample: scoutSampleLabel(queryTendencies(opponent, {})),
     key,
     destination: key === "__unassigned__" ? "the unassigned Game Plan" : `the Game Plan for ${key}`,
     board: JSON.stringify(board),
@@ -1412,7 +1421,7 @@ function _tdScoutGamePlanReview() {
 function _tdApplyScoutGamePlanReview(review, calls, boxId) {
   if (currentActiveTab !== "tendencies" ||
       tendenciesOpponents[tendenciesCurrentOpponent] !== review.opponent ||
-      JSON.stringify(review.opponent.plays) !== review.source ||
+      scoutReviewKey(review.opponent) !== review.source || JSON.stringify(plays) !== review.playbook ||
       review.key !== _gpActiveOpponentKey() || review.board !== JSON.stringify(_gpEnsureBoard()) ||
       !calls.every((play) => plays.includes(play))) {
     showToast("The Scout report, Playbook, or Game Plan changed. Review the current transfer and try again.", { type: "warning" });
@@ -1427,7 +1436,8 @@ function _tdApplyScoutGamePlanReview(review, calls, boxId) {
     const entries = board.assignments[id] ||= [];
     if (entries.some((entry) => gamePlanTransferCallsMatch(entry, play))) continue;
     entries.push({ ...play });
-    _gpRecordPlacement(board, id, play, "Transfer · Scout · " + (boxId ? "Selected bucket" : _gpRouteReason(board, id, play)));
+    const method = boxId ? "Selected bucket" : _gpRouteReason(board, id, play);
+    _gpRecordPlacement(board, id, play, ["Transfer", "Scout", method, review.sample].join(" · "));
     added++;
   }
   if (!added) {
@@ -1453,11 +1463,13 @@ function _tdApplyScoutGamePlanReview(review, calls, boxId) {
 async function sendOneRecToGamePlan(arg) {
   const review = _tdScoutGamePlanReview();
   const rec = _tdScoutRecs.find(({ idx }) => idx === Number(arg));
-  if (!review || !rec) {
+  const current = review && _computeScoutRecs(queryTendencies(review.opponent, {}))
+    .find(({ idx }) => idx === Number(arg));
+  if (!review || !rec || review.source !== _tdScoutReviewKey || current?.play !== rec.play || JSON.stringify(current.evidence) !== JSON.stringify(rec.evidence)) {
     showToast("That recommendation is no longer available. Review the Scout overview.", { type: "warning" });
     return;
   }
-  const id = await showListPicker(`Choose a box in <strong>${escapeHtml(review.destination)}</strong>.`, review.items, {
+  const id = await showListPicker(`${escapeHtml(review.sample)}<br>Choose a box in <strong>${escapeHtml(review.destination)}</strong>.`, review.items, {
     title: "Send to Game Plan", iconName: "clipboard-list",
   });
   if (id) _tdApplyScoutGamePlanReview(review, [rec.play], id);
@@ -1467,13 +1479,13 @@ async function sendScoutRecsToGamePlan() {
   const review = _tdScoutGamePlanReview();
   if (!review) return;
   const opp = review.opponent;
-  const recommendations = _computeScoutRecs(queryTendencies(opp, {}), opp.plays.length);
+  const recommendations = _computeScoutRecs(queryTendencies(opp, {}));
   if (!recommendations.length) {
     showToast("No recommendations match this opponent’s charted tendencies.", { type: "info" });
     return;
   }
   const choice = await showChoice(
-    `<p>Send <strong>${recommendations.length}</strong> recommended play${recommendations.length === 1 ? "" : "s"} to <strong>${escapeHtml(review.destination)}</strong>?</p>`,
+    `<p>${escapeHtml(review.sample)}</p><p>Send <strong>${recommendations.length}</strong> recommended play${recommendations.length === 1 ? "" : "s"} to <strong>${escapeHtml(review.destination)}</strong>?</p>`,
     { title: "Send Scout Recs to Game Plan", iconName: "clipboard-list", option1: "Auto-route by rules and type", option2: "Pick a box" },
   );
   if (!choice) return;
@@ -1492,6 +1504,7 @@ async function createPracticeFromTendency() {
   if (!opp) { showToast("No opponent selected", { type: "warning" }); return; }
   if (_storageArtifactHeldForReview("script", true)) return;
   const revision = scriptEditorRevision;
+  const scoutKey = scoutReviewKey(opp);
   const scope = blockedArtifactReviewAuthGeneration;
   const intel = typeof queryTendencies === "function" ? queryTendencies(opp, {}) : {};
   const topFront = intel.topFront?.[0]?.term || "";
@@ -1510,7 +1523,7 @@ async function createPracticeFromTendency() {
     showToast("Enter a positive number of minutes.", { type: "warning" });
     return;
   }
-  if (scope !== blockedArtifactReviewAuthGeneration || revision !== scriptEditorRevision ||
+  if (scope !== blockedArtifactReviewAuthGeneration || revision !== scriptEditorRevision || scoutKey !== scoutReviewKey(opp) ||
       tendenciesOpponents[tendenciesCurrentOpponent] !== opp || currentActiveTab !== "tendencies") {
     showToast("The Scout report or Script changed. Review it before creating a period.", { type: "warning" });
     return;
@@ -1536,13 +1549,14 @@ async function addScoutNoteToCallSheet() {
   if (!opp || !opp.plays.length) { showToast("No scout data to add", { type: "warning" }); return; }
   const destination = _csPrepareTransfer();
   if (!destination) return;
-  const filmState = JSON.stringify(opp.plays);
+  const filmState = scoutReviewKey(opp);
   const notesState = JSON.stringify(csNotes);
   const intel = typeof queryTendencies === "function" ? queryTendencies(opp, {}) : {};
   const noteLines = [`Scout: ${opp.name} (${opp.plays.length} plays)`];
   if (intel.topFront?.[0]) noteLines.push(`Front: ${intel.topFront[0].term} ${intel.topFront[0].pct}%`);
   if (intel.topCoverage?.[0]) noteLines.push(`Cov: ${intel.topCoverage[0].term} ${intel.topCoverage[0].pct}%`);
-  if (intel.blitzRate > 0) noteLines.push(`Blitz: ${intel.blitzRate}%`);
+  if (intel.blitzSample) noteLines.push(`Blitz: ${scoutBlitzLabel(intel)}`);
+  noteLines.push(scoutSampleLabel(intel));
   const noteText = noteLines.join(" | ");
   const items = getCallSheetTransferCategories()
     .filter((cat) => !cat.manual)
@@ -1559,7 +1573,7 @@ async function addScoutNoteToCallSheet() {
   });
   if (!catId) return;
   if (!_csTransferIsCurrent(destination) || JSON.stringify(csNotes) !== notesState ||
-      tendenciesOpponents[tendenciesCurrentOpponent] !== opp || JSON.stringify(opp.plays) !== filmState) {
+      tendenciesOpponents[tendenciesCurrentOpponent] !== opp || scoutReviewKey(opp) !== filmState) {
     showToast("The Scout report or Call Sheet changed. Review it before adding the note.", { type: "warning" });
     return;
   }

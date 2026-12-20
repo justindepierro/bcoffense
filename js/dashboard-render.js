@@ -35,7 +35,7 @@ function _dashBuildScoutCard(label, data, opts = {}) {
     <div class="dash-scout-items">
       ${fronts}
       ${covs}
-      <div class="dash-scout-row"><span>Blitz Rate:</span> <b>${data.blitzRate}%</b></div>
+      <div class="dash-scout-row"><span>Blitz Rate:</span> <b>${scoutBlitzLabel(data)}</b></div>
     </div>
   </div>`;
 }
@@ -2860,7 +2860,7 @@ function printFullGamePlan() {
             )
             .join("")}
         </table>
-        <p class="gp-blitz-line">Blitz Rate: <strong>${section.data.blitzRate}%</strong></p>
+        <p class="gp-blitz-line">Blitz Rate: <strong>${scoutBlitzLabel(section.data)}</strong></p>
         ${section.data.topStunt && section.data.topStunt.length > 0 ? `<p class="gp-stunt-line">Top Stunt: ${escapeHtml(section.data.topStunt[0].term)} (${section.data.topStunt[0].pct}%)</p>` : ""}
       </div>`;
       });

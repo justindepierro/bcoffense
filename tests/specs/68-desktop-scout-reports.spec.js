@@ -162,6 +162,8 @@ test("Scout sends both recommendations to Playbook and can route one or all to G
     "audit-opening": [expect.objectContaining({ id: "audit-odd" })],
   }));
 
+  expect(await page.evaluate(() => _gpEnsureBoard().placementHistory.at(-1).method))
+    .toContain("All situations · 2 of 2 snaps · Wk 8 — North match");
   await tool(page, "sendScoutRecsToGamePlan").click();
   const review = dialog(page, /Send Scout Recs to Game Plan/);
   await expect(review).toContainText(opponentName);
@@ -286,4 +288,40 @@ test("Scout auto-route uses the current report and rejects a changed Game Plan",
   await expect(page.locator("#gameplan")).toHaveClass(/\bactive\b/);
   expect(await page.evaluate(() => Object.values(_gpEnsureBoard().assignments).flat().map((play) => play.id).sort()))
     .toEqual(["audit-cov", "audit-odd"]);
+});
+
+test("Scout traces recommendation evidence and never substitutes another opponent for the week", async ({ page }) => {
+  await openOpponent(page);
+  const card = scout(page).locator(".td-ov-card--recs");
+  await expect(card).toContainText(opponentName);
+  await expect(card).toContainText("All situations · 2 of 2 snaps · Wk 8 — North match");
+  await expect(card).toContainText("coverage · Cover 3 · 2/2");
+  const result = await page.evaluate(() => {
+    const first = _tdActiveRecommendations().map(({ play }) => play.id);
+    setGameWeek(1, "New week");
+    const empty = [_tdActiveRecommendations().length, _tdPlaybookRecommendations().length, _gpSmartBuildTendencyContext()];
+    storageManager.set(STORAGE_KEYS.GAME_WEEK, { opponentId: "deleted", opponentName: tendenciesOpponents[0].name, opponentIndex: 0 });
+    const missing = [_gpResolveOpponentTendencies(), getTendenciesForCategory("1st-down")];
+    setGameWeek(null);
+    return { first, empty, missing, unassigned: _gpResolveOpponentTendencies() };
+  });
+  expect(result).toEqual({ first: ["audit-odd", "audit-cov"], empty: [0, 0, null], missing: [null, null], unassigned: null });
+});
+
+test("Scout splits 3rd and 7 from medium and distinguishes unmarked blitzes from None", async ({ page }) => {
+  const results = await page.evaluate(() => {
+    const report = { name: "Sample", plays: [
+      { down: 3, distance: "6", defCoverage: "Cover 1" },
+      { down: "3", distance: "7", defBlitz: "None" },
+      { down: "3", distance: "8", defBlitz: "Mike" },
+      { down: "3", distance: "10", defBlitz: "" },
+    ] };
+    const samples = ["3rd-medium", "3rd-long", "2nd-medium"].map((category) => {
+      const data = getTendenciesForCategory(category, report);
+      return [data.total, data.blitzRate, data.blitzSample];
+    });
+    return { samples, none: scoutBlitzStats([report.plays[1]]).blitzRate,
+      exact: ["Cover 10", "C1", "Cover 2 / Cov 1"].map((term) => scoutMatchesTerm(term, "Cover 1", "coverage")) };
+  });
+  expect(results).toEqual({ samples: [[1, null, 0], [3, 50, 2], [0, null, 0]], none: 0, exact: [false, true, true] });
 });

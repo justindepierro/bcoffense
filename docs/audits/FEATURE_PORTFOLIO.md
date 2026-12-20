@@ -1,6 +1,6 @@
 # BCOffense feature audit and proposed roadmap
 
-19 December 2026 · Original inventory at v2223 · Updated through v2236
+19 December 2026 · Original inventory at v2223 · Updated through v2237
 
 ## Winter cleanup decisions
 
@@ -8,7 +8,7 @@
 - **Consolidate weekly selection in Playbook Collections.** In Builder, filter the visible names and choose **Build shortlist**. Review each variation and declared answer, including unrated answers outside the filter. Missing answers are labeled. Check individual calls and save a new named collection. Use the existing Playbook Collections actions for practice and Call Sheet transfers. Requires Builder and Playbook access and permission to edit. No ratings, active filters, saved plans or CSV columns change.
 - **Keep Installation and grading separate.** Plan Health already distinguishes teaching, scheduled reps and permission-limited logs. A missing or inaccessible checklist stays unchecked. Installation remains the place to mark components taught.
 - **Keep the existing constraint checks in their respective workflows.** Use the Playbook Classification Audit for declarations and the Call Sheet for actual placements. The [label guide](../architecture/PLAY_LABELS.md) describes current routing and review.
-- **Leave Identity and Vision unchanged.** The earlier proposals below are on hold. No navigation or permissions have been withdrawn. Scout recommendation evidence remains a separate follow-up.
+- **Leave Identity and Vision unchanged.** The earlier proposals below are on hold. No navigation or permissions have been withdrawn. Scout recommendations now show opponent and sample evidence. See the [Scout guide](../architecture/PLAY_LABELS.md#trace-a-scout-recommendation).
 
 ## Original assessment
 

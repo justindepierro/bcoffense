@@ -377,30 +377,7 @@ function openGamePlanCoverageMatrix() {
 }
 
 function _gpResolveOpponentTendencies() {
-  let opponents =
-    typeof tendenciesOpponents !== "undefined" &&
-      Array.isArray(tendenciesOpponents)
-      ? tendenciesOpponents
-      : [];
-  if (opponents.length === 0 && typeof storageManager !== "undefined" && typeof STORAGE_KEYS !== "undefined") {
-    opponents = storageManager.get(STORAGE_KEYS.DEFENSIVE_TENDENCIES, []);
-  }
-  if (opponents.length === 0) return null;
-  const gw = typeof getGameWeek === "function" ? getGameWeek() : null;
-  const oppName = gw && gw.opponentName ? gw.opponentName : null;
-  if (oppName) {
-    const exact = opponents.find((o) => o.name && o.name.toLowerCase() === oppName.toLowerCase());
-    if (exact) return exact;
-  }
-  // Fallback: current opponent index
-  const currentIndex =
-    typeof tendenciesCurrentOpponent === "number"
-      ? tendenciesCurrentOpponent
-      : null;
-  if (currentIndex !== null && opponents[currentIndex]) {
-    return opponents[currentIndex];
-  }
-  return opponents[0];
+  return getActiveOpponent();
 }
 
 function openGamePlanTendencyMirror() {
@@ -426,26 +403,19 @@ function openGamePlanTendencyMirror() {
   // Defensive front + coverage seen most by opponent
   const dFront = tally(opp.plays, "defFront");
   const dCov = tally(opp.plays, "defCoverage");
-  const dBlitz = tally(opp.plays, "defBlitz");
+  const dBlitz = tally(opp.plays.filter((p) => String(p.defBlitz || "").trim().toLowerCase() !== "none"), "defBlitz");
   const oppTotal = opp.plays.length;
   const topN = (m, n) => [...m.entries()].sort((a, b) => b[1] - a[1]).slice(0, n);
 
-  const frontTop = topN(dFront, 4);
-  const covTop = topN(dCov, 4);
-  const blitzTop = topN(dBlitz, 4);
-
-  // Offensive coverage in plan
-  const oFront = tally(drafted, "practiceFront");
-  const oCov = tally(drafted, "practiceCoverage");
-  const oBlitz = tally(drafted, "practiceBlitz");
+  const intel = queryTendencies(opp, {});
   const planTotal = drafted.length;
 
-  const renderMatchRow = (oppMap, planMap, oppKey, planKey, total, totalPlan) => {
+  const renderMatchRow = (oppMap, category, planKey, total, totalPlan) => {
     const items = topN(oppMap, 5);
     if (items.length === 0) return `<li class="gp-tm-empty">No data</li>`;
     return items.map(([val, cnt]) => {
       const oppPct = pct(cnt, total);
-      const planCnt = planMap.get(val) || 0;
+      const planCnt = drafted.filter((play) => scoutMatchesTerm((resolveWorkflowPlay(play) || play)[planKey], val, category)).length;
       const planPct = pct(planCnt, totalPlan);
       const status = planCnt === 0 ? "low" : planPct >= oppPct * 0.6 ? "ok" : "warn";
       return `
@@ -464,17 +434,12 @@ function openGamePlanTendencyMirror() {
   const ddBuckets = ["1-Any", "2-Short", "2-Medium", "2-Long", "3-Short", "3-Medium", "3-Long"];
   const bucketOf = (down, dist) => {
     const d = String(down || "").trim();
-    const distNum = parseInt(dist, 10);
-    let band = "Medium";
-    if (!Number.isNaN(distNum)) {
-      if (distNum <= 3) band = "Short";
-      else if (distNum >= 8) band = "Long";
-    } else if (typeof dist === "string") {
-      const s = dist.toLowerCase();
-      if (s.includes("short")) band = "Short";
-      else if (s.includes("long") || s.includes("20+") || s.includes("16-20") || s.includes("11-15")) band = "Long";
-    }
     if (d === "1") return "1-Any";
+    const yards = parseFloat(dist);
+    const band = Number.isFinite(yards)
+      ? yards >= 7 ? "Long" : yards >= 4 ? "Medium" : yards >= 1 ? "Short" : ""
+      : playPreferenceLabel("preferredDistance", dist);
+    if (!["Short", "Medium", "Long"].includes(band)) return null;
     if (d === "2") return `2-${band}`;
     if (d === "3") return `3-${band}`;
     return null;
@@ -482,13 +447,12 @@ function openGamePlanTendencyMirror() {
   const ddRows = ddBuckets.map((bucket) => {
     const matching = opp.plays.filter((p) => bucketOf(p.down, p.distance) === bucket);
     if (matching.length === 0) return null;
-    const blitzes = matching.filter((p) => p.defBlitz && p.defBlitz !== "None").length;
-    const blitzPct = pct(blitzes, matching.length);
+    const { blitzRate: blitzPct, blitzSample } = scoutBlitzStats(matching);
     return `
       <li class="gp-tm-dd-row">
         <span class="gp-tm-dd-label">${escapeHtml(bucket)}</span>
         <span class="gp-tm-dd-count">${matching.length} snaps</span>
-        <span class="gp-tm-dd-blitz ${blitzPct >= 40 ? "gp-tm-warn" : ""}">${blitzPct}% blitz</span>
+        <span class="gp-tm-dd-blitz ${blitzPct >= 40 ? "gp-tm-warn" : ""}">${blitzSample ? `${blitzPct}% blitz · ${blitzSample} marked` : "Blitz uncharted"}</span>
       </li>`;
   }).filter(Boolean).join("");
 
@@ -498,19 +462,20 @@ function openGamePlanTendencyMirror() {
         <strong>${escapeHtml(opp.name || "Opponent")}</strong> — ${oppTotal} charted snap${oppTotal === 1 ? "" : "s"}
         · Plan has ${planTotal} drafted play${planTotal === 1 ? "" : "s"}
       </div>
+      <p class="gp-tm-help">${escapeHtml(scoutSampleLabel(intel))}</p>
       <p class="gp-tm-help">Compares opponent's most-shown defensive looks (top bar) vs how often your drafted plays practice that look (bottom bar). Yellow = under-prepped, red = uncovered.</p>
       <div class="gp-tm-grid">
         <section>
           <h4>🛡️ Fronts seen</h4>
-          <ul class="gp-tm-list">${renderMatchRow(dFront, oFront, "defFront", "practiceFront", oppTotal, planTotal)}</ul>
+          <ul class="gp-tm-list">${renderMatchRow(dFront, "front", "practiceFront", oppTotal, planTotal)}</ul>
         </section>
         <section>
           <h4>👁️ Coverages seen</h4>
-          <ul class="gp-tm-list">${renderMatchRow(dCov, oCov, "defCoverage", "practiceCoverage", oppTotal, planTotal)}</ul>
+          <ul class="gp-tm-list">${renderMatchRow(dCov, "coverage", "practiceCoverage", oppTotal, planTotal)}</ul>
         </section>
         <section>
           <h4>🔥 Blitz/Pressure</h4>
-          <ul class="gp-tm-list">${renderMatchRow(dBlitz, oBlitz, "defBlitz", "practiceBlitz", oppTotal, planTotal)}</ul>
+          <ul class="gp-tm-list">${renderMatchRow(dBlitz, "blitz", "practiceBlitz", oppTotal, planTotal)}</ul>
         </section>
         ${ddRows ? `
         <section>

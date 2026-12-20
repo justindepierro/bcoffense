@@ -571,6 +571,7 @@ function _gpCreateRenderContext() {
     runtimeIndex: typeof getPlaybookRuntimeIndex === "function"
       ? getPlaybookRuntimeIndex()
       : null,
+    scoutByPlay: new Map(_tdActiveRecommendations().map((rec) => [rec.play, rec])),
     sigCache: new WeakMap(),
     callHtmlCache: new WeakMap(),
   };
@@ -1159,7 +1160,7 @@ function _gpRenderBoxPlay(boxId, play, idx, allowReorder, rawIdx, renderCtx) {
     ? `<button type="button" class="gp-box-play-variants" data-action="openGamePlanPersonnelVariantsPicker" data-arg="${escapeHtml(actionArg)}" title="Choose which unused approved personnel versions to add to this box">+ variants</button>`
     : "";
   const matchupBadges = _gpMatchupBadges(play);
-  const scoutBadge = _gpScoutBadge(play);
+  const scoutBadge = _gpScoutBadge(play, renderCtx);
   const sourceStatusBadge =
     typeof renderPlaySourceStatusBadge === "function"
       ? renderPlaySourceStatusBadge(play, { compact: true, className: "gp-source-status-badge" })
@@ -1223,14 +1224,13 @@ function _gpMatchupBadges(play) {
 }
 
 // #117-119: Scout source badge — shows if GP play is scout-recommended + why
-function _gpScoutBadge(play) {
-  if (typeof _tdScoutRecs === "undefined" || !Array.isArray(_tdScoutRecs) || !_tdScoutRecs.length) return "";
-  const rec = _tdScoutRecs.find((r) => matchesWorkflowPlay(r.play, play));
+function _gpScoutBadge(play, ctx) {
+  const rec = ctx?.scoutByPlay?.get(resolveWorkflowPlay(play));
   if (!rec) return "";
   const reasons = Array.isArray(rec.reasons) && rec.reasons.length > 0 ? rec.reasons : [];
   // Confidence: 3 = all 3 factors, 2 = 2 factors, 1 = 1 factor
   const conf = reasons.length >= 3 ? "high" : reasons.length === 2 ? "med" : "low";
-  const tip = reasons.length > 0 ? `Scout: ${reasons.join(" · ")}` : "Scout recommended";
+  const tip = [rec.sample, ...rec.evidence].join(" · ");
   return `<span class="gp-scout-badge gp-scout-${conf}" title="${escapeHtml(tip)}">${communicationIcon("search")}${reasons.length > 0 ? " " + escapeHtml(reasons[0]) : "<span class='sr-only'>Scout recommended</span>"}</span>`;
 }
 

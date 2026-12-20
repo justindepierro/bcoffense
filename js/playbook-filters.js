@@ -337,7 +337,7 @@ function filterPlays(options = {}) {
     : new Set();
   const matchesJv = jvOnly ? getGamePlanFlagLookup("jv") : null;
   const recommended = scoutOnly ? buildWorkflowLookup(
-    typeof _tdScoutRecs !== "undefined" && Array.isArray(_tdScoutRecs) ? _tdScoutRecs.map((rec) => rec.play) : [],
+    typeof _tdPlaybookRecommendations === "function" ? _tdPlaybookRecommendations().map((rec) => rec.play) : [],
   ) : null;
   const inPractice = inWeekOnly || unusedOnly ? buildWorkflowLookup(script || []) : null;
   const sheetKeys = inPractice ? getCallSheetUsedPlayKeys() : null;

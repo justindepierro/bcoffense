@@ -607,18 +607,22 @@ async function reconcileScriptWithGamePlan() {
 
 // ─── #136: Scout-driven period suggestions ────────────────────────────────────
 async function showScoutPeriodSuggestions() {
-  if (typeof _tdScoutRecs === "undefined" || !Array.isArray(_tdScoutRecs)) {
-    showToast("No scout data available. Analyze an opponent in Opponent Scout first.", { type: "info", duration: 4000 });
+  const suggestionsSource = _tdActiveRecommendations();
+  if (!suggestionsSource.length) {
+    showToast("No matching calls for the active opponent’s charted looks.", { type: "info" });
     return;
   }
-  if (!_tdScoutRecs.length) {
-    showToast("No scout recommendations yet. Run the scout overview analysis first.", { type: "info", duration: 4000 });
-    return;
-  }
+  const evidence = scoutReviewKey();
+  const revision = scriptEditorRevision;
+  const changed = () => {
+    if (evidence === scoutReviewKey() && revision === scriptEditorRevision) return false;
+    showToast("The opponent, film or practice changed. Reopen Scout suggestions.", { type: "warning" });
+    return true;
+  };
 
   // Group scout recs by theme to propose period types
-  const themes = {};
-  _tdScoutRecs.forEach(({ play, reasons }) => {
+  const themes = Object.create(null);
+  suggestionsSource.forEach(({ play, reasons }) => {
     reasons.forEach((r) => {
       const key = r.replace(/\s\(.*\)/, "").trim();
       if (!themes[key]) themes[key] = [];
@@ -664,12 +668,12 @@ async function showScoutPeriodSuggestions() {
   ).join("");
 
   const choice = await showChoice(
-    `<p>Based on scout data, these practice periods are recommended:</p>
+    `<p>${escapeHtml(suggestionsSource[0].sample)}</p>
      <ul style="list-style:none;padding:0;margin:var(--space-sm) 0;">${listHtml}</ul>
      <p style="font-size:var(--font-size-sm);color:var(--color-text-muted);">Choose an option to add all recommended periods at once, or cancel to add manually.</p>`,
     { title: "Scout Period Suggestions", icon: "🔍", option1: "Add All Suggested Periods", option2: "Let Me Pick" }
   );
-  if (!choice) return;
+  if (!choice || changed()) return;
 
   if (choice === "option1") {
     // Add all suggested periods directly
@@ -697,7 +701,7 @@ async function showScoutPeriodSuggestions() {
       title: "Add Suggested Period",
       icon: "📋",
     });
-    if (picked) {
+    if (picked && !changed()) {
       if (typeof saveScriptState === "function") saveScriptState();
       script.push({
         isSeparator: true,

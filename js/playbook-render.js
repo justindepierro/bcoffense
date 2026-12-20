@@ -347,10 +347,9 @@ function renderPlaybook() {
         ? buildWorkflowLookup(script.filter((s) => s && !s.isSeparator))
         : null;
     const _wfScoutLookup =
-      typeof _tdScoutRecs !== "undefined" &&
-      Array.isArray(_tdScoutRecs) &&
+      typeof _tdPlaybookRecommendations === "function" &&
       typeof buildWorkflowLookup === "function"
-        ? buildWorkflowLookup(_tdScoutRecs.map((r) => r.play))
+        ? buildWorkflowLookup(_tdPlaybookRecommendations().map((r) => r.play))
         : null;
 
     const view = {
@@ -639,11 +638,11 @@ function _renderWorkflowChips(play, idx, scriptLookup, scoutLookup) {
   // Scout recommended (#108)
   if (scoutLookup) {
     if (scoutLookup(play)) {
-      chips.push(`<span class="pb-wf-chip pb-wf-scout" title="Scout recommended for current opponent">${communicationIcon("search")} Scout</span>`);
+      chips.push(`<span class="pb-wf-chip pb-wf-scout" title="${escapeAttr(_tdScoutRecs[0]?.sample || "Scout recommendation")}">${communicationIcon("search")} Scout</span>`);
     }
   } else if (typeof _tdScoutRecs !== "undefined" && Array.isArray(_tdScoutRecs) && _tdScoutRecs.length > 0 && typeof matchesWorkflowPlay === "function") {
     if (_tdScoutRecs.some((r) => matchesWorkflowPlay(r.play, play))) {
-      chips.push(`<span class="pb-wf-chip pb-wf-scout" title="Scout recommended for current opponent">${communicationIcon("search")} Scout</span>`);
+      chips.push(`<span class="pb-wf-chip pb-wf-scout" title="${escapeAttr(_tdScoutRecs[0]?.sample || "Scout recommendation")}">${communicationIcon("search")} Scout</span>`);
     }
   }
   if (!chips.length) return "";
@@ -1729,8 +1728,9 @@ function _wfFindInGamePlan(play) {
 
 function _wfGetScoutInfo(play) {
   if (typeof _tdScoutRecs === "undefined" || !Array.isArray(_tdScoutRecs)) return null;
-  const rec = _tdScoutRecs.find((r) => matchesWorkflowPlay(r.play, play));
+  const rec = _tdPlaybookRecommendations().find((r) => matchesWorkflowPlay(r.play, play));
   if (!rec) return null;
+  if (rec.sample) return [rec.sample, ...rec.evidence].join(" · ");
   if (Array.isArray(rec.reasons) && rec.reasons.length > 0) return rec.reasons.slice(0, 2).join(" · ");
   return "Recommended for active opponent";
 }

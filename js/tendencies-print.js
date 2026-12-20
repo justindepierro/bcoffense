@@ -22,9 +22,7 @@ function printTendencies() {
     const passP = opp.plays.filter((p) =>
       ["Pass", "Screen", "PA"].includes(p.offensePlayType),
     ).length;
-    const blitzP = opp.plays.filter(
-      (p) => p.defBlitz && p.defBlitz !== "None",
-    ).length;
+    const pressure = scoutBlitzStats(opp.plays);
 
     const frontDist = Object.create(null);
     const covDist = Object.create(null);
@@ -72,7 +70,7 @@ function printTendencies() {
         <span>Plays: <strong>${total}</strong></span>
         <span>Run: <strong>${runP}</strong> (${total > 0 ? Math.round((runP / total) * 100) : 0}%)</span>
         <span>Pass: <strong>${passP}</strong> (${total > 0 ? Math.round((passP / total) * 100) : 0}%)</span>
-        <span>Blitz: <strong>${blitzP}</strong> (${total > 0 ? Math.round((blitzP / total) * 100) : 0}%)</span>
+        <span>Blitz: <strong>${scoutBlitzLabel(pressure)}</strong></span>
       </div>
       <div class="td-print-dist"><strong>Top Fronts:</strong> ${escapeHtml(topFronts)}</div>
       <div class="td-print-dist"><strong>Top Coverages:</strong> ${escapeHtml(topCovs)}</div>
@@ -331,7 +329,7 @@ function printScoutSummary() {
     const passTypes = new Set(["Pass", "Screen", "PA"]);
     const runP = plays.filter((p) => runTypes.has(p.offensePlayType)).length;
     const passP = plays.filter((p) => passTypes.has(p.offensePlayType)).length;
-    const blitzP = plays.filter((p) => p.defBlitz && p.defBlitz !== "None").length;
+    const pressure = scoutBlitzStats(plays);
     const pct = (n) => (total > 0 ? Math.round((n / total) * 100) : 0);
 
     // Distribution helpers
@@ -386,9 +384,9 @@ function printScoutSummary() {
             <div class="sr-stat-pct">${pct(passP)}%</div>
           </div>
           <div class="sr-stat-box">
-            <div class="sr-stat-num">${blitzP}</div>
+            <div class="sr-stat-num">${pressure.blitzSample ? pressure.blitzCount : "—"}</div>
             <div class="sr-stat-label">Blitz</div>
-            <div class="sr-stat-pct">${pct(blitzP)}%</div>
+            <div class="sr-stat-pct">${scoutBlitzLabel(pressure)}</div>
           </div>
           <div class="sr-stat-box">
             <div class="sr-stat-num">${total}</div>

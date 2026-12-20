@@ -452,6 +452,8 @@
   min-width: 0;
 }
 .td-ov-rec-tags {
+  max-width: 48%;
+  overflow-wrap: anywhere;
   display: flex;
   gap: 4px;
   flex-wrap: wrap;
@@ -462,7 +464,7 @@
   background: var(--color-accent);
   color: var(--color-text-light);
   border-radius: var(--radius-pill);
-  white-space: nowrap;
+  white-space: normal;
 }
 .td-ov-recs-more {
   font-size: var(--font-size-sm);

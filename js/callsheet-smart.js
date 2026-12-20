@@ -58,7 +58,7 @@ function buildScoutingBadge(categoryId) {
     );
   parts.push(`<span class="cs-scout-n">(n=${intel.total})</span>`);
 
-  return `<div class="cs-scouting-badge">${parts.join("")}</div>`;
+  return `<div class="cs-scouting-badge" title="${escapeAttr(scoutSampleLabel(intel))}">${parts.join("")}</div>`;
 }
 
 /**
@@ -111,17 +111,16 @@ function openSmartSuggestionsModal(categoryId, libraryOnly = false) {
   if (!category) return;
 
   const opp = getActiveOpponent();
-  const intel = getTendenciesForCategory(categoryId);
+  const intel = getTendenciesForCategory(categoryId, opp);
   const catName = getCategoryDisplayName(category);
 
-  let intelHtml = "";
-  if (intel && intel.total > 0) {
-    intelHtml = `<div class="cs-suggest-intel">
-      <strong>${communicationIcon("target")} Opponent Intel (${escapeHtml(opp?.name || "Unknown")}):</strong> ${intel.summary}
-    </div>`;
-  } else if (!opp) {
-    intelHtml = `<div class="cs-suggest-intel cs-suggest-no-intel">No opponent selected — suggestions based on play metadata only</div>`;
-  }
+  const context = intel ? scoutSampleLabel(intel)
+    : opp ? opp.name + " · No Scout filter for this category" : "No active opponent report";
+  const intelHtml = `<div class="cs-suggest-intel${intel?.total ? "" : " cs-suggest-no-intel"}">
+    <strong>${communicationIcon("target")} ${escapeHtml(context)}</strong><br>
+    ${intel?.total ? escapeHtml(intel.summary) + " · Opponent looks only affect Dead Vs penalties."
+      : "Ranked by editor fields only."}
+  </div>`;
 
   let listHtml = "";
   if (suggestions.length === 0) {
@@ -206,7 +205,8 @@ function openSmartSuggestionsModal(categoryId, libraryOnly = false) {
   const overlay = document.getElementById("csSuggestOverlay");
   overlay.suggestionReview = {
     categoryId, libraryOnly, opponent: _gpActiveOpponentKey(), generation: _csAuthGeneration,
-    calls: suggestions.map(({ play }) => JSON.stringify(play)),
+    evidence: scoutReviewKey(opp), context,
+    calls: suggestions.map((item) => JSON.stringify(item)),
   };
   if (typeof openLayer === "function") {
     openLayer(overlay, {
@@ -240,7 +240,7 @@ function addSuggestionToSheet(categoryId, hash, suggestionIdx) {
   if (!review || review.categoryId !== categoryId || !["left", "right"].includes(hash)) return;
   const s = getSmartSuggestions(categoryId, 25, review.libraryOnly)[suggestionIdx];
   if (!s || review.generation !== _csAuthGeneration || review.opponent !== _gpActiveOpponentKey() ||
-      JSON.stringify(s.play) !== review.calls[suggestionIdx] || _csSuggestionPlaced(s.play, categoryId)) {
+      review.evidence !== scoutReviewKey() || JSON.stringify(s) !== review.calls[suggestionIdx] || _csSuggestionPlaced(s.play, categoryId)) {
     closeCsSuggest();
     showToast("Suggestions changed. Reopen the category to review the current calls.", { type: "warning" });
     return;
@@ -268,7 +268,8 @@ function addSuggestionToSheet(categoryId, hash, suggestionIdx) {
       cellNote: null,
     };
 
-  _csRecordPlacement(csPlay, categoryId, review.libraryOnly ? "Smart Suggestions · Playbook" : "Smart Suggestions · Drafted call");
+  const source = review.libraryOnly ? "Playbook" : "Drafted call";
+  _csRecordPlacement(csPlay, categoryId, ["Smart Suggestions", source, review.context].join(" · "));
   callSheet[categoryId][hash].push(csPlay);
   const saved = saveCallSheet();
   renderCallSheet();

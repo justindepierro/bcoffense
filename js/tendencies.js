@@ -1733,24 +1733,52 @@ function setAsActiveOpponent(opponentIndex) {
   showToast(`🏈 ${tendenciesOpponents[index].name} set as active opponent`);
 }
 
-// ── Moved from utils.js ──────────────────────────
-function queryTendencies(opponent, filters) {
-  if (!opponent || !opponent.plays || opponent.plays.length === 0) {
-    return {
-      plays: [],
-      topFront: [],
-      topCoverage: [],
-      topBlitz: [],
-      topStunt: [],
-      blitzRate: 0,
-      summary: "No data",
-    };
-  }
+// Fingerprint the selected film separately from the destination board.
+function scoutReviewKey(opp = getActiveOpponent()) {
+  const week = getGameWeek();
+  return JSON.stringify([week.opponentId, week.opponentName, opp?.id, opp?.name, opp?.plays]);
+}
 
-  let matched = opponent.plays.filter((p) => {
+function scoutSampleLabel(intel) {
+  const filters = intel.filters;
+  const scope = [];
+  if (filters.down?.length) scope.push("Down " + filters.down.join("/"));
+  if (filters.distRange) {
+    const [min, max] = filters.distRange;
+    scope.push((max === 99 ? min + "+" : min + "–" + max) + " yards");
+  }
+  if (filters.situation?.length) scope.push(filters.situation.join(" / "));
+  if (filters.yardRange) scope.push(filters.fieldPos + " " + filters.yardRange.join("–"));
+  if (filters.offenseFormation) scope.push(filters.offenseFormation);
+  const sample = !intel.available ? "No charted snaps" : !intel.total ? "No matching snaps"
+    : intel.total + " of " + intel.available + " snaps";
+  const games = new Set(intel.plays.map(_tdGameKey));
+  const source = [...games].slice(0, 2).join(", ") + (games.size > 2 ? " +" + (games.size - 2) + " more" : "");
+  return [intel.opponentName, scope.join(" · ") || "All situations", sample, source].filter(Boolean).join(" · ");
+}
+
+function scoutBlitzStats(rows) {
+  let blitzSample = 0;
+  let blitzCount = 0;
+  for (const play of rows) {
+    const value = String(play.defBlitz || "").trim().toLowerCase();
+    if (!value) continue;
+    blitzSample++;
+    if (value !== "none") blitzCount++;
+  }
+  return { blitzSample, blitzCount, blitzRate: blitzSample ? Math.round(100 * blitzCount / blitzSample) : null };
+}
+
+function scoutBlitzLabel({ blitzRate, blitzSample, blitzCount }) {
+  return blitzRate == null ? "Uncharted" : `${blitzRate}% (${blitzCount}/${blitzSample} marked)`;
+}
+
+function queryTendencies(opponent, filters = {}) {
+  const rows = Array.isArray(opponent?.plays) ? opponent.plays : [];
+  const matched = rows.filter((p) => {
     // Down filter
     if (filters.down && filters.down.length > 0) {
-      if (!filters.down.includes(p.down)) return false;
+      if (!filters.down.includes(String(p.down))) return false;
     }
     // Distance range filter
     if (filters.distRange) {
@@ -1789,10 +1817,10 @@ function queryTendencies(opponent, filters) {
 
   // Count distributions
   function topN(field, n) {
-    const counts = {};
+    const counts = Object.create(null);
     matched.forEach((p) => {
-      const val = p[field];
-      if (val && val !== "None") counts[val] = (counts[val] || 0) + 1;
+      const val = String(p[field] || "").trim();
+      if (val && val.toLowerCase() !== "none") counts[val] = (counts[val] || 0) + 1;
     });
     return Object.entries(counts)
       .sort((a, b) => b[1] - a[1])
@@ -1818,10 +1846,7 @@ function queryTendencies(opponent, filters) {
   const topCoverage = topN("defCoverage", 5);
   const topBlitz = topN("defBlitz", 5);
   const topStunt = topN("defStunt", 5);
-  const blitzCount = matched.filter(
-    (p) => p.defBlitz && p.defBlitz !== "None",
-  ).length;
-  const blitzRate = total > 0 ? Math.round((blitzCount / total) * 100) : 0;
+  const { blitzRate, blitzCount, blitzSample } = scoutBlitzStats(matched);
 
   // Build human-readable summary
   let summary = "";
@@ -1833,13 +1858,18 @@ function queryTendencies(opponent, filters) {
       parts.push(`Front: ${topFront[0].term} (${topFront[0].pct}%)`);
     if (topCoverage.length > 0)
       parts.push(`Cov: ${topCoverage[0].term} (${topCoverage[0].pct}%)`);
-    if (blitzRate > 0) parts.push(`Blitz: ${blitzRate}%`);
+    parts.push("Blitz · " + scoutBlitzLabel({ blitzRate, blitzCount, blitzSample }));
     const count = `${total} ${total === 1 ? "play" : "plays"}`;
     summary = parts.length ? `${count} — ${parts.join(" • ")}` : count;
   }
 
   return {
     plays: matched,
+    opponentName: opponent?.name || "",
+    filters,
+    available: rows.length,
+    blitzCount,
+    blitzSample,
     topFront,
     topCoverage,
     topBlitz,
@@ -1850,8 +1880,7 @@ function queryTendencies(opponent, filters) {
   };
 }
 
-function getTendenciesForCategory(categoryId) {
-  const opp = getActiveOpponent();
+function getTendenciesForCategory(categoryId, opp = getActiveOpponent()) {
   if (!opp) return null;
   const filters = SITUATION_TO_TENDENCIES[categoryId];
   if (!filters) return null;
