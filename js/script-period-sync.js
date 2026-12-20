@@ -1,103 +1,56 @@
-function applyPreferredMetadataToPlay(play) {
-  if (!play || play.isSeparator) return false;
-
-  let changed = false;
-
-  if (play.preferredHash && !play.hash) {
-    play.hash = play.preferredHash;
-    changed = true;
+function scriptPreferredUpdates(play, preferences = getScriptPlanningPlay(play)) {
+  const updates = {};
+  for (const [field, key] of [
+    ["hash", "preferredHash"], ["defFront", "practiceFront"], ["defCoverage", "practiceCoverage"],
+    ["defStunt", "practiceStunt"], ["defBlitz", "practiceBlitz"],
+  ]) {
+    if (!play[field] && preferences[key]) {
+      updates[field] = preferences[key];
+    }
   }
-  if (play.practiceFront && !play.defFront) {
-    play.defFront = play.practiceFront;
-    changed = true;
-  }
-  if (play.practiceCoverage && !play.defCoverage) {
-    play.defCoverage = play.practiceCoverage;
-    changed = true;
-  }
-  if (play.practiceStunt && !play.defStunt) {
-    play.defStunt = play.practiceStunt;
-    changed = true;
-  }
-  if (play.practiceBlitz && !play.defBlitz) {
-    play.defBlitz = play.practiceBlitz;
-    changed = true;
-  }
-
-  return changed;
+  return updates;
 }
 
-async function applyPreferredFields() {
-  const selected = getScriptRowIndices();
-  const indicesToUpdate = selected.length ? selected : script
-      .map((play, index) => (play.isSeparator ? -1 : index))
-      .filter((index) => index >= 0);
-
-  if (indicesToUpdate.length === 0) {
-    showToast("No plays to update");
-    return;
-  }
-
-  const selectionText =
-    selected.length > 0
-      ? `${indicesToUpdate.length} selected play(s)`
-      : `all ${indicesToUpdate.length} play(s)`;
-
+async function confirmScriptPreferredFields(indices, label) {
+  if (!canEditUser() || !canAccessTab("script") || _storageArtifactHeldForReview("script", true)) return;
+  const state = scriptPlanningState();
   const ok = await showConfirm(
-    `Apply preferred metadata to ${selectionText}?\n\nThis will fill in Hash, Front, Coverage, Stunt, and Blitz from each play's metadata.`,
+    `Apply preferred metadata to ${escapeHtml(label)}?\n\nFill empty Hash, Front, Coverage, Stunt and Blitz fields. Linked calls use current Playbook preferences. Unmatched calls use their Script copy.`,
     { title: "Apply Preferred", icon: "⭐", confirmText: "Apply" },
   );
-  if (!ok) {
+  if (!ok || _storageArtifactHeldForReview("script", true)) return;
+  if (!canEditUser() || !canAccessTab("script") || state !== scriptPlanningState()) {
+    showToast("Practice or Playbook changed. Review the selected calls again.", { type: "warning" });
     return;
   }
-
-  saveScriptState();
-
-  let updatedCount = 0;
-  indicesToUpdate.forEach((index) => {
-    const play = script[index];
-    if (applyPreferredMetadataToPlay(play)) {
-      syncScriptPlayMetadataFields(index);
-      updatedCount++;
-    }
-  });
-
-  showToast(`★ Applied preferred fields to ${updatedCount} play(s)`);
+  const updates = indices.map((index) => ({ index, fields: scriptPreferredUpdates(script[index]) }))
+    .filter(({ fields }) => Object.keys(fields).length);
+  if (updates.length) saveScriptState();
+  for (const { index, fields } of updates) {
+    Object.assign(script[index], fields);
+    syncScriptPlayMetadataFields(index);
+  }
+  showToast(`★ Applied preferred fields to ${updates.length} play(s)`);
 }
 
-async function applyPreferredForPeriod(separatorIndex) {
-  const periodPlayIndices = [];
+function applyPreferredFields() {
+  const selected = getScriptRowIndices();
+  const indices = selected.length ? selected : script
+    .map((play, index) => (play.isSeparator ? -1 : index))
+    .filter((index) => index >= 0);
+  if (!indices.length) return showToast("No plays to update");
+  return confirmScriptPreferredFields(indices, selected.length
+    ? `${indices.length} selected play(s)` : `all ${indices.length} play(s)`);
+}
+
+function applyPreferredForPeriod(separatorIndex) {
+  const indices = [];
   for (let index = separatorIndex + 1; index < script.length; index++) {
     if (script[index].isSeparator) break;
-    periodPlayIndices.push(index);
+    indices.push(index);
   }
-
-  if (periodPlayIndices.length === 0) {
-    showToast("No plays in this period");
-    return;
-  }
-
-  const periodLabel = script[separatorIndex].label || "Period";
-  const ok = await showConfirm(
-    `Apply preferred metadata to ${periodPlayIndices.length} play(s) in ${periodLabel}?\n\nThis will fill in Hash, Front, Coverage, Stunt, and Blitz from each play's metadata.`,
-    { title: "Apply Preferred", icon: "⭐", confirmText: "Apply" },
-  );
-  if (!ok) {
-    return;
-  }
-
-  saveScriptState();
-  let updatedCount = 0;
-
-  periodPlayIndices.forEach((index) => {
-    const play = script[index];
-    if (applyPreferredMetadataToPlay(play)) {
-      syncScriptPlayMetadataFields(index);
-      updatedCount++;
-    }
-  });
-
-  setScriptToolbarStatus(`${periodLabel}: ${updatedCount} play(s) updated`, "success", AUTOSAVE_DEBOUNCE_MS);
+  if (!indices.length) return showToast("No plays in this period");
+  return confirmScriptPreferredFields(indices, `${indices.length} play(s) in ${script[separatorIndex].label || "Period"}`);
 }
 
 function applyDefensiveLookToPlay(play, look, mode) {

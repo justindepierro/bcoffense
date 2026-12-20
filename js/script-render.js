@@ -31,8 +31,8 @@ function buildPeriodStatsMap(scriptItems) {
     if (!stats) return;
 
     stats.playCount += 1;
-    stats.periodReps += item.reps || 1;
-    const runPass = classifyRunPass(item.type);
+    stats.periodReps += getScriptRepCount(item);
+    const runPass = classifyRunPass(getScriptPlanningPlay(item).type);
     if (runPass === "run") stats.runCount += 1;
     else if (runPass === "pass") stats.passCount += 1;
   });
@@ -60,8 +60,8 @@ function buildScriptRenderSummary(scriptItems) {
 
     summary.hasPlays = true;
     summary.playCount += 1;
-    summary.totalReps += item.reps || 1;
-    const runPass = classifyRunPass(item.type);
+    summary.totalReps += getScriptRepCount(item);
+    const runPass = classifyRunPass(getScriptPlanningPlay(item).type);
     if (runPass === "run") summary.runCount += 1;
     else if (runPass === "pass") summary.passCount += 1;
   });
@@ -87,21 +87,22 @@ function buildScriptDerivedUiSignature(scriptItems) {
         ].join("~");
       }
 
+      const planning = getScriptPlanningPlay(item);
       return [
         "p",
         item.id || "",
         item.reps || 1,
-        item.type || "",
+        planning.type || "",
         item.tempo || "",
         item.personnel || "",
         // Timeline lineup controls are script-only display state. Include
         // them here so a whole-period toggle repaints its Lineup On/Off/Mix
         // button immediately instead of only marking the draft as unsaved.
         item.scriptHidePersonnel ? "1" : "0",
-        item.preferredSituation || "",
-        item.preferredDown || "",
-        item.preferredDistance || "",
-        item.preferredFieldPosition || "",
+        planning.preferredSituation || "",
+        planning.preferredDown || "",
+        planning.preferredDistance || "",
+        planning.preferredFieldPosition || "",
       ].join("~");
     })
     .join("|");
@@ -117,8 +118,8 @@ function getPeriodStats(separatorIndex, periodStatsMap) {
     const item = script[index];
     if (item.isSeparator) break;
     stats.playCount += 1;
-    stats.periodReps += item.reps || 1;
-    const runPass = classifyRunPass(item.type);
+    stats.periodReps += getScriptRepCount(item);
+    const runPass = classifyRunPass(getScriptPlanningPlay(item).type);
     if (runPass === "run") stats.runCount += 1;
     else if (runPass === "pass") stats.passCount += 1;
   }

@@ -613,6 +613,31 @@ function normalizeScriptPersonnelOverride(value) {
   ) || "";
 }
 
+// Interpret live coaching fields separately from the saved practice row.
+// A removed variant cannot silently turn into the base call.
+function resolveScriptPracticeCall(row) {
+  const source = resolveWorkflowPlay(row);
+  if (!source) return null;
+  const variant = row.scriptPersonnelVariantId || row.personnelVariantId || "base";
+  if (variant !== "base") {
+    const play = getEffectivePlayVariant(source, variant);
+    return play?.personnelVariantId === variant ? { source, variant, play } : null;
+  }
+  const personnel = normalizeScriptPersonnelOverride(row.scriptPersonnelOverride);
+  return { source, variant, play: personnel ? { ...source, personnel } : source };
+}
+
+function getScriptPlanningPlay(row) {
+  if (!canAccessTab("playbook") || getCurrentAuthUser()?.role === "player") return row;
+  return resolveScriptPracticeCall(row)?.play || row;
+}
+
+function scriptPlanningState() {
+  return JSON.stringify([_pbPlaybookWriteSession(), blockedArtifactReviewAuthGeneration,
+    activeScriptSaveId, scriptEditorRevision, script, script.map((row) =>
+      row.isSeparator ? null : getScriptPlanningPlay(row))]);
+}
+
 function getScriptPersonnelVariantId(play) {
   const requested = String(play?.scriptPersonnelVariantId || "").trim();
   if (!requested || typeof getPlayPersonnelVariant !== "function") return "base";

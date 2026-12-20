@@ -1,6 +1,6 @@
 # BCOffense feature audit and proposed roadmap
 
-19 December 2026 · Original inventory at v2223 · Updated through v2239
+19 December 2026 · Original inventory at v2223 · Updated through v2240
 
 ## Winter cleanup decisions
 
@@ -9,6 +9,13 @@
 - **Keep Installation and grading separate.** Plan Health already distinguishes teaching, scheduled reps and permission-limited logs. A missing or inaccessible checklist stays unchecked. Plan Health and Script can add selected components directly to Installation.
 - **Keep the existing constraint checks in their respective workflows.** Use the Playbook Classification Audit for declarations and the Call Sheet for actual placements. The [label guide](../architecture/PLAY_LABELS.md) describes current routing and review.
 - **Leave Identity and Vision unchanged.** The earlier proposals below are on hold. No navigation or permissions have been withdrawn. Scout recommendations now show opponent and sample evidence. See the [Scout guide](../architecture/PLAY_LABELS.md#trace-a-scout-recommendation).
+
+## Smart Script audit · v2240
+
+- Removed the sequencing bonus for blank downs. Hit charts supply direction only. Type variety and run/pass balance share the editor vocabulary.
+- Connected the preview to the existing Game Plan and Installation reviews. Staff see coverage for each period without changing the plan.
+- Combined preferred-field application for a selection, period and whole practice. Smart Script uses the same fill-only behavior for manual coaching fields.
+- Browser suites 112 and 149 cover period navigation, current and historical practice rows, scoring, cancellation, undo and stale reviews.
 
 ## Practice and game-week audit · v2239
 

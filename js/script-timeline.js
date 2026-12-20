@@ -42,7 +42,7 @@ function getScriptTimelineSituationLabels(play) {
 function getTopScriptTimelineSituations(periodPlays, maxItems = 3) {
   const counts = new Map();
   periodPlays.forEach((play) => {
-    const reps = parseInt(play?.reps, 10) || 1;
+    const reps = getScriptRepCount(play);
     getScriptTimelineSituationLabels(play).forEach((label) => {
       counts.set(label, (counts.get(label) || 0) + reps);
     });
@@ -64,7 +64,7 @@ function buildScriptTimelineBalance(periodPlays) {
   let totalReps = 0;
 
   periodPlays.forEach((play) => {
-    const reps = parseInt(play?.reps, 10) || 1;
+    const reps = getScriptRepCount(play);
     const family = getScriptTimelinePlayFamily(play);
     totalReps += reps;
     if (family === "run") runReps += reps;
@@ -86,7 +86,9 @@ function buildScriptTimelinePeriods(renderContext) {
   script.forEach((item, index) => {
     if (!item?.isSeparator) return;
 
-    const periodPlays = getScriptTimelinePeriodPlays(index);
+    const periodPlays = getScriptTimelinePeriodPlays(index).map((row) => ({
+      ...getScriptPlanningPlay(row), reps: row.reps,
+    }));
     const stats = getPeriodStats(index, periodStatsMap);
     const balance = buildScriptTimelineBalance(periodPlays);
     periods.push({

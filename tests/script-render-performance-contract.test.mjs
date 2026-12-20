@@ -67,6 +67,8 @@ const sandbox = {
   UI_COLORS: { periodDefault: "#123456" },
   createRAFRenderer: (fn) => fn,
   classifyRunPass: (type) => type.toLowerCase(),
+  getScriptPlanningPlay: (row) => row,
+  getScriptRepCount: (row) => Number(row.reps) || 1,
   escapeHtml: String,
   scriptWristband: null,
   getPeriodPersonnelVisibilityState: () => assert.fail("the timeline does not need lineup state"),

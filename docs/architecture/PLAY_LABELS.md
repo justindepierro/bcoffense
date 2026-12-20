@@ -1,6 +1,6 @@
 # How BCOffense labels a play
 
-Updated for v2239. Use this guide when a call looks assigned somewhere unexpected.
+Updated for v2240. Use this guide when a call looks assigned somewhere unexpected.
 
 ## Review practice coverage
 
@@ -13,6 +13,16 @@ Updated for v2239. Use this guide when a call looks assigned somewhere unexpecte
 **Script → Reconcile with Game Plan** offers the same review across drafted buckets. Previous Script rows stay in place, including older calls removed from the board. The separate **Load Game Plan** and **Load JV** library actions include Holding. **Create Script** in Game Plan appends new periods for unscheduled calls in board order.
 
 All four paths resolve the current Playbook source and approved personnel version, retaining the season boundary. Board-only personnel labels stay local. A Script personnel override counts toward matching personnel only. Missing or ambiguous sources and removed variants stay at the source for review.
+
+## Read a Smart Script preview
+
+For staff with Playbook access, Smart Script, period totals and the timeline use the current linked call and approved personnel version. A Script-only or unresolved row retains its saved fields for sorting. It cannot establish Game Plan membership or teaching status. Saved practice records stay intact.
+
+**Down Progression** gives points only for a declared match. A call marked for second and third down can earn either bonus. An unmarked play can still land in the third slot because the other sequencing rules also contribute. A slot never assigns a down. **Flow** shows the hit-chart direction. **R/P** uses the editor type. Option counts as a run, and aliases such as Pass and Dropback share a type for variety scoring.
+
+**Plan & teaching** lists matching buckets and missing components where available. The period summary counts distinct matched versions and adds planned reps from each matching row. Reordering cannot add a missing call or check an Installation item. Use **To Period** for additional calls.
+
+**Apply Smart Script** keeps the preview order and fills empty hashes and defensive looks. **Apply Preferred** fills empty fields without reordering. Both preserve manually entered values and stop if the practice or linked editor data changes during review.
 
 ## Trace a Scout recommendation
 

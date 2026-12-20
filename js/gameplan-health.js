@@ -101,14 +101,8 @@ function _gpPracticeKey(source, variant, personnel) {
 }
 
 function _gpScriptPracticeKey(row) {
-  const source = resolveWorkflowPlay(row);
-  if (!source) return "";
-  const variant = row.scriptPersonnelVariantId || row.personnelVariantId || "base";
-  const personnel = variant === "base"
-    ? normalizeScriptPersonnelOverride(row.scriptPersonnelOverride) || source.personnel
-    : getPlayPersonnelVariant(source, variant)?.personnel;
-  if (variant !== "base" && !personnel) return "";
-  return _gpPracticeKey(source, variant, personnel);
+  const call = resolveScriptPracticeCall(row);
+  return call ? _gpPracticeKey(call.source, call.variant, call.play.personnel) : "";
 }
 
 function _gpPlannedReps() {

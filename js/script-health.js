@@ -200,14 +200,10 @@ function scriptTeachingSummary(review) {
     }
     const count = getScriptRepCount(row);
     reps += count;
-    const source = resolveWorkflowPlay(row);
-    const variant = row.scriptPersonnelVariantId || row.personnelVariantId || "base";
-    let play = row;
+    const call = resolveScriptPracticeCall(row);
+    const play = call?.play || row;
     let status = "No unique current Playbook match";
-    if (source && (variant === "base" || getPlayPersonnelVariant(source, variant))) {
-      play = variant === "base"
-        ? { ...source, personnel: normalizeScriptPersonnelOverride(row.scriptPersonnelOverride) || source.personnel }
-        : getEffectivePlayVariant(source, variant);
+    if (call) {
       const rating = reviewTeachingCall(review, play);
       if (rating?.maxStars) {
         const missing = rating.details.filter((item) => !item.installed);

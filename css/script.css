@@ -8261,8 +8261,9 @@ body:not(.is-mobile-screen) #script.panel.active .script-container {
 }
 
 /* In shallow desktop windows the timeline and controls can consume the
-   entire practice pane. Let them scroll away with the rows. */
-@media screen and (max-height: 680px) {
+   entire practice pane. Keep the header fixed when a wide desktop has
+   space for both the column labels and a play below the timeline. */
+@media screen and (max-height: 619px), screen and (max-width: 1180px) and (max-height: 680px) {
   body:not(.is-mobile-screen):not([data-auth-role="player"]) #script.panel.active .script-list {
     overflow-y: auto;
     overscroll-behavior: contain;

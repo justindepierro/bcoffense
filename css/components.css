@@ -8164,3 +8164,19 @@ body > .header-overflow-menu {
 }
 .local-editor-copy span { flex: 1 1 180px; }
 .local-editor-copy button { min-height: 44px; }
+
+.smart-preview-note {
+  margin: 0 0 var(--space-sm);
+  color: var(--color-text-muted);
+  line-height: 1.4;
+}
+.smart-preview-table .smart-preview-coverage td {
+  padding: 7px 8px;
+  font-weight: 600;
+  color: var(--color-text);
+  background: var(--color-bg-light);
+}
+.smart-preview-status {
+  min-width: 140px;
+  overflow-wrap: anywhere;
+}

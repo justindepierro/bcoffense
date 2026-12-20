@@ -242,3 +242,91 @@ test("Script totals, period ratios and Smart Script agree on legacy and current 
   expect(await page.evaluate(() => script.filter((row) => !row.isSeparator).map((row) => row.type)))
     .toEqual([...mixedTypes, ...passTypes]);
 });
+
+test("Smart Script reads current editor downs and approved versions without rewriting practice copies", async ({ page }) => {
+  const before = await page.evaluate(() => {
+    const source = { id: "editor", play: "Current Option", type: "Option", preferredDown: "2, 3",
+      preferredHash: "Right", practiceCoverage: "Cover 2", practiceFront: "Even", personnel: "11",
+      formation: "Trips", hitChart1: "Right flat",
+      personnelVariants: [{ id: "heavy", personnel: "22", overrides: { formation: "Wing" } }] };
+    plays = [source, { ...source, id: "other", play: "Other", preferredDown: "", type: "Pass" }];
+    invalidatePlaybookRuntimeIndex();
+    const board = _gpCreateEmptyBoard();
+    board.assignments.Run = [{ ...source, personnelVariantId: "heavy" }];
+    board.assignments.Pass = [...board.assignments.Run];
+    board.assignments[GP_HOLDING_ID] = [plays[1]];
+    _gpSaveBoards({ [_gpActiveOpponentKey()]: board });
+    saveInstallationData({ installed: { formation: ["Trips"], play: ["Current Option"], personnel: ["22"] } });
+    Object.assign(script[1], { playbookId: source.id, type: "Pass", scriptPersonnelVariantId: "heavy",
+      preferredDown: "1", hash: "L", reps: "3", notes: "Keep me" });
+    Object.assign(script[2], { playbookId: "other", preferredDown: "3", practiceCoverage: "Stale look" });
+    renderScript();
+    return JSON.stringify(script);
+  });
+  await expect(page.locator("#statRun")).toHaveText("1");
+  await expect(page.locator("#statReps")).toHaveText("7");
+  await expect(page.locator("#scriptTimeline .script-timeline-card").first()).toHaveAttribute("aria-label", /2nd Down.*3rd Down/);
+  await openForPeriod(page);
+  const dialog = modal(page);
+  await dialog.getByRole("button", { name: /Preview/ }).click();
+  const current = dialog.getByRole("row").filter({ hasText: "Current Option" });
+  await expect(current).toContainText("2nd / 3rd");
+  await expect(current).toContainText("Wing");
+  await expect(current).toContainText("22");
+  await expect(current).toContainText("Needs teaching · Wing");
+  await expect(current.locator(".hash-arrow")).toHaveText("→ Right");
+  await expect(current.getByRole("cell").nth(1)).toHaveText("Left");
+  await expect(dialog.locator(".smart-preview-coverage")).toContainText("1 of 1 drafted calls · 3 planned reps");
+  const other = dialog.getByRole("row").filter({ has: page.getByRole("cell", { name: "Other", exact: true }) });
+  await expect(other.getByRole("cell").nth(7)).toHaveText("-");
+  await expect(other).toContainText("Outside plan");
+  expect(await page.evaluate(() => JSON.stringify(script))).toEqual(before);
+  await dialog.getByRole("button", { name: /Apply Smart Script/ }).click();
+  const rows = await page.evaluate(() => script.slice(1, 3).sort((a, b) => b.id.localeCompare(a.id)));
+  expect(rows[0]).toMatchObject({ id: "zone", play: "Power Zone", type: "Pass", preferredDown: "1",
+    hash: "L", defCoverage: "Original coverage", defFront: "Even", notes: "Keep me", reps: "3" });
+  expect(rows[1].defCoverage).toBe("Cover 2");
+});
+
+test("Down bonuses require explicit matches and a changed editor invalidates the preview", async ({ page }) => {
+  await page.evaluate(() => {
+    plays = [{ ...script[1], preferredDown: "2 / 3" }];
+    invalidatePlaybookRuntimeIndex();
+  });
+  await openForPeriod(page);
+  const dialog = modal(page);
+  await dialog.locator("#ssDownTarget").selectOption("4");
+  expect(await page.evaluate(() => {
+    const config = { ...getSmartScriptConfig(), _returnBreakdown: true };
+    config.downProgression = { ...config.downProgression, cycle: 2, weight: 6 };
+    return ["", "3", "2 / 4", "4th"].map((preferredDown) =>
+      scoreCandidate({ preferredDown }, 1, [{}], config).breakdown.downProg);
+  })).toEqual([0, 0, 60, 60]);
+  await dialog.getByRole("button", { name: /Preview/ }).click();
+  await page.evaluate(() => { plays[0].preferredDown = ""; });
+  await dialog.getByRole("button", { name: /Apply Smart Script/ }).click();
+  await expect(page.locator(".toast.show")).toContainText("Playbook updated");
+  expect(await liveIds(page)).toEqual(currentOrder);
+});
+
+test("Apply Preferred fills empty fields only and refuses a stale selection", async ({ page }) => {
+  await page.evaluate(() => {
+    plays = [{ ...script[1], preferredHash: "Middle", practiceFront: "Even", practiceCoverage: "Cover 2" },
+      { ...script[2], practiceCoverage: "" }];
+    script[1].hash = "R";
+    invalidatePlaybookRuntimeIndex();
+    void applyPreferredForPeriod(0);
+  });
+  const apply = page.getByRole("dialog", { name: "Apply Preferred" }).getByRole("button", { name: "Apply", exact: true });
+  await apply.click();
+  await expect(page.locator(".toast.show")).toContainText("Applied preferred fields");
+  const rows = await page.evaluate(() => script.slice(1, 3));
+  expect(rows[0]).toMatchObject({ hash: "R", defCoverage: "Original coverage", defFront: "Even" });
+  expect(rows[1].defCoverage).toBeUndefined();
+  await page.evaluate(() => { void applyPreferredFields(); });
+  await expect(apply).toBeVisible();
+  await page.evaluate(() => { script[4].notes = "Later edit"; });
+  await apply.click();
+  await expect(page.locator(".toast.show")).toContainText("Practice or Playbook changed");
+  expect(await page.evaluate(() => script[4].hash)).toBeUndefined();
+});

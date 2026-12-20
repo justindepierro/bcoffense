@@ -15,7 +15,7 @@ function openSmartScriptForPeriod(separatorIndex, trigger) {
 function showSmartScriptDialog(period, returnFocus) {
   const modal = document.getElementById("smartScriptModal");
   if (!modal) return;
-  smartScriptSession = { period, returnFocus, script, revision: scriptEditorRevision, activeId: activeScriptSaveId, preview: null };
+  smartScriptSession = { period, returnFocus, script, state: scriptPlanningState(), preview: null };
   modal.classList.add("show");
   document.getElementById("smartScriptTitle").textContent = period
     ? `🧠 Smart Script — ${period.label || "Period"}`
@@ -54,25 +54,13 @@ function normalizeHash(h) {
 }
 
 function inferHashFromHitChart(play) {
-  const charts = [play.hitChart1, play.hitChart2, play.hitChart3].filter(
-    Boolean,
-  );
-  if (charts.length === 0) return { hash: "", isRun: false };
-
-  const hitChart = charts[0].trim();
-  const words = hitChart.toLowerCase().split(/\s+/);
-  const first = words[0] || "";
-  const last = words[words.length - 1] || "";
-
-  if (first === "left" || first === "l") return { hash: "Left", isRun: false };
-  if (first === "right" || first === "r") return { hash: "Right", isRun: false };
-  if (first === "middle" || first === "m") return { hash: "Middle", isRun: false };
-
-  if (last === "left" || last === "l") return { hash: "Left", isRun: true };
-  if (last === "right" || last === "r") return { hash: "Right", isRun: true };
-  if (last === "middle" || last === "m") return { hash: "Middle", isRun: true };
-
-  return { hash: "", isRun: true };
+  const chart = [play.hitChart1, play.hitChart2, play.hitChart3].find(Boolean);
+  const words = String(chart || "").trim().toLowerCase().split(/\s+/);
+  // Direction may be written first or last. Neither position declares type.
+  for (const word of [words[0], words.at(-1)]) {
+    if (["left", "l", "right", "r", "middle", "m"].includes(word)) return normalizeHash(word);
+  }
+  return "";
 }
 
 function getSmartScriptConfig() {
@@ -139,11 +127,11 @@ function scoreCandidate(candidate, pos, placed, config) {
 
   if (config.hashFlow.enabled && prev) {
     const prevHit = inferHashFromHitChart(prev);
-    const candidateHash = normalizeHash(candidate.preferredHash);
-    let prevResultHash =
-      prevHit.hash ||
-      normalizeHash(prev.preferredHash) ||
+    const candidateHash = normalizeHash(candidate.hash) || normalizeHash(candidate.preferredHash);
+    const prevResultHash =
+      prevHit ||
       normalizeHash(prev.hash) ||
+      normalizeHash(prev.preferredHash) ||
       "";
     let hashScore = 0;
     if (prevResultHash && candidateHash) {
@@ -160,7 +148,7 @@ function scoreCandidate(candidate, pos, placed, config) {
   }
 
   if (config.startHash.enabled && placed.length === 0) {
-    const candidateHash = normalizeHash(candidate.preferredHash);
+    const candidateHash = normalizeHash(candidate.hash) || normalizeHash(candidate.preferredHash);
     let startScore = 0;
     if (candidateHash === config.startHash.hash) {
       startScore = 15;
@@ -176,11 +164,8 @@ function scoreCandidate(candidate, pos, placed, config) {
     const isTargetPosition = posInSequence % config.downProgression.cycle === 0;
     let downScore = 0;
     if (isTargetPosition) {
-      const candidateDown = (candidate.preferredDown || "").toString().trim();
       if (playPreferenceMatches(candidate, "preferredDown", [config.downProgression.targetDown])) {
         downScore = config.downProgression.weight * 10;
-      } else if (candidateDown === "") {
-        downScore = config.downProgression.weight * 2;
       }
     }
     score += downScore;
@@ -188,8 +173,8 @@ function scoreCandidate(candidate, pos, placed, config) {
   }
 
   if (config.typeVariety.enabled && prev) {
-    const prevType = (prev.type || "").toLowerCase();
-    const candidateType = (candidate.type || "").toLowerCase();
+    const prevType = canonicalPlayType(prev.type).toLowerCase();
+    const candidateType = canonicalPlayType(candidate.type).toLowerCase();
     let typeScore = 0;
     if (prevType === candidateType) {
       typeScore -= config.typeVariety.weight * 6;
@@ -209,7 +194,7 @@ function scoreCandidate(candidate, pos, placed, config) {
     if (placed.length >= 2) {
       const prevPrev = placed[placed.length - 2];
       if (
-        (prevPrev.type || "").toLowerCase() === prevType &&
+        canonicalPlayType(prevPrev.type).toLowerCase() === prevType &&
         prevType === candidateType
       ) {
         typeScore -= config.typeVariety.weight * 10;
@@ -261,7 +246,7 @@ function scoreCandidate(candidate, pos, placed, config) {
     config.runPassBalance.enabled &&
     placed.length > 0
   ) {
-    const targetRunPct = (config.runPassBalance.targetRunPct || 50) / 100;
+    const targetRunPct = (config.runPassBalance.targetRunPct ?? 50) / 100;
     const candidateRunPass = classifyRunPass(candidate.type);
     let runPassScore = 0;
     if (candidateRunPass !== "either") {
@@ -402,9 +387,10 @@ function closeSmartScript() {
 function getCurrentSmartScriptSession() {
   const session = smartScriptSession;
   if (!session) return null;
-  if (session.script === script && session.revision === scriptEditorRevision && session.activeId === activeScriptSaveId) return session;
+  if (session.script === script && (!session.period || script.includes(session.period)) &&
+      canEditUser() && canAccessTab("script") && session.state === scriptPlanningState()) return session;
   closeSmartScript();
-  showToast("Practice changed. Reopen Smart Script to review the current plays.", { type: "warning" });
+  showToast("Practice changed or Playbook updated. Reopen Smart Script to review the current calls.", { type: "warning" });
   return null;
 }
 
@@ -412,13 +398,59 @@ function planSmartScript(session, config) {
   const periods = getScriptPeriods().filter(({ separator }) => !session.period || separator === session.period);
   return periods.map(({ separator, plays }) => {
     let nextHash = config.startHash.enabled ? config.startHash.hash : "";
-    const rows = runSmartScript(plays, config).map((play) => {
-      const hash = nextHash || normalizeHash(play.preferredHash);
-      nextHash = inferHashFromHitChart(play).hash;
-      return { play, hash };
+    // Sort a separate view so a Playbook refresh never replaces practice
+    // identities, locally entered looks, reps, notes or assignments.
+    const originals = new Map(plays.map((row) => [{ ...getScriptPlanningPlay(row), hash: row.hash }, row]));
+    const rows = runSmartScript([...originals.keys()], config).map((play) => {
+      const original = originals.get(play);
+      const hash = original.hash ? normalizeHash(original.hash) || original.hash : nextHash || normalizeHash(play.preferredHash);
+      nextHash = inferHashFromHitChart(play);
+      return { play, original, hash };
     });
     return { separator, rows };
   });
+}
+
+function smartScriptCoverageContext() {
+  const board = canAccessTab("gameplan") ? _gpLoadBoards()[_gpActiveOpponentKey()] : null;
+  return {
+    groups: board ? _gpPracticeCoverage(board).groups : null,
+    checklist: getTeachingChecklist(),
+  };
+}
+
+function smartScriptPeriodCoverage(rows, context) {
+  const { groups, checklist } = context;
+  const covered = new Set();
+  let reps = 0;
+  let missing = 0;
+  const labels = rows.map(({ original }) => {
+    const call = resolveScriptPracticeCall(original);
+    if (!call) return "Script copy";
+    const key = _gpPracticeKey(call.source, call.variant, call.play.personnel);
+    const group = groups?.get(key);
+    const labels = [];
+    if (group) {
+      covered.add(key);
+      reps += getScriptRepCount(original);
+      labels.push([...group.boxes].join(" · "));
+    } else if (groups) {
+      labels.push("Outside plan");
+    }
+    if (checklist) {
+      const rating = getPlayInstallRating(call.play, checklist);
+      const gaps = rating.details.filter((item) => !item.installed);
+      if (gaps.length) {
+        missing++;
+        labels.push("Needs teaching · " + gaps.map((item) => item.value).join(", "));
+      } else if (rating.maxStars) labels.push("Installed");
+    }
+    return labels.join(" / ") || "—";
+  });
+  const summary = [];
+  if (groups?.size) summary.push(`${covered.size} of ${groups.size} drafted calls · ${reps} planned rep${reps === 1 ? "" : "s"} in this period`);
+  if (checklist && missing) summary.push(missing + (missing === 1 ? " row needs teaching" : " rows need teaching"));
+  return { summary: summary.join(" · "), labels };
 }
 
 function previewSmartScript() {
@@ -428,14 +460,18 @@ function previewSmartScript() {
   const periods = planSmartScript(session, config);
   session.preview = periods;
   const previewEl = document.getElementById("smartScriptPreview");
+  const context = smartScriptCoverageContext();
   let html =
-    '<table class="smart-preview-table"><thead><tr><th>#</th><th>Hash</th><th>Type</th><th>R/P</th><th>Formation</th><th>Play</th><th>Personnel</th><th>Down</th><th>Flow</th><th>Score</th></tr></thead><tbody>';
+    '<p class="smart-preview-note">Current Playbook preferences guide the order. Script copies without a unique match use their saved fields. Existing hashes and defensive looks stay in place.</p>' +
+    '<table class="smart-preview-table"><thead><tr><th>#</th><th>Hash</th><th>Type</th><th>R/P</th><th>Formation</th><th>Play</th><th>Personnel</th><th>Down</th><th>Flow</th><th>Score</th><th>Plan &amp; teaching</th></tr></thead><tbody>';
   let num = 1;
 
   periods.forEach((period) => {
     if (period.separator) {
-      html += `<tr style="background:${UI_COLORS.bgDarkNav};color:var(--color-text-inverse);font-weight:600;"><td colspan="10">${escapeHtml(period.separator.label || "Period")}</td></tr>`;
+      html += `<tr style="background:${UI_COLORS.bgDarkNav};color:var(--color-text-inverse);font-weight:600;"><td colspan="11">${escapeHtml(period.separator.label || "Period")}</td></tr>`;
     }
+    const coverage = smartScriptPeriodCoverage(period.rows, context);
+    if (coverage.summary) html += `<tr class="smart-preview-coverage"><td colspan="11">${escapeHtml(coverage.summary)}</td></tr>`;
     const sorted = period.rows.map(({ play }) => play);
     const breakdownConfig = { ...config, _returnBreakdown: true };
     let runs = 0;
@@ -448,12 +484,7 @@ function previewSmartScript() {
       else if (runPass === "pass") passes++;
       const runPassLabel = runPass === "run" ? "🏃R" : runPass === "pass" ? "🏈P" : "~";
 
-      let arrow = "";
-      if (hitResult.hash) {
-        arrow = hitResult.isRun
-          ? `🏃 ${hitResult.hash}`
-          : `🏈 → ${hitResult.hash}`;
-      }
+      const arrow = hitResult ? "→ " + hitResult : "";
 
       const placedBefore = sorted.slice(0, index);
       const result = scoreCandidate(play, index, placedBefore, breakdownConfig);
@@ -487,16 +518,17 @@ function previewSmartScript() {
         <td>${escapeHtml(play.formation || "")}</td>
         <td>${escapeHtml(play.play || "")}</td>
         <td>${escapeHtml(play.personnel || "")}</td>
-        <td>${escapeHtml(play.preferredDown || "-")}</td>
+        <td>${escapeHtml(formatDownOrdinal(play.preferredDown) || "-")}</td>
         <td class="hash-arrow">${arrow}</td>
         <td title="${escapeHtml(tooltip)}" style="color:${scoreColor};cursor:help;font-weight:600;">${scoreVal > 0 ? "+" : ""}${scoreVal}</td>
+        <td class="smart-preview-status">${escapeHtml(coverage.labels[index])}</td>
       </tr>`;
     });
 
     const total = runs + passes;
     if (total > 0) {
       const runPct = Math.round((runs / total) * 100);
-      html += `<tr style="background:${UI_COLORS.bgDarkNav};color:var(--color-white-alpha-70);font-size:0.85em;"><td colspan="10">📊 Period R/P: ${runs}R / ${passes}P (${runPct}% run)</td></tr>`;
+      html += `<tr style="background:${UI_COLORS.bgDarkNav};color:var(--color-white-alpha-70);font-size:0.85em;"><td colspan="11">📊 Period R/P: ${runs}R / ${passes}P (${runPct}% run)</td></tr>`;
     }
   });
 
@@ -507,17 +539,14 @@ function previewSmartScript() {
 function applySmartScript() {
   const session = getCurrentSmartScriptSession();
   if (!session) return;
+  if (_storageArtifactHeldForReview("script", true)) return;
   const plan = session.preview || planSmartScript(session, getSmartScriptConfig());
 
   saveScriptState();
   const newScript = plan.flatMap(({ separator, rows }) => {
-    const updated = rows.map(({ play, hash }) => {
-      if (hash) play.hash = hash.charAt(0);
-      if (play.practiceFront) play.defFront = play.practiceFront;
-      if (play.practiceCoverage) play.defCoverage = play.practiceCoverage;
-      if (play.practiceStunt) play.defStunt = play.practiceStunt;
-      if (play.practiceBlitz) play.defBlitz = play.practiceBlitz;
-      return play;
+    const updated = rows.map(({ play, original, hash }) => {
+      Object.assign(original, scriptPreferredUpdates(original, { ...play, preferredHash: hash?.charAt(0) }));
+      return original;
     });
     return separator ? [separator, ...updated] : updated;
   });
