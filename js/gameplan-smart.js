@@ -3,6 +3,17 @@
    Split out of gameplan.js — see AGENTS.md for ownership map.
    ========================================================================= */
 
+function openGamePlanPlacementHistory() {
+  const history = _gpEnsureBoard().placementHistory || [];
+  const rows = history.slice().reverse().map(({ at, call, method, from, to }) => {
+    const destination = from ? `${from} → ${to}` : to;
+    return `<li><strong>${escapeHtml(call)}</strong><br>${escapeHtml(destination)}<br><small>${escapeHtml(method)} · ${escapeHtml(new Date(at).toLocaleString())}</small></li>`;
+  });
+  showModal(`<p>Newest placements on this plan appear first. Earlier placements have no recorded history. A play may have moved or been removed since then.</p>
+    ${rows.length ? `<ol class="gp-placement-history">${rows.join("")}</ol>` : "<p>No placements recorded yet.</p>"}`,
+    { title: "Placement History" });
+}
+
 function openGamePlanStats() {
   const board = _gpEnsureBoard();
   const allPlays = _gpAllDraftedPlays(board);
@@ -414,7 +425,7 @@ async function gpSuggestFillBox(boxId) {
     showToast("The Game Plan changed. Reopen Suggest to review the current bucket.", { type: "warning" });
     return;
   }
-  _gpAddSigsToBox([choice], boxId);
+  _gpAddSigsToBox([choice], boxId, { method: "Manual · Suggested play" });
 }
 
 /* -------------------------------------------------------------------------
@@ -1119,7 +1130,7 @@ function _gpEnsureSmartRecommendationBox(group) {
 function _gpAddSmartRecommendations(group, sigs) {
   if (!group || !Array.isArray(sigs) || sigs.length === 0) return;
   _gpEnsureSmartRecommendationBox(group);
-  _gpAddSigsToBox(sigs, group.targetId);
+  _gpAddSigsToBox(sigs, group.targetId, { method: "Automatic · Smart Builder" });
 }
 
 function addSmartGamePlanRecommendationGroup(groupId) {
@@ -1182,6 +1193,7 @@ function addSmartGamePlanTopPicks() {
           ? copyPlayWithSourceIdentity(play)
           : { ...play },
       );
+      _gpRecordPlacement(board, group.targetId, play, "Automatic · Smart Builder top picks");
       existing.add(_gpAssignmentIdentity(play));
       added += 1;
     });
@@ -1499,7 +1511,7 @@ async function _gpCreateBucketFromTemplate(template) {
         { title: "Auto-fill bucket?", icon: "✨", confirmText: `Add ${matches.length}`, cancelText: "Skip" },
       );
       if (ok) {
-        _gpAddSigsToBox(matches.map(_gpPlaySignature), id);
+        _gpAddSigsToBox(matches.map(_gpPlaySignature), id, { method: "Automatic · Bucket template" });
         showToast(`Added ${matches.length} plays to “${trimmed}”`, { type: "success" });
       }
     } else {

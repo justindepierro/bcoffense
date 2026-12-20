@@ -561,6 +561,7 @@ function autoRouteHoldingBox() {
           .some((p) => _gpAssignmentIdentity(p) === _gpAssignmentIdentity(play));
         if (!exists) {
           b.assignments[destination].push(play);
+          _gpRecordPlacement(b, destination, play, "Automatic · " + _gpRouteReason(b, destination, play), GP_HOLDING_ID);
           routed += 1;
         } else {
           stillHolding.push(play);
@@ -940,6 +941,7 @@ async function openGamePlanDuplicatePersonnelVariant(boxId, sig) {
     if (selected === "base") delete copy.personnelVariantId;
     else copy.personnelVariantId = selected;
     nextList.push(copy);
+    _gpRecordPlacement(nextBoard, boxId, copy, "Manual · Personnel version");
   });
   requestRenderGamePlan();
   const choice = available.find((option) => option.id === selected);
@@ -1095,6 +1097,7 @@ async function openGamePlanPersonnelVariantsPicker(combined) {
       if (option.id === "base") delete copy.personnelVariantId;
       else copy.personnelVariantId = option.id;
       nextList.push(copy);
+      _gpRecordPlacement(nextBoard, ref.boxId, copy, "Manual · Personnel version");
     });
   });
   requestRenderGamePlan();
@@ -1158,6 +1161,7 @@ function _gpOpenPlayContextMenu(e, boxId, sig, rawIdx, trigger) {
         const copy = copyPlayWithSourceIdentity(source);
         if (source._gpFlags) copy._gpFlags = { ...source._gpFlags };
         destination.push(copy);
+        _gpRecordPlacement(currentBoard, dest, copy, "Manual · Copy", boxId);
         duplicated = true;
       });
       if (!duplicated) {

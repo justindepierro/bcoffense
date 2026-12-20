@@ -61,14 +61,20 @@ test("Game Plan scenarios and touch tiles keep the same matches in the board and
   await expect(library).toContainText("Audit Low Counter");
   await expect(library).toContainText("Audit High Mesh");
   await expect(library).not.toContainText("Audit Goal Cross");
-  await expect(spot).toContainText("2 matching plays highlighted");
+  await expect(spot).toContainText("2 matching plays in drafted buckets");
   await expect(redZone).toBeFocused();
   await thirdLong.press("Enter");
   await expect(library).toContainText("Audit High Mesh");
   await expect(library).not.toContainText("Audit Low Counter");
-  await expect(spot).toContainText("1 matching play highlighted");
+  await expect(spot).toContainText("1 matching play in drafted buckets");
   await firstDown.press("Enter");
+  await expect(library).toContainText("Audit Low Counter");
+  await expect(library).not.toContainText("Audit Fill Power");
+  await spot.getByRole("button", { name: "Find More Plays (1)" }).click();
   await expect(library).toContainText("Audit Fill Power");
+  await expect(library).not.toContainText("Audit Low Counter");
+  await spot.getByRole("button", { name: "Back to Drafted" }).click();
+  await expect(library).toContainText("Audit Low Counter");
   await expect(spot).toContainText("Preference · 1st Down");
   await expect(spot).toContainText("1 library only");
   await expect(library).not.toContainText("Audit High Mesh");
@@ -77,7 +83,7 @@ test("Game Plan scenarios and touch tiles keep the same matches in the board and
 
   await touches.locator("summary").click();
   await h.press("Enter");
-  await expect(spot).toContainText("1 matching play highlighted");
+  await expect(spot).toContainText("1 matching play in drafted buckets");
   await expect(h).toBeFocused();
   await expect(h).toHaveAttribute("aria-pressed", "true");
   await expect(library).not.toContainText("Audit High Mesh");
@@ -416,6 +422,9 @@ test("Third-down preferences filter the library without adding calls to the draf
     const extra = { ...plays[4], preferredDown: "1, 3", preferredDistance: "Short / Long" };
     plays[4] = extra;
     invalidatePlaybookRuntimeIndex();
+    plays[3].preferredDown = "3";
+    plays[3].preferredDistance = "Long";
+    board.hiddenBoxes = ["Pass"];
     board.assignments[GP_HOLDING_ID][0].preferredDown = "3";
     board.assignments[GP_HOLDING_ID][0].preferredDistance = "Long";
     _gpSaveBoards({ [_gpActiveOpponentKey()]: board });
@@ -426,7 +435,12 @@ test("Third-down preferences filter the library without adding calls to the draf
   await expect(tile.locator(".gp-score-count")).toHaveText("1");
   await tile.click();
   await expect(page.locator(".gp-spotlight-banner")).toContainText("1 library only");
-  await expect(page.locator("#gpLibraryList")).toContainText("Audit Fill Power");
+  const list = page.locator("#gpLibraryList");
+  await expect(list).toContainText("Audit High Mesh");
+  await expect(list).not.toContainText("Audit Fill Power");
+  await page.getByRole("button", { name: "Find More Plays (1)" }).click();
+  await expect(list).toContainText("Audit Fill Power");
+  await expect(list).not.toContainText("Audit High Mesh");
   expect(await page.evaluate(() => _gpLoadBoards())).toEqual(before);
 });
 
@@ -472,4 +486,26 @@ test("only exact distinct answers satisfy drafted constraints or earn Script pai
     linked: [false, true, true, true, false, false], rank: [3, 3, 0], unchanged: true,
     staleBlocked: true, remaining: ["Power"],
   });
+});
+
+test("Game Plan records new placements once and leaves older calls untouched", async ({ page }) => {
+  const result = await page.evaluate(() => {
+    const before = _gpEnsureBoard();
+    const sig = _gpPlaySignature(plays[4]);
+    _gpAddSigsToBox([sig, sig], "Run");
+    _gpMoveBetweenBoxes("Run", GP_HOLDING_ID, sig, 1);
+    autoRouteHoldingBox();
+    const after = _gpEnsureBoard();
+    return { before, after };
+  });
+  expect(result.before.placementHistory).toBeUndefined();
+  expect(result.after.assignments.Run[0]).toEqual(result.before.assignments.Run[0]);
+  expect(result.after.placementHistory).toHaveLength(4);
+  expect(result.after.placementHistory[1]).toMatchObject({ from: "Opening runs", to: "Holding", method: "Manual · Move" });
+  await gamePlanAction(page, "Placement History");
+  const log = page.locator(".gp-placement-history");
+  await expect(log).toContainText("Manual · Library");
+  await expect(log).toContainText("Automatic · Play type");
+  await expect(log).toContainText("Audit Fill Power");
+  await expect(log).not.toContainText("Audit Low Counter");
 });

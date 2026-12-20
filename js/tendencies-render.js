@@ -1427,6 +1427,7 @@ function _tdApplyScoutGamePlanReview(review, calls, boxId) {
     const entries = board.assignments[id] ||= [];
     if (entries.some((entry) => gamePlanTransferCallsMatch(entry, play))) continue;
     entries.push({ ...play });
+    _gpRecordPlacement(board, id, play, "Transfer · Scout · " + (boxId ? "Selected bucket" : _gpRouteReason(board, id, play)));
     added++;
   }
   if (!added) {

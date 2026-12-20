@@ -3252,7 +3252,20 @@ body.gp-dragging-from-box .gp-trash-zone {
    v348: Spotlight system — Coverage Scoreboard / Touch Tracker tile clicks
    highlight matching boxes & plays, dim non-matching boxes.
    ========================================================================= */
+.gp-placement-history {
+  max-height: 50vh;
+  overflow-y: auto;
+  padding: 0;
+  list-style: none;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.gp-placement-history li {
+  padding: var(--space-sm) 0;
+  border-top: 1px solid var(--color-border);
+}
 .gp-spotlight-banner {
+  flex-wrap: wrap;
   display: flex;
   align-items: center;
   gap: var(--space-sm);
@@ -3272,7 +3285,7 @@ body.gp-dragging-from-box .gp-trash-zone {
   font-size: var(--font-size-md);
 }
 .gp-spotlight-text {
-  flex: 1;
+  flex: 1 1 15rem;
 }
 .gp-spotlight-text strong {
   color: var(--color-primary);

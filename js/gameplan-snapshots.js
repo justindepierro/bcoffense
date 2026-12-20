@@ -688,6 +688,9 @@ async function _gpLoadTemplate(templateId) {
   }
   const all = _gpLoadBoards();
   all[key] = _gpBoardFromTemplate(template);
+  for (const [boxId, calls] of Object.entries(all[key].assignments)) {
+    for (const play of calls) _gpRecordPlacement(all[key], boxId, play, "Transfer · Game Plan template");
+  }
   if (!_gpConfirmPlanWrite(() => _gpSaveBoards(all), "The Game Plan template could not be opened. Your current board is still open.")) return false;
   if (template.filterPreset) {
     clearGamePlanFilters();

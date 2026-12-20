@@ -315,7 +315,8 @@ function renderGamePlan() {
 
   const toolbarHtml = _gpRenderLibraryFilters(opponent);
   const onBoard = getGamePlanBoardMembership(board);
-  const filtered = _gpFilteredLibrary(board, onBoard);
+  const view = _gpLibraryView(board, onBoard, draftedPlays);
+  const filtered = view.visible;
   const batchRows = document.body.classList.contains("shell-phone") && filtered.length > GP_PHONE_LIBRARY_BATCH;
   const previousList = root.querySelector("#gpLibraryList");
   const keepRows = criteria === _gpRenderedLibraryCriteria && previousList?.dataset.matchCount &&
@@ -327,7 +328,7 @@ function renderGamePlan() {
       aria-label="Game Plan play library" aria-hidden="${libraryCollapsed ? "true" : "false"}">
       <div class="gp-library-header">
         <button type="button" class="btn btn-primary btn-sm gp-phone-assign" id="gpPhoneAssign" data-action="assignSelectedToGamePlanBox" ${_gpSelected.size ? "" : "hidden"}>Add (${_gpSelected.size})…</button>
-        <span class="gp-library-title">Library</span>
+        <span class="gp-library-title">${_gpFilters.spotlight?.kind === "scenario" ? (_gpFilters.spotlight.libraryOnly ? "Undrafted" : "Drafted") : "Library"}</span>
         <span class="gp-library-count">${_gpLibraryCountText(filtered.length)}</span>
         <button type="button" class="btn btn-sm btn-secondary gp-bulk-trigger" id="gpBulkSheetTrigger"
           data-action="openGamePlanBulkSheet" title="Bulk selection actions" aria-haspopup="dialog"
@@ -397,11 +398,12 @@ function renderGamePlan() {
       label = spot.name;
     }
     const matchCount = draftedPlays.filter(_gpPlayMatchesSpotlight).length;
-    const libraryOnly = filtered.filter((play) => !onBoard(play)).length;
+    const libraryOnly = view.libraryOnly ?? filtered.filter((play) => !onBoard(play)).length;
     spotlightBannerHtml = `
       <div class="gp-spotlight-banner" role="status">
         <span class="gp-spotlight-icon">${communicationIcon("target")}</span>
-        <span class="gp-spotlight-text"><strong>${spot.kind === "scenario" ? "Preference" : "Touches"} · ${escapeHtml(label)}</strong> — ${matchCount} matching play${matchCount === 1 ? "" : "s"} highlighted in drafted buckets · ${libraryOnly} library only</span>
+        <span class="gp-spotlight-text"><strong>${spot.kind === "scenario" ? "Preference" : "Touches"} · ${escapeHtml(label)}</strong> — ${matchCount} matching play${matchCount === 1 ? "" : "s"} in drafted buckets · ${libraryOnly} library only</span>
+        ${spot.kind === "scenario" ? `<button type="button" class="btn btn-sm btn-secondary" aria-controls="gpLibraryList" data-action="toggleGamePlanScenarioScope">${spot.libraryOnly ? "Back to Drafted" : `Find More Plays (${libraryOnly})`}</button>` : ""}
         <button class="gp-spotlight-clear" data-action="clearGamePlanSpotlight" title="Clear spotlight (Esc)">✕ Clear</button>
       </div>`;
   }
@@ -536,7 +538,7 @@ function _gpRenderLibraryFilters(opponent) {
         ${formations.map((f) => `<option value="${escapeHtml(f)}" ${_gpFilters.formation && _gpFilterValueMatches(f, _gpFilters.formation) ? "selected" : ""}>${escapeHtml(f)}</option>`).join("")}
       </select>
       ${_gpRenderMultiFilterDropdown("personnel", "Personnel Groups", personnel)}
-      <label class="gp-toolbar-toggle">
+      <label class="gp-toolbar-toggle" ${_gpFilters.spotlight?.kind === "scenario" ? "hidden" : ""}>
         <input id="gpHideAssigned" type="checkbox" ${_gpFilters.hideAssigned ? "checked" : ""}
           data-onchange="updateGamePlanFilter" data-arg="hideAssigned" data-pass="event" />
         Hide already drafted
@@ -1797,6 +1799,18 @@ function _gpRenderMediaCompletionScore(board, draftedPlays) {
     </details>`;
 }
 
+function toggleGamePlanScenarioScope() {
+  const spot = _gpFilters.spotlight;
+  if (spot?.kind !== "scenario") return;
+  spot.libraryOnly = !spot.libraryOnly;
+  _gpSelected.clear();
+  renderGamePlan();
+  if (document.getElementById("gpLibraryPane")?.getAttribute("aria-hidden") === "true") {
+    toggleGamePlanLibraryRail();
+  }
+  document.querySelector('[data-action="toggleGamePlanScenarioScope"]')?.focus({ preventScroll: true });
+}
+
 function applyGamePlanScenario(id) {
   const sc = GP_COVERAGE_SCENARIOS.find((s) => s.id === id);
   if (!sc) return;
@@ -1805,6 +1819,8 @@ function applyGamePlanScenario(id) {
     && _gpFilters.spotlight.id === id;
   _gpResetSpotlightFilters();
   if (!alreadyActive) {
+    _gpSelected.clear();
+    _gpFilters.hideAssigned = false;
     // Apply: set library filters AND turn on spotlight to highlight matching boxes/plays.
     Object.entries(sc.filters).forEach(([k, v]) => { _gpFilters[k] = v; });
     _gpFilters.showAdvanced = true;

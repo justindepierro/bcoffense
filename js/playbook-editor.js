@@ -2078,7 +2078,7 @@ function togglePlaybookGamePlan(filteredIdx) {
     // to sort on the Game Plan board — no separate "send to game plan" step.
     if (typeof _gpAddSigsToBox === "function" && typeof _gpPlaySignature === "function"
       && typeof GP_HOLDING_ID !== "undefined") {
-      _gpAddSigsToBox([_gpPlaySignature(play)], GP_HOLDING_ID);
+      _gpAddSigsToBox([_gpPlaySignature(play)], GP_HOLDING_ID, { method: "Manual · Play Editor" });
     } else {
       showToast(`🎯 Added to game plan vs ${gw.opponentName}`, {
         duration: 1500,

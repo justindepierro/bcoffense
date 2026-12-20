@@ -481,6 +481,7 @@ async function sendDashboardGamePlanToBoxes() {
             ? copyPlayWithSourceIdentity(play)
             : { ...play },
         );
+        _gpRecordPlacement(b, boxId, play, "Automatic · Opponent tags · " + _gpRouteReason(b, boxId, play));
         existing.add(sig);
         added += 1;
       });
@@ -1274,6 +1275,7 @@ async function sendWristbandToGamePlan() {
             return;
           }
           board.assignments[boxId].push({ ...p });
+          _gpRecordPlacement(board, boxId, p, "Transfer · Wristband · " + _gpRouteReason(board, boxId, p));
           existing.add(sig);
           added++;
         });
@@ -1304,6 +1306,7 @@ async function sendWristbandToGamePlan() {
           return;
         }
         board.assignments[choice].push({ ...p });
+        _gpRecordPlacement(board, choice, p, "Transfer · Wristband · Selected bucket");
         existing.add(sig);
         added++;
       });

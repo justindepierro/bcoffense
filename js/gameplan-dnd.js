@@ -451,6 +451,7 @@ function _gpAddSigsToBox(sigs, boxId, options = {}) {
           ? copyPlayWithSourceIdentity(play)
           : { ...play },
       );
+      _gpRecordPlacement(board, boxId, play, options.method || "Manual · Library");
       existingIdentities.add(primaryIdentity);
       added += 1;
     });
@@ -521,6 +522,7 @@ function _gpMoveBetweenBoxes(fromBoxId, toBoxId, sig, rawIdx) {
     }
     fromArr.splice(idx, 1);
     board.assignments[toBoxId].push(play);
+    _gpRecordPlacement(board, toBoxId, play, "Manual · Move", fromBoxId);
   });
   requestRenderGamePlan();
   if (blockedByExactVersion) {

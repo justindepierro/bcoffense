@@ -479,7 +479,7 @@ function _commandAddPlayToGamePlan(play) {
     showToast("Could not find a game plan box for that play.", { type: "error" });
     return;
   }
-  _gpAddSigsToBox([_gpPlaySignature(play)], boxId);
+  _gpAddSigsToBox([_gpPlaySignature(play)], boxId, { method: "Manual · Command" });
   if (typeof showTab === "function") showTab("gameplan");
 }
 

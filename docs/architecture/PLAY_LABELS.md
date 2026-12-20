@@ -1,6 +1,10 @@
 # How BCOffense labels a play
 
-Updated for v2229. Use this guide when a call looks assigned somewhere unexpected.
+Updated for v2230. Use this guide when a call looks assigned somewhere unexpected.
+
+## Trace a Game Plan placement
+
+Open **Game Plan → Actions → Placement History**. New additions, copies and moves record the call, time, bucket names and placement method on the board. Automatic routing can follow a bucket rule, fall back to play type or leave a transfer in Holding. The history follows saved plans. Loading a template with plays records fresh transfers. Opening an existing plan does not reconstruct older decisions. Use the board to check current membership after removals.
 
 ## Run the read-only Classification Audit
 
@@ -57,7 +61,7 @@ For the Call Sheet shot check, select **Shot Play** under Situation. Play Action
 | Playbook · Call Sheet chip | The current sheet contains the source call. The chip shows the first category. | Open the workflow panel for the complete list. The Game Plan section separately lists actual buckets, including hidden ones. |
 | Playbook · Game Plan filter | The call is on the active opponent's board, including Holding, or tagged for that opponent. | A tag can survive without a board assignment. A tag alone contributes no drafted reps or coverage. |
 | Game Plan · bucket | A snapshot is stored in that bucket on the selected opponent's board. | Check the renamed bucket, Holding and hidden buckets. A saved plan and a working board can differ. |
-| Game Plan · coverage tile or matrix | A drafted snapshot matches a preferred situation. | Check the saved down and distance. Rows of the matrix are actual buckets. Columns describe preferences. Clicking a tile also filters the library, which can show additional unassigned calls. |
+| Game Plan · coverage tile or matrix | A drafted snapshot matches a preferred situation. | Check the saved down and distance. Rows of the matrix are actual buckets. Columns describe preferences. A tile opens drafted matches. Find More Plays shows matching calls absent from the board. Holding is excluded from both views. Hidden buckets still count. A repeated draft can correspond to one library row. |
 | Call Sheet · third and short | A call was placed manually or through a transfer or fill. | Full Playbook auto-fill includes plays outside Game Plan. Default 3rd and Short requires down 3 and Short distance. The 2 Down box stays manual by default. Custom criteria can change this. There is no per-cell audit trail identifying the original action. |
 | Script · GP badge | The call came from a plan when added. | The stored source tracks the original board and boxes. Moving a card later does not rewrite old practice history. |
 | Scout recommendation | A play fits scouting evidence. | A recommendation is separate from a saved assignment. |

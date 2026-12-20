@@ -112,6 +112,11 @@ test("Game Plan keeps selected approved reps in order and rejects a stale oppone
   expect(await page.evaluate(() => _gpEnsureBoard().assignments.Run.map((entry) => _gpBoxDisplayPlay(entry).lineCall)))
     .toEqual(["Base Bob", "Heavy Bob"]);
   expect(await destinationRows(page, "gameplan")).toEqual(expectedPair);
+  expect(await page.evaluate(() => _gpEnsureBoard().placementHistory.map(({ method, call }) => [method, call])))
+    .toEqual([
+      ["Transfer · Script · Selected bucket", "11 · Doubles · Audit Counter"],
+      ["Transfer · Script · Selected bucket", "21 · Wing Tight · Audit Counter"],
+    ]);
   await page.screenshot({ path: info.outputPath("selected-script-game-plan.png"), animations: "disabled", scale: "css" });
 
   await goToTab(page, "script");

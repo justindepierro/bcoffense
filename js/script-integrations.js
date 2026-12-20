@@ -176,7 +176,11 @@ async function sendScriptToGamePlan(trigger = document.activeElement) {
   const saved = _gpUpdateBoard((latestBoard) => {
     Object.entries(byBox).forEach(([boxId, boxPlays]) => {
       const assignments = latestBoard.assignments[boxId] ||= [];
-      assignments.push(...boxPlays.map((play) => copyPlayWithSourceIdentity(play)));
+      for (const play of boxPlays) {
+        assignments.push(copyPlayWithSourceIdentity(play));
+        const reason = routeChoice === "option2" ? "Selected bucket" : _gpRouteReason(latestBoard, boxId, play);
+        _gpRecordPlacement(latestBoard, boxId, play, "Transfer · Script · " + reason);
+      }
     });
   });
   if (!saved) return;

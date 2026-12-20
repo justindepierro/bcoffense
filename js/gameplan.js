@@ -723,6 +723,7 @@ function _gpSyncLoadedWristbandBox(board, wristbandPlays) {
   if (!board.assignments || typeof board.assignments !== "object") {
     board.assignments = {};
   }
+  const previous = new Set((board.assignments[boxId] || []).map(_gpPlaySignature));
   const seen = new Set();
   board.assignments[boxId] = (Array.isArray(wristbandPlays) ? wristbandPlays : [])
     .filter(
@@ -734,6 +735,7 @@ function _gpSyncLoadedWristbandBox(board, wristbandPlays) {
       const signature = _gpPlaySignature(play);
       if (!signature || seen.has(signature)) return false;
       seen.add(signature);
+      if (!previous.has(signature)) _gpRecordPlacement(board, boxId, play, "Transfer · Loaded wristband");
       return true;
     })
     .map((play) => ({ ...play }));
@@ -937,10 +939,30 @@ function _gpFindPlayBySig(sig) {
 }
 
 // Friendly box label for toasts (turns "__holding" into "Holding", etc.)
-function _gpBoxLabel(boxId) {
+// Keep provenance on the board, separate from play snapshots and exports.
+// Call only after placement checks pass, in the same write as the assignment.
+function _gpRecordPlacement(board, boxId, play, method, fromBoxId = "") {
+  const history = board.placementHistory ||= [];
+  const display = _gpBoxDisplayPlay(play);
+  const call = [display.personnel, display.formation, display.play || display.basePlay]
+    .filter(Boolean).join(" · ") || "Unnamed play";
+  history.push({
+    at: Date.now(),
+    call,
+    method,
+    from: fromBoxId ? _gpBoxLabel(fromBoxId, board) : "",
+    to: _gpBoxLabel(boxId, board),
+  });
+}
+
+function _gpRouteReason(board, boxId, play) {
+  if (boxId === GP_HOLDING_ID) return "No matching bucket";
+  return _gpMatchingBoardBoxForPlay(play, board) === boxId ? "Bucket rule" : "Play type";
+}
+
+function _gpBoxLabel(boxId, board = _gpEnsureBoard()) {
   if (!boxId) return "";
   if (boxId === GP_HOLDING_ID) return "Holding";
-  const board = _gpEnsureBoard();
   const custom = board && Array.isArray(board.customBoxes)
     ? board.customBoxes.find((b) => b.id === boxId)
     : null;
@@ -1052,17 +1074,28 @@ function getGamePlanFlaggedCount(flag) {
    ------------------------------------------------------------------------- */
 
 function _gpFilteredLibrary(board, onBoard = getGamePlanBoardMembership(board)) {
-  if (!Array.isArray(plays)) return [];
+  return _gpLibraryView(board, onBoard).visible;
+}
+
+function _gpLibraryView(board, onBoard, draftedPlays) {
+  if (!Array.isArray(plays)) return { visible: [], libraryOnly: 0 };
+  const scenario = _gpFilters.spotlight?.kind === "scenario" ? _gpFilters.spotlight : null;
   const search = (_gpFilters.search || "").trim().toLowerCase();
-  return plays.filter(
+  const matches = plays.filter(
     (play) =>
       _gpPlayAllowedOnBoard(play, board) &&
       _gpPlayMatchesCurrentFilters(play, board, {
-        includeHideAssigned: true,
+        includeHideAssigned: !scenario,
         onBoard,
         search,
       }),
   );
+  if (!scenario) return { visible: matches };
+  // A parked call is neither drafted nor available as a new suggestion.
+  const available = matches.filter((play) => !onBoard(play));
+  if (scenario.libraryOnly) return { visible: available, libraryOnly: available.length };
+  const drafted = buildWorkflowLookup((draftedPlays || _gpAllDraftedPlays(board)).filter(_gpPlayMatchesSpotlight));
+  return { visible: matches.filter((play) => drafted(play)), libraryOnly: available.length };
 }
 
 function _gpFilterNorm(value) {
