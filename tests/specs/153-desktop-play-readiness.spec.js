@@ -434,3 +434,80 @@ test("A Call Sheet third-down label never assigns an identical play to Game Plan
   expect(result.chips[1]).not.toContain("pb-wf-script");
   expect(result.review).not.toContain("logged");
 });
+
+test("Plan and practice share only selected Installation components", async ({ page }) => {
+  await openPlaybook(page, "coach");
+  await goToTab(page, "gameplan");
+  const initial = { installed: { personnel: ["11"], legacy: ["keep"] }, order: { formation: ["Trips", "Bunch"] }, extra: 7 };
+  await page.evaluate((data) => {
+    saveInstallationData(data);
+    const board = _gpCreateEmptyBoard();
+    board.assignments.Run = [plays[0], plays[1]];
+    _gpSaveBoards({ [_gpActiveOpponentKey()]: board });
+    renderGamePlan();
+  }, initial);
+  const stored = () => page.evaluate(() => storageManager.get(STORAGE_KEYS.INSTALLATION));
+  await page.locator("#gameplan .gp-health").click();
+  const options = page.locator(".teaching-options");
+  await options.locator("summary").click();
+  await expect(options.locator("input")).toHaveCount(4);
+  await options.locator("label").filter({ hasText: "Formations · Trips" }).click();
+  await options.getByText("Save selected").click();
+  initial.installed.formation = ["Trips"];
+  await expect(page.getByText("Marked 1 component taught.")).toBeVisible();
+  expect(await stored()).toEqual(initial);
+  await page.keyboard.press("Escape");
+  await goToTab(page, "script");
+  await page.evaluate(() => {
+    script = [{ isSeparator: true, label: "Inside Run" }, { ...plays[0], reps: 3 },
+      { ...plays[1], play: "Old wording", reps: 2 }, { id: "gone", play: "Gone" }];
+    openScriptToolsDrawer();
+  });
+  await page.getByRole("button", { name: "Review teaching" }).click();
+  const practice = page.locator(".teaching-review-script");
+  await expect(practice).toContainText("6 planned reps");
+  await practice.getByText(/Inside Run/).click();
+  await expect(practice).toContainText("No unique current Playbook match");
+  await expect(practice).not.toContainText("Old wording");
+  await practice.locator(".teaching-options summary").click();
+  await expect(practice.locator("input")).toHaveCount(3);
+  await practice.locator("label").filter({ hasText: "Formations · Bunch" }).click();
+  await page.evaluate(() => saveInstallationData({ ...getInstallationData(), extra: 8 }));
+  await practice.getByText("Save selected").click();
+  await expect(practice).toContainText("Reopen the review");
+  expect(await stored()).toEqual({ ...initial, extra: 8 });
+  await expect(practice.locator("input:checked")).toHaveCount(1);
+});
+
+test("Practice starts a checklist explicitly and retries an exact play without smart siblings", async ({ page }) => {
+  await openPlaybook(page, "admin");
+  await goToTab(page, "script");
+  const before = await page.evaluate(() => {
+    installSmartBasePlays = true;
+    plays[0].play = "Power (Left)";
+    plays[1].play = "Power (Right)";
+    invalidatePlaybookRuntimeIndex();
+    script = [{ ...plays[0], reps: 4 }];
+    openScriptTeachingReview();
+    return JSON.stringify(script);
+  });
+  const review = page.locator(".teaching-review-script");
+  await review.getByText(/Mark components taught/).click();
+  await review.locator("label").filter({ hasText: "Plays · Power (Left)" }).click();
+  expect(await page.evaluate(() => storageManager.get(STORAGE_KEYS.INSTALLATION))).toBeNull();
+  await page.evaluate(() => {
+    const original = storageManager.set;
+    storageManager.set = function (key, ...args) {
+      if (key !== STORAGE_KEYS.INSTALLATION) return original.call(this, key, ...args);
+      storageManager.set = original;
+      return false;
+    };
+  });
+  await review.getByText("Save selected").click();
+  await expect(review).toContainText("Could not save");
+  await expect(review.locator("input:checked")).toHaveCount(1);
+  await review.getByText("Save selected").click();
+  await expect(review).toContainText("Marked 1 component taught");
+  expect(await page.evaluate(() => getInstallationData().installed)).toEqual({ play: ["Power (Left)"] });
+  expect(await page.evaluate(() => JSON.stringify(script))).toBe(before);
+});

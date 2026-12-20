@@ -29,19 +29,22 @@ const INSTALL_CATEGORIES = [
 let _installDataCache = null;
 // Reporting must distinguish a missing or unreadable checklist from a
 // checklist where the coach has explicitly cleared every component.
-function getTeachingChecklist() {
-  let checklist = null;
-  if (canAccessTab("installation")) {
-    try {
-      const data = storageManager.get(STORAGE_KEYS.INSTALLATION, null, { throwOnError: true });
-      if (data?.installed && typeof data.installed === "object" && Object.values(data.installed).every(Array.isArray)) {
-        checklist = normalizeInstallationDataRecord(data);
-      }
-    } catch {
-      // Unreadable work must never look like an empty checklist.
-    }
+function readTeachingRecord() {
+  if (!canAccessTab("installation")) return null;
+  try {
+    const empty = { installed: {}, order: {} };
+    const raw = storageManager.get(STORAGE_KEYS.INSTALLATION, empty, { throwOnError: true });
+    const installed = raw?.installed;
+    if (!installed || typeof installed !== "object" || Array.isArray(installed) ||
+        !Object.values(installed).every(Array.isArray)) return null;
+    return { raw, checklist: raw === empty ? null : normalizeInstallationDataRecord(raw) };
+  } catch {
+    return null;
   }
-  return checklist;
+}
+
+function getTeachingChecklist() {
+  return readTeachingRecord()?.checklist || null;
 }
 
 function getInstallationData() {
@@ -794,3 +797,95 @@ document.addEventListener("DOMContentLoaded", () => {
   });
   container.addEventListener("dragend", endInstallDrag);
 });
+
+// Collect exact missing components from resolved calls only. A shared component
+// can occur in multiple periods, both tag slots, or several personnel versions.
+function reviewTeachingCall(review, play) {
+  const checklist = review.record?.checklist;
+  if (!checklist && !review.editable) return null;
+  const rating = getPlayInstallRating(play, checklist || { installed: {} });
+  if (review.editable) {
+    const call = [play.personnel, play.formation, play.play].filter(Boolean).join(" ");
+    review.calls.push([play.id, play.personnelVariantId, call, rating.details]);
+    for (const item of rating.details) {
+      if (!item.value || item.installed) continue;
+      const key = JSON.stringify([item.categoryId, item.value]);
+      if (!review.items.has(key)) review.items.set(key, { ...item, calls: new Set() });
+      review.items.get(key).calls.add(call);
+    }
+  }
+  return checklist ? rating : null;
+}
+
+function buildTeachingReview(mode) {
+  const record = readTeachingRecord();
+  const editable = Boolean(record && canEditUser() && isActionAllowedForRole("saveTeachingSelection"));
+  const review = { record, editable, items: new Map(), calls: [] };
+  const opponent = mode === "gameplan" ? _gpActiveOpponentKey() : null;
+  const html = mode === "gameplan"
+    ? _gpTeachingReview(_gpLoadBoards()[opponent] || _gpCreateEmptyBoard(), review)
+    : scriptTeachingSummary(review);
+  const signature = JSON.stringify([_pbPlaybookWriteSession(), opponent, record?.raw, review.calls, html]);
+  return { html, signature, record, editable, items: [...review.items.values()] };
+}
+
+function mountTeachingReview(mode, message = "") {
+  const root = Array.from(document.querySelectorAll(".teaching-review-" + mode)).at(-1);
+  if (!root || !canAccessTab(mode)) return;
+  const { html, signature, items, record } = buildTeachingReview(mode);
+  const expanded = new Set(Array.from(root.querySelectorAll("details[open]"),
+    (el) => el.querySelector("summary").textContent.split(" (")[0]));
+  const choices = items.map((item, index) => {
+    const names = [...item.calls];
+    const example = names.slice(0, 2).join(" · ") + (names.length > 2 ? " and " + (names.length - 2) + " more" : "");
+    return `<label><input type="checkbox" value="${index}">
+      <span><strong>${escapeHtml(item.category)} · ${escapeHtml(item.value)}</strong>
+      <small>${escapeHtml(example)}</small></span></label>`;
+  }).join("");
+  setInnerHTML(root, `${html}<div>
+    <div role="status" tabindex="-1">${escapeHtml(message)}</div>
+    ${choices ? `<details class="teaching-options">
+      <summary tabindex="0">Mark components taught (${items.length})</summary>
+      <p>${record.checklist ? "" : "Saving starts your Installation checklist. "}Select only what you taught.
+      Each check applies to every play using that component. This adds no reps.</p>
+      ${choices}
+      <button class="btn btn-primary" data-action="saveTeachingSelection" data-arg="${mode}">Save selected</button>
+    </details>` : ""}
+  </div>`.replace(/\n\s+/g, " "));
+  root.teachingSignature = signature;
+  for (const el of root.querySelectorAll("details")) {
+    if (expanded.has(el.querySelector("summary").textContent.split(" (")[0])) el.open = true;
+  }
+  if (message) root.querySelector('[role="status"]').focus();
+}
+
+function saveTeachingSelection(mode) {
+  if (!["gameplan", "script"].includes(mode) || currentActiveTab !== mode ||
+      !canAccessTab(mode) || !canAccessTab("installation") || !canEditUser()) return;
+  const root = Array.from(document.querySelectorAll(".teaching-review-" + mode)).at(-1);
+  if (!root || root.closest('[aria-hidden="true"]')) return;
+  const status = root.querySelector('[role="status"]');
+  const report = (text) => {
+    status.textContent = text;
+    status.focus();
+  };
+  const { items, record, editable, signature } = buildTeachingReview(mode);
+  if (!editable || signature !== root.teachingSignature) {
+    return report("The checklist or calls changed. Reopen the review before saving.");
+  }
+  const selected = new Set(Array.from(root.querySelectorAll(".teaching-options input:checked"),
+    (input) => items[Number(input.value)]).filter(Boolean));
+  if (!selected.size) return report("Select at least one component.");
+  // Append to the fresh, unnormalized record. Keep custom keys, order and
+  // legacy spellings. Smart base-play toggles would change sibling calls.
+  for (const { categoryId, value } of selected) {
+    (record.raw.installed[categoryId] ||= []).push(value);
+  }
+  try {
+    if (!saveInstallationData(record.raw)) return report("Could not save. Your selections are still here.");
+  } catch {
+    return report("Could not save. Your selections are still here.");
+  }
+  mountTeachingReview(mode, `Marked ${selected.size} component${selected.size === 1 ? "" : "s"} taught.`);
+  _refreshInstallationTemplateViews();
+}

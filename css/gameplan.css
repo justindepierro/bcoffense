@@ -4941,3 +4941,28 @@ body.gp-printing .gp-print-detail-val {
   font-size: var(--font-size-sm);
   color: var(--color-text);
 }
+
+/* Shared Installation choices in Plan Health and Practice Teaching. */
+.gp-teaching .teaching-options label {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  padding: 10px 12px;
+  min-height: 44px;
+  border-top: 1px solid var(--color-border-light);
+  cursor: pointer;
+}
+.gp-teaching .teaching-options input {
+  width: 20px;
+  height: 20px;
+  flex-shrink: 0;
+}
+.teaching-options small {
+  display: block;
+  margin-top: 3px;
+}
+.gp-teaching .teaching-options p,
+.teaching-options button,
+.gp-teaching [role="status"]:not(:empty) {
+  margin: 12px;
+}

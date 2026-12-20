@@ -178,3 +178,58 @@ function showScriptShortcutsModal() {
   }
   overlay.querySelector("#scriptShortcutsCloseBtn")?.focus();
 }
+
+function openScriptTeachingReview() {
+  if (currentActiveTab !== "script" || !canAccessTab("script") || !canAccessTab("installation")) return;
+  const returnFocus = getActiveLayerState()?.returnFocus;
+  closeScriptToolsDrawer({ returnFocus: false });
+  showModal('<div class="gp-teaching teaching-review-script"></div>', { title: "Practice Teaching", returnFocus });
+  mountTeachingReview("script");
+}
+
+function scriptTeachingSummary(review) {
+  const periods = [{ label: "Practice", rows: [] }];
+  let reps = 0;
+  let gaps = 0;
+  let unknown = 0;
+  for (const row of script) {
+    if (!row || row._blank || row._divider) continue;
+    if (row.isSeparator) {
+      periods.push({ label: row.label || "Period", rows: [] });
+      continue;
+    }
+    const count = getScriptRepCount(row);
+    reps += count;
+    const source = resolveWorkflowPlay(row);
+    const variant = row.scriptPersonnelVariantId || row.personnelVariantId || "base";
+    let play = row;
+    let status = "No unique current Playbook match";
+    if (source && (variant === "base" || getPlayPersonnelVariant(source, variant))) {
+      play = variant === "base"
+        ? { ...source, personnel: normalizeScriptPersonnelOverride(row.scriptPersonnelOverride) || source.personnel }
+        : getEffectivePlayVariant(source, variant);
+      const rating = reviewTeachingCall(review, play);
+      if (rating?.maxStars) {
+        const missing = rating.details.filter((item) => !item.installed);
+        if (missing.length) gaps++;
+        status = missing.map((item) => item.category + " · " + item.value).join(" / ") || "All listed components taught";
+      } else {
+        unknown++;
+        status = "Teaching status unknown";
+      }
+    } else {
+      unknown++;
+    }
+    periods.at(-1).rows.push(`<li><strong>${escapeHtml(play.personnel || "")} ${getFullCall(play) || "Unnamed call"}</strong>
+      <span>${count} planned rep${count === 1 ? "" : "s"}</span>
+      <span class="gp-teaching-status">${escapeHtml(status)}</span></li>`);
+  }
+  if (!reps) return "<p>Add calls to the open Script to review teaching.</p>";
+  return `<section>
+    <h4>${reps} planned rep${reps === 1 ? "" : "s"} · ${gaps} row${gaps === 1 ? "" : "s"} missing components · ${unknown} unchecked</h4>
+    <p>Each Script row uses the current Playbook call and personnel.
+      ${review.record?.checklist ? "" : "Installation checklist unavailable or not started."}</p>
+    ${periods.filter((period) => period.rows.length).map(({ label, rows }) =>
+      `<details><summary tabindex="0">${escapeHtml(label)} (${rows.length})</summary><ul>${rows.join("")}</ul></details>`).join("")}
+  </section>`;
+}

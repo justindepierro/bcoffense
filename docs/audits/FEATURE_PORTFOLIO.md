@@ -6,7 +6,7 @@
 
 - **Enhance Offense Builder.** A name can have several formations. Builder now uses the same component checklist as Game Plan and keeps preference stars on the play name. Expand a partial teaching count to see missing components.
 - **Consolidate weekly selection in Playbook Collections.** In Builder, filter the visible names and choose **Build shortlist**. Review each variation and declared answer, including unrated answers outside the filter. Missing answers are labeled. Check individual calls and save a new named collection. Use the existing Playbook Collections actions for practice and Call Sheet transfers. Requires Builder and Playbook access and permission to edit. No ratings, active filters, saved plans or CSV columns change.
-- **Keep Installation and grading separate.** Plan Health already distinguishes teaching, scheduled reps and permission-limited logs. A missing or inaccessible checklist stays unchecked. Installation remains the place to mark components taught.
+- **Keep Installation and grading separate.** Plan Health already distinguishes teaching, scheduled reps and permission-limited logs. A missing or inaccessible checklist stays unchecked. Plan Health and Script can add selected components directly to Installation.
 - **Keep the existing constraint checks in their respective workflows.** Use the Playbook Classification Audit for declarations and the Call Sheet for actual placements. The [label guide](../architecture/PLAY_LABELS.md) describes current routing and review.
 - **Leave Identity and Vision unchanged.** The earlier proposals below are on hold. No navigation or permissions have been withdrawn. Scout recommendations now show opponent and sample evidence. See the [Scout guide](../architecture/PLAY_LABELS.md#trace-a-scout-recommendation).
 
@@ -18,7 +18,7 @@
 
 | Tool | Recommendation | What the coach gains | Effort |
 | --- | --- | --- | --- |
-| Installation Guide | Enhance | Open a planned call, see exactly which components need teaching and jump to the checklist. | M |
+| Installation Guide | Enhance | Review missing components by call or practice period and mark selections taught. | M |
 | Coach Grading Test | Enhance within the admin pilot | See actual work logged beside teaching coverage. Keep the grading experiment private. | M |
 | Offensive Identity | Shelve the standalone tab after moving its contents | Read and print the same philosophy from Offense Builder. Keep direct access for staff who only have Identity permission. | M |
 | Vision Mode | Consolidate the controls, retain the rules | See when a preference affects selection or ordering. Keep a quick toggle until a replacement works on every layout. | M |
@@ -62,7 +62,7 @@ Three similarly named tools serve different purposes. [Identity](../../js/identi
 | Vision · header, More, command search, Picture filters and Pulse | Consolidate | Share one status and explanation across shortcuts. Keep player Practice free of Pulse. | M | 119, 156 |
 | Builder · search, type, Rated Only, stars, CSV | Enhance | Label stars as play-name preferences. Show matching variants before sending. | S | 18, 70 |
 | Builder · concept links, gaps, touches, suggested complements | Consolidate | Open a scoped Playbook collection for review using existing relation and selection tools. | M | 70, 116, 128 |
-| Installation · ten checklists, search, smart base plays, bulk changes, reorder | Enhance | Open the exact missing component from a plan without checking it automatically. | M | 17, 69 |
+| Installation · ten checklists, search, smart base plays, bulk changes, reorder | Enhance | Plan Health and Script use exact, opt-in checks even in smart base mode. | M | 17, 69, 153 |
 | Installation · templates, merge, replace, readiness drilldowns, print | Enhance | Preview changed component counts and retain the current order on cancel. | M | 69 |
 | Scout · opponents, rapid charting, wizard, templates, film log, bulk edits | Enhance | Show opponent and filtered snap count while entering or editing film. | S | 65–67 |
 | Scout · game groups, reports, archive, presentation, CSV/JSON, print | Enhance | Carry the game sample and situation into recommendation previews. | M | 68 |

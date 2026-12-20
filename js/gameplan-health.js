@@ -96,7 +96,7 @@ function _gpRenderHealthGauge(board, draftedPlays) {
 // Compare only real board assignments. Holding, week tags, recommendations
 // and preferred situations are not drafted calls. Count a Script row once
 // even when its call appears in more than one bucket.
-function _gpTeachingReview(board) {
+function _gpTeachingReview(board, review = { record: readTeachingRecord() }) {
   if (!canAccessTab("gameplan")) return "";
   const groups = new Map();
   const unmatched = [];
@@ -139,7 +139,7 @@ function _gpTeachingReview(board) {
   }
 
   const notes = [];
-  const checklist = getTeachingChecklist();
+  const checklist = review.record?.checklist;
   if (!checklist) notes.push("Installation checklist unavailable or not started.");
   if (hasPractice) {
     const name = document.getElementById("scriptName")?.value.trim();
@@ -168,7 +168,7 @@ function _gpTeachingReview(board) {
   }
   for (const group of groups.values()) {
     const { play, source, planned } = group;
-    const rating = checklist && getPlayInstallRating(play, checklist);
+    const rating = reviewTeachingCall(review, play);
     const missing = rating?.details.filter((item) => !item.installed) || [];
     const reps = [];
     if (hasPractice) reps.push(`${planned} planned rep${planned === 1 ? "" : "s"}`);
@@ -187,7 +187,7 @@ function _gpTeachingReview(board) {
   const section = (label, rows) => rows.length ? `
     <details><summary tabindex="0">${label} (${rows.length})</summary>
     <ul>${rows.join("")}</ul></details>` : "";
-  return `<section class="gp-teaching">
+  return `<section>
     <h4>Needs teaching${gaps.length || covered.length ? ` · ${gaps.length} of ${gaps.length + covered.length} checked` : ""}</h4>
     <p>Each drafted call counts once per personnel version. Holding is excluded. ${escapeHtml(notes.join(" "))}</p>
     ${section("Missing components", gaps)}
@@ -220,7 +220,7 @@ function openGamePlanHealthDetail() {
         <div class="gp-health-detail-score">${h.score}</div>
         <div class="gp-health-detail-label">${escapeHtml(h.label)}</div>
       </div>
-      ${_gpTeachingReview(board)}
+      <div class="gp-teaching teaching-review-gameplan"></div>
       <div class="gp-health-rows">${rows}</div>
       <p class="gp-health-explainer">
         Score is a weighted blend of how many bucket targets are met (40%),
@@ -228,7 +228,10 @@ function openGamePlanHealthDetail() {
         and whether the Holding box is cleared (10%).
       </p>
     </div>`.replace(/\n\s+/g, " ");
+  // WebKit does not focus a clicked button. Give the modal its return target.
+  document.querySelector("#gameplan .gp-health")?.focus({ preventScroll: true });
   showModal(html, { title: "Plan Health Breakdown", icon: "🩺" });
+  mountTeachingReview("gameplan");
 }
 
 function _gpTouchPlayerName(play, slot) {

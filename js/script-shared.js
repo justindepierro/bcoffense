@@ -242,6 +242,8 @@ function setScriptToolsDrawerOpen(isOpen, { returnFocus = true } = {}) {
   if (backdrop) backdrop.hidden = !open;
 
   if (open) {
+    const teaching = drawer.querySelector('[data-action="openScriptTeachingReview"]');
+    if (teaching) teaching.hidden = !canAccessTab("installation");
     const previousFocus = document.activeElement;
     const closeButton = drawer.querySelector(".script-tools-drawer-close");
     openLayer(drawer, {

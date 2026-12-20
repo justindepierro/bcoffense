@@ -165,6 +165,7 @@ function getPlayInstallRating(play, data = getInstallationData()) {
           const isInstalled = installed.includes(tag.trim());
           if (isInstalled) stars++;
           details.push({
+            categoryId: cat.id,
             category: cat.label,
             icon: cat.icon,
             value: tag.trim(),
@@ -184,6 +185,7 @@ function getPlayInstallRating(play, data = getInstallationData()) {
     if (isInstalled) stars++;
 
     details.push({
+      categoryId: cat.id,
       category: cat.label,
       icon: cat.icon,
       value: value.trim(),

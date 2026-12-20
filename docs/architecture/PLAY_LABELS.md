@@ -1,6 +1,6 @@
 # How BCOffense labels a play
 
-Updated for v2237. Use this guide when a call looks assigned somewhere unexpected.
+Updated for v2238. Use this guide when a call looks assigned somewhere unexpected.
 
 ## Trace a Scout recommendation
 
@@ -131,7 +131,7 @@ The editor shows preference matches for the active Call Sheet rules. It does not
 - **Which current play?** [Shared identity helpers](../../js/utils.js) use the source ID and season isolation boundary. `resolveWorkflowPlay` returns a current Playbook row. An ID-less legacy call needs one unambiguous match on the call fields. Different IDs, a missing linked ID and isolated-season calls cannot fall back to matching text. Preserve those copies for review. A fuzzy search result is insufficient evidence.
 - **Where is it used?** `workflowLocationKey` compares source identity across stored copies, even after a rename. `buildWorkflowLookup` indexes those keys once per list. [Game Plan membership and flags](../../js/gameplan.js) use this for source-level filters. [Call Sheet](../../js/callsheet.js) also has `callSheetVariantKey` for version-specific wristband and drawer matches. A Playbook row can represent multiple approved versions.
 - **What was planned?** [Plan Health](../../js/gameplan-health.js) reads the active board and the currently open Script. It excludes Holding, includes hidden buckets, combines repeated assignments of the same call and personnel version, and counts each matching Script row's reps once. A practice can belong to another week. Check the displayed name. [Playbook usage](../../js/script-storage.js) groups reps by source across versions, with separate current, week and season scopes.
-- **What was taught or practiced?** [Installation](../../js/installation-render.js) checks individual components. The review lists missing ones. Without a checklist, coverage stays unknown. [Rep logs](../../js/play-readiness.js) are visible only under the admin grading permission and apply to the source across versions and practices. The review does not save, migrate, grade or change the health score.
+- **What was taught or practiced?** [Installation](../../js/installation-render.js) checks individual components. The review lists missing ones. Without a checklist, coverage stays unknown. [Rep logs](../../js/play-readiness.js) are visible only under the admin grading permission and apply to the source across versions and practices. In Plan Health or Script → Workspace Tools → Manage → Review teaching, expand **Mark components taught**. **Save selected** adds the exact components to the shared checklist across all plays. It can start a new checklist. It leaves related base-play names, planned reps, grades and the health score alone. Unmatched copies cannot supply checklist choices.
 - **What number should print?** Script respects an explicit repair link before the matching durable source and personnel version. Unnumbered legacy references can still resolve by unique wording. A Wristband flag in Game Plan expresses intent and does not assign a number.
 
 ## Boundaries and regression checks
