@@ -1,6 +1,6 @@
 # How BCOffense labels a play
 
-Updated for v2234. Use this guide when a call looks assigned somewhere unexpected.
+Updated for v2235. Use this guide when a call looks assigned somewhere unexpected.
 
 ## Check a call on the sheet
 
@@ -32,16 +32,19 @@ Right-click a board call or open its **Actions → Why is this here?**. The late
 
 Open **Game Plan → Actions → Placement History**. New additions, copies and moves record the call, time, bucket names and placement method on the board. Automatic routing can follow a bucket rule, fall back to play type or leave a transfer in Holding. The history follows saved plans. Loading a template with plays records fresh transfers. Opening an existing plan does not reconstruct older decisions. Use the board to check current membership after removals.
 
-## Run the read-only Classification Audit
+## Review Playbook classifications
 
-Open **Playbook → Analytics → Classification Audit**. Use Current View or Full Playbook without changing Playbook filters. Each category counts plays, so one play may count in several categories. Search the findings by call, label, ID or message. The report checks the records available when opened. Reopen after editing.
+Open **Playbook → Analytics → Classification Audit**. Use Current View or Full Playbook without changing Playbook filters. Each category counts plays, so one play may count in several categories. Search the findings by call, label, ID or message. **Edit Play** opens the source record. Saving or canceling refreshes the findings with your search, category and scope preserved. The audit never edits records automatically.
+
+**Playbook → Analytics → Data Health** opens the same review across the full Playbook. The existing health score stays separate from the classification count. **Missing fields** lists all plays with missing critical data. **Aliases** explains recognized type and preference spellings, including Option → Run Option. Neither view counts toward All findings on its own.
 
 - **Labels** flags blank or unrecognized types, conflicting types or base concepts for the same call, unsupported down values, down labels stored only in Situation, and subfamilies without a family. Custom terms and deliberately reused calls can be valid.
 - **Constraints** looks for a different answer across the full Playbook, even when the report shows a filtered view.
 - **Links** checks for missing, ambiguous or self-referencing targets, conflicting Opposite and Same As targets, and missing reciprocal links. Can is directional.
+- **Game Plan** flags plays that would go to Holding and linked calls in visible buckets whose configured rules no longer match. It uses the selected opponent’s plan or the default buckets when no plan exists. Restricted plays do not count as unmatched. A coach can leave a manual placement in place.
 - **Call Sheet** compares linked placements with current editor downs and distances. The report uses the loaded working sheet or reads its saved copy before the tab is initialized. It skips manual-only categories, dividers and calls without an unambiguous Playbook source. A difference can reflect a deliberate coaching choice. It cannot identify who made a placement or why.
 
-The audit does not open a draft, repair a link, move a play or change a stored value.
+Reviewing the audit does not open a draft, repair a link, move a play or change a stored value. Saving a correction follows the standard Play Editor workflow.
 
 ## Trace a constraint or complement
 

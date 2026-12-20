@@ -386,12 +386,16 @@ function _pbHealthRenderCsvRecommendations(analysis) {
   </div>`;
 }
 
-function renderPlaybookDataHealth() {
+function renderPlaybookDataHealth(snapshot) {
   const overlay = document.getElementById("playbookDataHealthOverlay");
   if (!overlay) return;
   const body = overlay.querySelector("#playbookDataHealthBody");
   if (!body) return;
   const analysis = _pbHealthAnalyze();
+  overlay.healthPlays = plays.slice();
+  const audit = snapshot || _pbAuditSnapshot();
+  const reviewCount = audit.rows.filter((row) => row.findings.length).length;
+  const planCount = audit.rows.filter((row) => row.findings.some((item) => item.group === "Game Plan")).length;
   const total = analysis.entries.length;
   const issueCount =
     analysis.exactGroups.length +
@@ -438,9 +442,22 @@ function renderPlaybookDataHealth() {
         <span>CSV cleanup recommendations</span>
       </div>
     </div>
+    <section class="pb-health-section">
+      <div class="pb-health-section-head">
+        <h4>Classification Audit</h4>
+        <span>${reviewCount} play${reviewCount === 1 ? "" : "s"} to review</span>
+      </div>
+      <p class="pb-audit-note">${escapeHtml(audit.label)} · Separate from the health score</p>
+      <div class="pb-audit-links">
+        <button type="button" class="btn btn-sm" data-action="reviewHealthClassifications">All findings (${reviewCount})</button>
+        <button type="button" class="btn btn-sm" data-action="reviewHealthClassifications" data-arg="Game Plan">Game Plan (${planCount})</button>
+        <button type="button" class="btn btn-sm" data-action="reviewHealthClassifications" data-arg="Missing">Missing fields (${analysis.missingRows.length})</button>
+        <button type="button" class="btn btn-sm" data-action="reviewHealthClassifications" data-arg="Aliases">Aliases (${audit.rows.filter((row) => row.aliases.length).length})</button>
+      </div>
+    </section>
     <div class="pb-health-guidance">
       ${issueCount === 0
-      ? "No major playbook data issues found in this pass."
+      ? "No additional issues in the checks below."
       : "Review the groups below before building scripts, wristbands, call sheets, and game plans."}
     </div>
     <section class="pb-health-section">
@@ -527,10 +544,23 @@ function closePlaybookDataHealth(options = {}) {
   _pbCloseReportLayer(overlay, "playbook-data-health-report", options);
 }
 
+function reviewHealthClassifications(category = "") {
+  const health = document.getElementById("playbookDataHealthOverlay");
+  if (!health || !isActionAllowedForRole("openPlaybookClassificationAudit")) return;
+  openPlaybookClassificationAudit({ fromHealth: true, category, returnFocus: health.querySelector(".modal-close") });
+}
+
 function openPlaybookHealthEdit(masterIdx) {
   masterIdx = parseInt(masterIdx, 10);
-  if (!Array.isArray(plays) || !plays[masterIdx]) return;
-  const play = plays[masterIdx];
+  if (!Array.isArray(plays)) return;
+  const health = document.getElementById("playbookDataHealthOverlay");
+  // Diagram Health also opens this action without a Data Health overlay.
+  const play = (health?.healthPlays || plays)[masterIdx];
+  if (!play || !plays.includes(play)) {
+    renderPlaybookDataHealth();
+    showToast("The Playbook changed. Review the refreshed results.", { type: "warning" });
+    return;
+  }
   const returnFocus = getActiveLayerState()?.returnFocus;
   closePlaybookDataHealth({ returnFocus: false });
   if (typeof showTab === "function") showTab("playbook");

@@ -408,3 +408,79 @@ test("Classification Audit respects a loaded sheet, aliases and legitimate multi
   await expect(audit).toContainText("2 plays checked · 0 to review");
   await closeReport(page, audit);
 });
+
+test("Data Health opens all bucket gaps and refreshes the filtered audit after an editor save", async ({ page }) => {
+  await page.evaluate(async () => {
+    plays = [
+      { id: "gap", type: "Legacy", formation: "Ace", personnel: "11", play: "Review Me", basePlay: "Power" },
+      { id: "valid", type: "Option", formation: "Ace", personnel: "11", play: "Keep Me", basePlay: "Read" },
+      { id: "third", type: "Pass", formation: "Ace", play: "Manual call", preferredDown: "2" },
+    ];
+    await storageManager.setPlaybook(plays);
+    invalidatePlaybookRuntimeIndex();
+    invalidateFilterCache();
+    populateFilters();
+    filterPlays();
+    const board = _gpCreateEmptyBoard();
+    board.customBoxes = [{ id: "third", label: "Money down" }];
+    board.boxMeta.third = { criteria: { down: ["3"] } };
+    board.assignments.third = [{ ...plays[2], preferredDown: "3" }];
+    _gpSaveBoards({ [_gpActiveOpponentKey()]: board });
+  });
+  const saved = () => page.evaluate(async () => ({ board: _gpLoadBoards(), plays: await storageManager.getPlaybook() }));
+  const before = await saved();
+  await search(page).fill("Keep Me");
+  await expect(rows(page)).toHaveCount(1);
+  const health = await openReport(page, "openPlaybookDataHealth", "Playbook Data Health");
+  await health.getByRole("button", { name: "Game Plan (2)" }).click();
+  const audit = report(page, "Classification Audit");
+  await expect(audit.getByLabel("Audit scope")).toHaveValue("all");
+  await expect(audit).toContainText("Money down");
+  await expect(audit).toContainText("Holding");
+  const category = audit.getByLabel("Finding category");
+  await category.selectOption("Aliases");
+  await expect(audit).toContainText("“Option” is read as “Run Option”");
+  await category.selectOption("Missing");
+  await expect(audit.locator(".pb-audit-row")).toHaveCount(3);
+  await category.selectOption("Game Plan");
+  await audit.getByLabel("Search audit").fill("Review Me");
+  const edit = audit.getByRole("button", { name: "Edit Play", exact: true });
+  await edit.click();
+  const editor = report(page, "Edit Play");
+  await expect(editor.locator("#pe-play")).toHaveValue("Review Me");
+  await editor.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(edit).toBeFocused();
+  expect(await saved()).toEqual(before);
+  await edit.click();
+  await editor.locator("#pe-type").selectOption("Run");
+  await editor.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(editor).toBeHidden();
+  await expect(category).toHaveValue("Game Plan");
+  await expect(audit.getByLabel("Search audit")).toHaveValue("Review Me");
+  await expect(audit.locator(".pb-audit-row")).toHaveCount(0);
+  await audit.getByRole("button", { name: "Done" }).click();
+  await expect(health.getByRole("button", { name: "Game Plan (1)" })).toBeVisible();
+  await closeReport(page, health);
+  await expect(search(page)).toHaveValue("Keep Me");
+  const after = await saved();
+  expect(after.board).toEqual(before.board);
+  expect(after.plays[0]).toMatchObject({ id: "gap", type: "Run" });
+  expect(after.plays.slice(1)).toEqual(before.plays.slice(1));
+});
+
+test("An outdated audit row cannot open a replacement play at the same index", async ({ page }) => {
+  const audit = await openReport(page, "openPlaybookClassificationAudit", "Classification Audit");
+  await audit.getByLabel("Finding category").selectOption("Missing");
+  const finding = audit.locator(".pb-audit-row");
+  await expect(finding).toContainText("Audit Only Missing");
+  await page.evaluate(() => {
+    plays[plays.length - 1] = { id: "new", play: "Replacement", type: "Pass" };
+    invalidatePlaybookRuntimeIndex();
+    invalidateFilterCache();
+    filterPlays();
+  });
+  await finding.getByRole("button", { name: "Edit Play" }).click();
+  await expect(finding).toContainText("Replacement");
+  await expect(report(page, "Edit Play")).toBeHidden();
+  await closeReport(page, audit);
+});

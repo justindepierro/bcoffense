@@ -9681,6 +9681,14 @@ body.shell-phone:has(#playbook.pb-filter-open) :is(.quick-tools, .mobile-primary
   min-height: var(--tap-min);
 }
 .pb-audit-summary { font-weight: 600; }
+.pb-audit-links, .pb-audit-heading {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-sm);
+  align-items: center;
+}
+.pb-audit-heading { justify-content: space-between; }
+.pb-audit-links { margin-top: var(--space-sm); }
 .pb-audit-rows { display: grid; gap: var(--space-sm); min-width: 0; }
 .pb-audit-row {
   padding: var(--space-md);

@@ -22,6 +22,7 @@ function _pbOpenReportLayer(overlay, options) {
   if (typeof openLayer === "function") {
     openLayer(overlay, {
       id: layerId,
+      exclusive: !options.nestedLayer,
       scrollElement,
       blocking: true,
       safeArea: true,
@@ -995,7 +996,48 @@ function _pbAuditSheet() {
   }
 }
 
-function _pbClassificationAudit(list, { categories, sheet, settings }) {
+function _pbAuditSnapshot() {
+  const sheet = _pbAuditSheet();
+  const key = _gpActiveOpponentKey();
+  const board = _gpLoadBoards()?.[key] || _gpCreateEmptyBoard();
+  const plan = key === "__unassigned__" ? "Unassigned" : key;
+  return { rows: _pbClassificationAudit(plays, sheet, board), label: sheet.label + " · Game Plan · " + plan };
+}
+
+// Valid aliases and incomplete fields are optional views. Neither should
+// inflate the count of conflicting declarations or change the health score.
+function _pbAuditAliases(play) {
+  const aliases = [];
+  const compare = (field, raw, normalized) => {
+    if (raw && raw.toLowerCase() !== normalized.toLowerCase()) {
+      aliases.push({ group: "Aliases", message: field + " “" + raw + "” is read as “" + normalized + "”." });
+    }
+  };
+  const type = String(play.type || "").trim();
+  compare("Play Type", type, canonicalPlayType(type));
+  for (const [field, label] of Object.entries({
+    preferredDown: "Down", preferredDistance: "Distance", preferredSituation: "Situation",
+    preferredFieldPosition: "Field", preferredHash: "Hash",
+  })) {
+    for (const raw of new Set(String(play[field] || "").split(/[,|;\/]+/).map((value) => value.trim()))) {
+      compare(label, raw, playPreferenceLabel(field, raw));
+    }
+  }
+  return aliases;
+}
+
+function _pbClassificationAudit(list, { categories, sheet, settings }, board) {
+  const rules = _gpBucketRules(board);
+  const planDifferences = new Map();
+  for (const rule of rules) {
+    if (rule.hidden || !rule.configured) continue;
+    for (const copy of board.assignments?.[rule.id] || []) {
+      const source = resolveWorkflowPlay(copy);
+      if (!source || rule.matches(source)) continue;
+      if (!planDifferences.has(source)) planDifferences.set(source, new Set());
+      planDifferences.get(source).add(rule.label + " · " + rule.description);
+    }
+  }
   const answers = constraintAnswerIndex(list);
   const ids = new Map();
   const calls = new Map();
@@ -1097,16 +1139,33 @@ function _pbClassificationAudit(list, { categories, sheet, settings }) {
         add("Links", "Same As “" + (linked.play || target) + "” does not point back.");
       }
     }
-    return { play, index, findings };
+    const route = _gpBucketRoute(play, board, rules);
+    if (route.allowed && !route.winner) {
+      add("Game Plan", "No visible bucket matches. Automatic routing would send this play to Holding.");
+    }
+    for (const label of planDifferences.get(play) || []) {
+      add("Game Plan", "Placed in “" + label + "”. Current editor fields do not match this rule. This may be intentional.");
+    }
+    const missing = PLAYBOOK_HEALTH_CRITICAL_FIELDS.filter(({ key }) => _sanitizeIsEmpty(play, key));
+    return { play, index, findings, aliases: _pbAuditAliases(play),
+      missing: missing.length ? [{ group: "Missing", message: missing.map(({ label }) => label).join(", ") }] : [],
+    };
   }).filter(Boolean);
+}
+
+// The editor is earlier in the DOM than deferred reports. Suspend the
+// underlying layer while preserving its filters and registered focus trap.
+function _pbSuspendAuditParent(parent, suspended) {
+  if (!parent?.isConnected) return;
+  parent.inert = suspended;
+  parent.classList.toggle("visible", !suspended);
 }
 
 function openPlaybookClassificationAudit(options = {}) {
   if (!isActionAllowedForRole("openPlaybookClassificationAudit")) return;
   const scope = _pbBalanceScope();
-  const current = new Set(scope.plays);
-  const sheet = _pbAuditSheet();
-  const rows = _pbClassificationAudit(plays, sheet);
+  let current = new Set(scope.plays);
+  let snapshot = _pbAuditSnapshot();
   _pbDiscardReportOverlay("playbookClassificationOverlay", "playbook-classification-report");
   const overlay = document.createElement("div");
   overlay.id = "playbookClassificationOverlay";
@@ -1128,12 +1187,12 @@ function openPlaybookClassificationAudit(options = {}) {
           <select aria-label="Finding category" data-auth-allow-input="true" id="pbAuditCategory" data-onchange="filterPlaybookClassificationAudit"></select>
         </div>
         <div class="pb-audit-summary" role="status"></div>
-        <div class="pb-audit-note">${sheet.label} · Checks down and distance on linked calls. Manual categories are skipped.</div>
+        <div class="pb-audit-note" id="pbAuditContext"></div>
         <div class="pb-audit-rows"></div>
         <button type="button" class="btn btn-sm" data-action="showMoreClassificationFindings">Show more plays</button>
       </div>
       <div class="custom-modal-actions">
-        <span class="pb-audit-note">Read only · No changes to plays or placements</span>
+        <span class="pb-audit-note">Review only · Open the editor to make changes</span>
         <button type="button" class="btn btn-sm" data-action="closePlaybookClassificationAudit">Done</button>
       </div>
     </div>`;
@@ -1142,21 +1201,38 @@ function openPlaybookClassificationAudit(options = {}) {
   const more = overlay.querySelector('[data-action="showMoreClassificationFindings"]');
   const results = overlay.querySelector(".pb-audit-rows");
   let limit = 30;
-  overlay.renderAudit = (expand) => {
-    limit = expand ? limit + 30 : 30;
-    const selected = category.value;
+  const scopePicker = overlay.querySelector("#pbAuditScope");
+  if (options.fromHealth) scopePicker.value = "all";
+  overlay.renderAudit = (expand, refresh = false) => {
+    if (refresh) {
+      snapshot = _pbAuditSnapshot();
+      current = new Set(_pbBalanceScope().plays);
+    }
+    const { rows } = snapshot;
+    if (!refresh) limit = expand ? limit + 30 : 30;
+    const selected = category.value || (!category.options.length && options.category) || "";
+    overlay.querySelector("#pbAuditContext").textContent = snapshot.label + (selected === "Aliases"
+      ? " · Recognized alternatives work as saved. No correction required."
+      : " · Missing fields and recognized aliases are listed separately from findings.");
     const query = playConceptKey(overlay.querySelector("#pbAuditSearch").value);
     const full = overlay.querySelector("#pbAuditScope").value === "all";
     const scoped = full ? rows : rows.filter(({ play }) => current.has(play));
-    const flagged = scoped.filter(({ findings }) => findings.length);
-    const counts = ["", "Labels", "Constraints", "Links", "Call Sheet"].map((group) => {
-      const count = group ? flagged.filter(({ findings }) => findings.some((item) => item.group === group)).length : flagged.length;
-      return new Option((group || "All findings") + " (" + count + ")", group, false, group === selected);
-    });
-    category.replaceChildren(...counts);
+    const totalFlagged = scoped.filter(({ findings }) => findings.length).length;
+    const groups = ["", "Labels", "Constraints", "Links", "Call Sheet", "Game Plan", "Missing", "Aliases"];
+    const items = (row, group) => {
+      if (group === "Missing") return row.missing;
+      if (group === "Aliases") return row.aliases;
+      return group ? row.findings.filter((item) => item.group === group) : row.findings;
+    };
+    category.replaceChildren(...groups.map((group) => {
+      const count = scoped.filter((row) => items(row, group).length).length;
+      const name = group === "Missing" ? "Missing fields" : group || "All findings";
+      return new Option(name + " (" + count + ")", group, false, group === selected);
+    }));
     const matches = [];
-    for (const { index, play, findings } of flagged) {
-      const visible = selected ? findings.filter((item) => item.group === selected) : findings;
+    for (const row of scoped) {
+      const { index, play } = row;
+      const visible = items(row, selected);
       if (!visible.length) continue;
       const title = [play.personnel, play.formation, play.play || play.basePlay || "Unnamed play"].filter(Boolean).join(" · ");
       const detail = [play.type, play.basePlay, play.oneWord, play.playTag1, play.playTag2].filter(Boolean).join(" · ");
@@ -1165,11 +1241,14 @@ function openPlaybookClassificationAudit(options = {}) {
       matches.push({ index, title, detail, visible });
     }
     overlay.querySelector(".pb-audit-summary").textContent =
-      `${scoped.length} plays checked · ${flagged.length} to review · Showing ${Math.min(limit, matches.length)} of ${matches.length} results`;
+      `${scoped.length} play${scoped.length === 1 ? "" : "s"} checked · ${selected ? selected : totalFlagged + " to review"} · Showing ${Math.min(limit, matches.length)} of ${matches.length} results`;
     const start = expand ? limit - 30 : 0;
     const html = matches.slice(start, limit).map(({ index, title, detail, visible }) => `
       <article class="pb-audit-row" tabindex="-1">
-        <strong>${escapeHtml(title)}</strong>
+        <div class="pb-audit-heading">
+          <strong>${escapeHtml(title)}</strong>
+          ${isActionAllowedForRole("openPlayEditor") ? `<button type="button" class="btn btn-sm" data-action="editClassificationFinding" data-arg="${index}">Edit Play</button>` : ""}
+        </div>
         <div class="pb-audit-note">Playbook #${index + 1}${detail ? " · " + escapeHtml(detail) : ""}</div>
         ${visible.map(({ group, message }) => `<div class="pb-audit-finding"><b>${group}</b><span>${escapeHtml(message)}</span></div>`).join("")}
       </article>`).join("");
@@ -1178,21 +1257,54 @@ function openPlaybookClassificationAudit(options = {}) {
       results.children[start]?.focus();
     } else {
       const empty = !rows.length ? "Import plays to run the audit." : !scoped.length ? "No plays in this view." :
-        !flagged.length ? "No findings for the checks in this view." : "No findings match your search or category.";
+        !selected && !totalFlagged ? "No findings for the checks in this view." : "No findings match your search or category.";
       results.innerHTML = html || `<div class="pb-balance-empty">${empty}</div>`;
       body.scrollTop = 0;
     }
     more.hidden = limit >= matches.length;
   };
+  overlay.editFinding = (index) => {
+    const row = snapshot.rows.find((item) => item.index === index);
+    if (!row || !isActionAllowedForRole("openPlayEditor")) return;
+    if (!plays.includes(row.play)) {
+      overlay.renderAudit(false, true);
+      showToast("The Playbook changed. Review the refreshed results.", { type: "warning" });
+      return;
+    }
+    const scroll = body.scrollTop;
+    const button = results.querySelector(`[data-arg="${index}"]`);
+    const position = Array.from(results.children).indexOf(button?.closest("article"));
+    openPlayEditorForPlay(row.play, { nestedLayer: true, returnFocus: button });
+    if (!document.getElementById("playEditorOverlay")?.classList.contains("visible")) return;
+    _pbSuspendAuditParent(overlay, true);
+    document.addEventListener("play-editor-closed", () => {
+      if (!overlay.isConnected || !overlay.inert) return;
+      _pbSuspendAuditParent(overlay, false);
+      overlay.renderAudit(false, true);
+      if (options.fromHealth) renderPlaybookDataHealth(snapshot);
+      body.scrollTop = scroll;
+      const next = results.children[Math.min(position, results.children.length - 1)];
+      (next?.querySelector("button") || category).focus({ preventScroll: true });
+    }, { once: true });
+  };
   overlay.renderAudit(false);
   document.body.appendChild(overlay);
   _pbOpenReportLayer(overlay, {
     layerId: "playbook-classification-report",
+    nestedLayer: options.fromHealth,
     scrollElement: body,
     initialFocus: overlay.querySelector(".modal-close"),
     onEscape: () => closePlaybookClassificationAudit(),
     returnFocus: options.returnFocus,
   });
+  if (options.fromHealth) {
+    overlay.healthParent = document.getElementById("playbookDataHealthOverlay");
+    _pbSuspendAuditParent(overlay.healthParent, true);
+  }
+}
+
+function editClassificationFinding(index) {
+  document.getElementById("playbookClassificationOverlay")?.editFinding(Number(index));
 }
 
 function filterPlaybookClassificationAudit() {
@@ -1205,5 +1317,6 @@ function showMoreClassificationFindings() {
 
 function closePlaybookClassificationAudit(options = {}) {
   const overlay = document.getElementById("playbookClassificationOverlay");
+  _pbSuspendAuditParent(overlay?.healthParent, false);
   if (overlay) _pbCloseReportLayer(overlay, "playbook-classification-report", options);
 }
