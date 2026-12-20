@@ -100,8 +100,9 @@ function exportCallSheetCSV() {
     if (!bucket) return;
     const catName = getCategoryDisplayName(cat);
     ["left", "right"].forEach((side) => {
-      (bucket[side] || []).forEach((p) => {
-        if (!p || p._blank || p._divider) return;
+      (bucket[side] || []).forEach((row) => {
+        if (!row || row._blank || row._divider) return;
+        const p = getCallSheetEffectivePlay(row);
         rows.push(
           [
             esc(catName),

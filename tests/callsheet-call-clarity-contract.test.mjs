@@ -24,8 +24,8 @@ assert.match(render, /cs-one-word-call[\s\S]*?cs-one-word-full-call[\s\S]*?\(\$\
 assert.match(css, /\.print-wristband-number \{[\s\S]*?background: transparent !important;[\s\S]*?color: #111827 !important;/, "printed wristband numbers remain visible without printed backgrounds");
 assert.match(callSheet, /function getCallSheetLoadedWristbandSummary\(\)[\s\S]*?loaded: Boolean\(name && plays\.length\)/, "loaded wristband state has one persisted source of truth");
 assert.doesNotMatch(callSheet, /getElementById\("loadedWristbandDisplay"\)/, "source status and Finalize never scrape wristband state from rendered text");
-assert.match(render, /const wristbandNumber = play\.wristbandNumber \|\| \([\s\S]*?getWristbandNumberForPlay\(play\)/, "Personnel page resolves wristband numbers from the loaded wristband mapping");
-assert.match(render, /function getCallSheetPersonnelGamePlanPlays\(\)[\s\S]*?_gpEnsureBoard\(\)/, "Personnel page reads the active Game Plan board, not the master playbook");
+assert.match(render, /const wristbandNumber = display\.showNumbers[\s\S]*?getWristbandNumberForPlay\(play, numberedCalls\)/, "Personnel page resolves wristband numbers from the loaded wristband mapping");
+assert.match(render, /function getCallSheetPersonnelGamePlanPlays\(\)[\s\S]*?_csDraftedSource\(\)\.calls/, "Personnel page reads the active Game Plan board, not the master playbook");
 assert.match(render, /const gamePlanPlays = getCallSheetPersonnelGamePlanPlays\(\)/, "Personnel renderer is scoped to current Game Plan plays");
 assert.match(render, /buildCallSheetPersonnelColumns\(personnelGroups\)/, "Personnel packages are balanced into ordered columns");
 assert.match(print, /if \(mode === "all"\) return \["front", "back", "personnel"\]/, "three-page jobs include the Personnel sheet after Front and Back");

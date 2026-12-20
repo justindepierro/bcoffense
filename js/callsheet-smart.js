@@ -52,9 +52,9 @@ function buildScoutingBadge(categoryId) {
     parts.push(
       `<span class="cs-scout-item">Cov: <b>${escapeHtml(intel.topCoverage[0].term)}</b> ${intel.topCoverage[0].pct}%</span>`,
     );
-  if (intel.blitzRate > 0)
+  if (intel.blitzSample > 0)
     parts.push(
-      `<span class="cs-scout-item cs-scout-blitz">Blitz: ${intel.blitzRate}%</span>`,
+      `<span class="cs-scout-item cs-scout-blitz">Blitz: ${scoutBlitzLabel(intel)}</span>`,
     );
   parts.push(`<span class="cs-scout-n">(n=${intel.total})</span>`);
 

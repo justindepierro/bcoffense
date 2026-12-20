@@ -45,7 +45,9 @@ function _csDraftedSource(opponent = _gpActiveOpponentKey()) {
   const unique = new Map();
   if (board) {
     for (const { id } of _gpGetBoardBoxes(board, { includeHolding: false, includeHidden: true })) {
-      for (const play of board.assignments?.[id] || []) {
+      const assigned = board.assignments?.[id];
+      if (!Array.isArray(assigned)) continue;
+      for (const play of assigned) {
         if (!play || play._blank || play._divider) continue;
         entries.push({ play, sourceBoxId: id, sourceBoard: board });
         const key = callSheetVariantKey(play) || _gpAssignmentIdentity(play);

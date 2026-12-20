@@ -1017,40 +1017,21 @@ const CS_PERSONNEL_BUCKETS = [
   { id: "run", label: "RUN", types: ["Run", "Run Option"] },
   { id: "rpo", label: "RPO", types: ["RPO"] },
   { id: "movement", label: "Movement", types: ["Movement"] },
-  { id: "pass", label: "Pass", types: ["Drop", "Quick", "Pass"] },
-  { id: "play-action", label: "Play Action", types: ["Play Pass", "Play Action"] },
+  { id: "pass", label: "Pass", types: ["Quick", "Pass"] },
+  { id: "play-action", label: "Play Action", types: ["Play Action"] },
   { id: "screen", label: "Screen", types: ["Screen"] },
-  { id: "tricks", label: "Tricks", types: ["Trick"] },
+  { id: "tricks", label: "Tricks", types: ["Tricks"] },
 ];
 
 function _csPersonnelBucketForPlay(play) {
-  const type = String(play?.type || "").trim().toLowerCase();
-  return CS_PERSONNEL_BUCKETS.find((bucket) => bucket.types.some((value) => value.toLowerCase() === type)) || null;
+  const type = canonicalPlayType(play?.type);
+  return CS_PERSONNEL_BUCKETS.find((bucket) => bucket.types.includes(type)) || null;
 }
 
+// Read the same saved draft as Dashboard, including hidden boxes, without
+// initializing a new board or including plays parked in Holding.
 function getCallSheetPersonnelGamePlanPlays() {
-  let board;
-  try {
-    board = typeof _gpEnsureBoard === "function" ? _gpEnsureBoard() : null;
-  } catch (_) {
-    board = null;
-  }
-  if (!board || !board.assignments || typeof board.assignments !== "object") return [];
-
-  const seen = new Set();
-  const result = [];
-  Object.values(board.assignments).forEach((list) => {
-    (Array.isArray(list) ? list : []).forEach((play) => {
-      if (!play) return;
-      const key = typeof _gpPlaySignature === "function"
-        ? _gpPlaySignature(play)
-        : csPlayKey(play);
-      if (!key || seen.has(key)) return;
-      seen.add(key);
-      result.push(play);
-    });
-  });
-  return result;
+  return _csDraftedSource().calls;
 }
 
 function buildCallSheetPersonnelColumns(personnelGroups) {
@@ -1066,19 +1047,22 @@ function buildCallSheetPersonnelColumns(personnelGroups) {
 // never creates another play or rewrites the source record.
 function getCallSheetVariantSource(play) {
   if (!play || typeof play !== "object") return play;
-  if (typeof findPlaybookSourceForPlay === "function") {
-    return findPlaybookSourceForPlay(play) || play;
-  }
-  return play;
+  return resolveWorkflowPlay(play) || play;
 }
 
 function getCallSheetEffectivePlay(play) {
   if (!play || typeof play !== "object" || play._blank) return play;
   const variantId = String(play.personnelVariantId || "base").trim() || "base";
-  if (variantId === "base" || typeof getEffectivePlayVariant !== "function") return play;
   const source = getCallSheetVariantSource(play);
+  // A cleared editor field must not revive a cached type from the placement.
+  const type = source.type ?? (source === play ? play.playType : "") ?? "";
+  if (variantId === "base" || typeof getEffectivePlayVariant !== "function") {
+    const personnel = source.personnel || "";
+    if (play.type === type && play.personnel === personnel) return play;
+    return { ...play, type, personnel };
+  }
   const effective = getEffectivePlayVariant(source, variantId);
-  if (!effective || effective.personnelVariantId !== variantId) return play;
+  if (!effective || effective.personnelVariantId !== variantId) return { ...play, type };
   const localFields = [
     "wristbandNumber", "highlighted", "highlightColor", "borderColor",
     "cellBg", "cellTextColor", "cellBold", "cellItalic", "cellUnderline",
@@ -1090,7 +1074,7 @@ function getCallSheetEffectivePlay(play) {
     if (Object.prototype.hasOwnProperty.call(play, field)) result[field] = play[field];
     return result;
   }, {});
-  return { ...play, ...effective, ...local };
+  return { ...play, ...effective, type: effective.type ?? type, ...local };
 }
 
 function getCallSheetAdditionalPersonnel(play) {
@@ -1119,18 +1103,36 @@ function renderCallSheetAdditionalPersonnel(play, className = "cs-extra-personne
   return `<span class="${className}" title="Also available in ${escapeHtml(labels.join(", "))}">${markers.join(" ")}</span>`;
 }
 
-function renderPersonnelCallSheet(displayOptions) {
+function renderPersonnelCallSheet(displayOptions = getCallSheetDisplayOptions()) {
   const grouped = new Map();
   const gamePlanPlays = getCallSheetPersonnelGamePlanPlays();
+  const issues = [];
   gamePlanPlays.forEach((play) => {
+    const variant = _gpAssignmentVariantId(play);
+    const label = [play.formation, play.play || play.oneWord].filter(Boolean).join(" ") || "Unnamed call";
+    if (variant !== "base" && !getPlayPersonnelVariant(play, variant)) {
+      issues.push(label + " · Personnel version unavailable");
+      return;
+    }
     play = getCallSheetEffectivePlay(play);
     const personnel = String(play?.personnel || "").trim();
     const bucket = _csPersonnelBucketForPlay(play);
-    if (!personnel || !bucket) return;
+    if (!personnel || !bucket) {
+      const reason = !personnel ? "Missing personnel" : play.type ? "Unrecognized type · " + play.type : "Missing play type";
+      issues.push(label + " · " + reason);
+      return;
+    }
     if (!grouped.has(personnel)) grouped.set(personnel, new Map(CS_PERSONNEL_BUCKETS.map((item) => [item.id, []])));
     grouped.get(personnel).get(bucket.id).push(play);
   });
-  if (!grouped.size) return '<div class="callsheet-empty-state empty-state empty-state--compact"><strong>No personnel-classified Game Plan plays yet.</strong><span>Add plays to the active Game Plan, then give them Personnel and Play Type metadata.</span></div>';
+  const shown = gamePlanPlays.length - issues.length;
+  const review = issues.length
+    ? `<details class="cs-personnel-review"><summary>${issues.length} ${issues.length === 1 ? "call needs" : "calls need"} review</summary>
+        <ul>${issues.map((issue) => `<li>${escapeHtml(issue)}</li>`).join("")}</ul></details>`
+    : "";
+  if (!grouped.size) return `<div class="callsheet-empty-state empty-state empty-state--compact"><strong>No personnel-classified Game Plan plays yet.</strong><span>Draft a play outside Holding, then check its type and approved personnel in the Play Editor.</span>${review}</div>`;
+  if (displayOptions.showNumbers) refreshCallSheetWristbandPlays();
+  const numberedCalls = callSheetSettings.loadedWristbandPlays || [];
   const personnelGroups = [...grouped.entries()].map(([personnel, buckets]) => ({ personnel, buckets }));
   const columns = buildCallSheetPersonnelColumns(personnelGroups);
   const packageHtml = ({ personnel, buckets }) => {
@@ -1138,20 +1140,18 @@ function renderPersonnelCallSheet(displayOptions) {
     const bucketHtml = CS_PERSONNEL_BUCKETS.map((bucket) => {
       const list = buckets.get(bucket.id) || [];
       if (!list.length) return "";
-      return `<section class="cs-personnel-bucket"><h3>${bucket.label}<span>${list.length}</span></h3><div>${list.map((play) => renderPersonnelCallSheetPlay(play, displayOptions)).join("")}</div></section>`;
+      return `<section class="cs-personnel-bucket"><h3>${bucket.label}<span>${list.length}</span></h3><div>${list.map((play) => renderPersonnelCallSheetPlay(play, displayOptions, numberedCalls)).join("")}</div></section>`;
     }).join("");
     return `<section class="cs-personnel-package"><header style="background:${bg};color:${text}">${escapeHtml(personnel)} Personnel</header><div class="cs-personnel-buckets">${bucketHtml}</div></section>`;
   };
-  return `<div class="cs-personnel-sheet"><div class="cs-personnel-summary"><strong>Active Game Plan</strong><span>${gamePlanPlays.length} unique plays · ${personnelGroups.length} personnel package${personnelGroups.length === 1 ? "" : "s"}</span></div><div class="cs-personnel-columns">${columns.map((column) => `<div class="cs-personnel-column">${column.map(packageHtml).join("")}</div>`).join("")}</div></div>`;
+  return `<div class="cs-personnel-sheet"><div class="cs-personnel-summary"><strong>Active Game Plan</strong><span>${shown} ${shown === 1 ? "call" : "calls"} · ${personnelGroups.length} personnel package${personnelGroups.length === 1 ? "" : "s"}</span>${review}</div><div class="cs-personnel-columns">${columns.map((column) => `<div class="cs-personnel-column">${column.map(packageHtml).join("")}</div>`).join("")}</div></div>`;
 }
 
-function renderPersonnelCallSheetPlay(play, options) {
+function renderPersonnelCallSheetPlay(play, options, numberedCalls) {
   const display = getCallSheetPlayDisplayOptions(play, options);
-  const wristbandNumber = play.wristbandNumber || (
-    typeof getWristbandNumberForPlay === "function"
-      ? getWristbandNumberForPlay(play)
-      : null
-  );
+  const wristbandNumber = display.showNumbers
+    ? getWristbandNumberForPlay(play, numberedCalls)
+    : null;
   const wristband = display.showNumbers && wristbandNumber ? `<span class="cs-wristband-number">#${escapeHtml(wristbandNumber)}</span>` : "";
   const text = getCallSheetVisiblePlayText(play, display, "Play");
   return `<div class="cs-personnel-play">${wristband}<span>${text}</span>${renderCallSheetAdditionalPersonnel(play, "cs-personnel-play-options")}</div>`;
@@ -1613,7 +1613,7 @@ function getCallSheetPlayDisplayOptions(play, baseOptions) {
  * Check if a play matches a border type
  */
 function getPlayBorderColor(play, options) {
-  const playType = canonicalPlayType(play.playType || play.type);
+  const playType = canonicalPlayType(play.type ?? play.playType);
   const isHighlighted = play.highlighted || false;
   const personnel = (play.personnel || "").toLowerCase();
 
@@ -1744,7 +1744,7 @@ function renderCallSheetPlay(play, categoryId, hash, index, dupeMap, options) {
 
   // Duplicate counts use the saved play, including when alternate personnel
   // or formation is shown on the cell.
-  const duplicateKey = csPlayKey(play);
+  const duplicateKey = callSheetCountKey(play);
   play = getCallSheetEffectivePlay(play);
 
   if (!options) options = getCallSheetDisplayOptions();

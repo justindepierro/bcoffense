@@ -17,7 +17,7 @@ test.beforeEach(async ({ page }, testInfo) => {
     callSheet["1st-down"].right = [back];
     saveCallSheet();
     const board = _gpCreateEmptyBoard();
-    const [first, second] = Object.keys(board.assignments);
+    const [first, second] = GP_DEFAULT_BOXES.map((box) => box.id);
     board.assignments[first] = [run, pass];
     board.assignments[second] = [run];
     _gpSaveBoards({ [_gpActiveOpponentKey()]: board });
@@ -164,4 +164,101 @@ test("Call Sheet keyboard selection stays on the chosen Index Card and face", as
   await expect(scopes.getByRole("button", { name: "Back", exact: true })).toHaveAttribute("aria-pressed", "true");
   await expect(grid).toHaveClass(/callsheet-landscape/);
   await expect(grid.getByRole("group", { name: "Tight Back Screen" })).toBeVisible();
+});
+
+test("Personnel screen and print use drafted calls, editor types and distinct approved packages", async ({ page }) => {
+  const result = await page.evaluate(() => {
+    const option = { id: "option", formation: "Rex", play: "Glitch", personnel: "11", type: "Option",
+      personnelVariants: [{ id: "heavy", personnel: "21", overrides: { formation: "Tank" } }] };
+    const held = { id: "hold", play: "Held Only", personnel: "11", type: "Run" };
+    const boot = { id: "boot", play: "Flood", personnel: "11", type: "Bootleg" };
+    const trick = { id: "trick", play: "Reverse", personnel: "11", type: "Tricks" };
+    plays = [option, held, boot, trick];
+    invalidatePlaybookRuntimeIndex();
+    const board = _gpCreateEmptyBoard();
+    const [first, second] = GP_DEFAULT_BOXES;
+    board.assignments[GP_HOLDING_ID] = [held];
+    board.assignments[first.id] = [{ ...option, type: "Pass" }, { ...option, personnelVariantId: "heavy" }, trick];
+    board.assignments[second.id] = [option, boot, { ...option, personnelVariantId: "retired" }];
+    board.hiddenBoxes = [second.id];
+    _gpSaveBoards({ [_gpActiveOpponentKey()]: board });
+    const before = JSON.stringify([_gpLoadBoards(), plays]);
+    callSheetSettings.loadedWristbandPlays = [
+      { ...option, personnelVariantId: "heavy", wristbandNumber: "B12" },
+      { ...option, wristbandNumber: "B13" },
+    ];
+    const options = { ...getCallSheetDisplayOptions(), showNumbers: true };
+    const read = (html) => {
+      const el = document.createElement("div");
+      el.innerHTML = html;
+      return {
+        review: el.querySelector(".cs-personnel-review")?.textContent,
+        summary: el.querySelector(".cs-personnel-summary")?.textContent,
+        calls: [...el.querySelectorAll(".cs-personnel-play")].map((row) => [
+          row.closest(".cs-personnel-package").querySelector("header").textContent,
+          row.closest(".cs-personnel-bucket").querySelector("h3").firstChild.textContent,
+          row.textContent.trim(),
+        ]),
+      };
+    };
+    const screen = read(renderPersonnelCallSheet(options));
+    const print = read(renderCallSheetPrintPage("personnel", { printOptions: options }));
+    return { screen, print, untouched: before === JSON.stringify([_gpLoadBoards(), plays]) };
+  });
+  expect(result.untouched).toBe(true);
+  expect(result.print).toEqual(result.screen);
+  expect(result.screen.calls).toHaveLength(4);
+  expect(result.screen.calls).toEqual(expect.arrayContaining([
+    ["11 Personnel", "RUN", expect.stringMatching(/#B13.*Rex Glitch/)],
+    ["21 Personnel", "RUN", expect.stringMatching(/#B12.*Tank Glitch/)],
+    ["11 Personnel", "Movement", expect.stringContaining("Flood")],
+    ["11 Personnel", "Tricks", expect.stringContaining("Reverse")],
+  ]));
+  expect(result.screen.review).toContain("Personnel version unavailable");
+  expect(result.screen.summary).toContain("1 call needs review");
+});
+
+test("Stats separate starting shifts and personnel while grouping aliases and excluding layout rows", async ({ page }) => {
+  const result = await page.evaluate(() => {
+    const base = { id: "rex", play: "Glitch", formation: "Rex", personnel: "11", type: "Option",
+      personnelVariants: [{ id: "heavy", personnel: "21", overrides: { formation: "Tank" } }] };
+    plays = [base, { id: "blank", type: "", play: "Untyped" }];
+    invalidatePlaybookRuntimeIndex();
+    const stale = { ...base, type: "Pass", playType: "Pass" };
+    const heavy = { ...base, personnelVariantId: "heavy" };
+    callSheet = {
+      "2nd-medium": { left: [stale, heavy, { _blank: true }, { _divider: true }], right: [
+        { id: "rpo", type: "RPO", play: "Read" }, { id: "boot", type: "Boot", play: "Flood" },
+      ] },
+      "2nd-long": { left: [{ ...base, cellPreShift: "Hag" }, { ...heavy }], right: [
+        { id: "blank", type: "Run", play: "Untyped" },
+      ] },
+    };
+    const before = JSON.stringify(callSheet);
+    const panel = document.getElementById("csStatsPanel");
+    panel.classList.remove("hidden");
+    updateStatsPanel();
+    const counts = buildDuplicateMap();
+    return {
+      split: panel.querySelector(".cs-stat-split").textContent.trim(),
+      unique: panel.querySelector(".cs-stat-sub").textContent,
+      rows: [...panel.querySelectorAll(".cs-stat-row")].map((row) => row.textContent.trim()),
+      duplicates: Object.values(counts).filter((n) => n > 1),
+      runBorder: getPlayBorderColor(getCallSheetEffectivePlay(stale), { redBorder: "run" }) === CS_COLORS.red,
+      untouched: JSON.stringify(callSheet) === before,
+    };
+  });
+  expect(result.untouched).toBe(true);
+  expect(result.split).toBe("4 / 1 / 2");
+  expect(result.unique).toBe("6 unique");
+  expect(result.duplicates).toEqual([2]);
+  expect(result.rows).toEqual(expect.arrayContaining([expect.stringMatching(/^Run Option4/), expect.stringMatching(/^212/)]));
+  expect(result.runBorder).toBe(true);
+  const pending = page.waitForEvent("download");
+  await page.evaluate(() => exportCallSheetCSV());
+  const csv = await require("node:fs/promises").readFile(await (await pending).path(), "utf8");
+  expect(csv).toContain(",Tank,,,,,Glitch,Option,21,");
+  expect(csv).toContain(",Rex,,,,,Glitch,Option,11,");
+  expect(csv).toContain(",Untyped,,,");
+  expect(csv).toContain(",Hag");
 });

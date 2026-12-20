@@ -2363,7 +2363,7 @@ const PLAY_TYPE_RULES = [
   { name: "Run Option", balance: "run", category: "run", aliases: ["Option"] },
   { name: "Movement", balance: "pass", category: "movement",
     aliases: ["Movement Pass", "Boot", "Bootleg", "Sprint", "Sprint Out", "Naked", "Roll", "Roll Out", "Rollout"] },
-  { name: "Tricks", balance: "either", category: "unknown", aliases: [] },
+  { name: "Tricks", balance: "either", category: "unknown", aliases: ["Trick"] },
 ];
 
 function playTypeLookupKey(value) {

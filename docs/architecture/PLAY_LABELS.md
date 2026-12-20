@@ -1,6 +1,6 @@
 # How BCOffense labels a play
 
-Updated for v2251. Use this guide when a call looks assigned somewhere unexpected.
+Updated for v2252. Use this guide when a call looks assigned somewhere unexpected.
 
 ## Pre-Shift
 
@@ -11,6 +11,14 @@ Choose **Pre-Shift** from the Script row’s **Aa** button, the Call Sheet play 
 Each placement stores its choice. Sending a full Script or a single period to Call Sheet keeps the selected shift. Importing categories into a period skips repeats only when the play, personnel and starting shift match. Removing an option from the Playbook leaves it marked **(saved)** on existing calls. A published practice includes the chosen shift, while the alternatives stay with coaches. Number matching, linked passing rows, Script placement counts and index cards distinguish shifted calls. The Playbook, Game Plan and grading still track a single source play. Picker location badges show all approved personnel using the same starting shift. A custom Wristband component order moves the manual tags only. The selected starting shift stays ahead of the call.
 
 To check a change, run [the Pre-Shift browser tests](../../tests/specs/pre-shift.spec.js). They cover adding the original call back after a shift edit, clearing a choice, undo and redo, stale editors, printed cards and CSV exports.
+
+## Check the Call Sheet
+
+**Personnel** uses the active opponent’s drafted Game Plan calls. Hidden boxes count. Holding stays out. Repeated calls appear once per approved personnel version. Open the review count to find calls with missing personnel, unavailable versions or unrecognized types. Print uses the same groups.
+
+**Stats** counts every placement. The unique count and duplicate badges distinguish personnel versions and Pre-Shifts. A badge counts distinct categories. Linked calls use the current editor type and personnel for Stats and CSV. Option counts as Run Option and exports as Option. RPO counts under Other. Clearing the editor type leaves the call unclassified.
+
+**Scouting Intel** computes blitz percentage from marked snaps. Choose None for a confirmed no-blitz snap. Blank entries count toward the overall sample only.
 
 ## Follow a play
 

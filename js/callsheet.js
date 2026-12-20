@@ -1652,6 +1652,13 @@ function refreshCallSheetFromPlaybook() {
   return changes.length;
 }
 
+// Count exact calls on this sheet, while retaining content matching for
+// legacy rows without a unique Playbook reference.
+function callSheetCountKey(play) {
+  return callSheetPlacementKey(play) ||
+    JSON.stringify(["legacy", csPlayKey(play), _gpAssignmentVariantId(play), callSheetShiftKey(play)]);
+}
+
 /**
  * Build a map of play keys → count of categories they appear in
  */
@@ -1662,7 +1669,7 @@ function buildDuplicateMap() {
     if (!data) return;
     [...(data.left || []), ...(data.right || [])].forEach((play) => {
       if (!play || play._blank || play._divider) return;
-      const key = csPlayKey(play);
+      const key = callSheetCountKey(play);
       if (!playCategories[key]) playCategories[key] = new Set();
       playCategories[key].add(cat.id);
     });
@@ -1870,54 +1877,28 @@ function updateStatsPanel() {
     if (!data) return;
     [...(data.left || []), ...(data.right || [])].forEach((play) => {
       if (!play || play._blank || play._divider) return;
-      allPlays.push(play);
-      seenKeys.add(csPlayKey(play));
+      allPlays.push(getCallSheetEffectivePlay(play));
+      seenKeys.add(callSheetCountKey(play));
     });
   });
 
   const total = allPlays.length;
   const uniqueCount = seenKeys.size;
 
-  // Type breakdown
-  const types = {};
-  allPlays.forEach((p) => {
-    const t = p.type || "Unknown";
-    types[t] = (types[t] || 0) + 1;
-  });
-
-  // Personnel breakdown
-  const personnel = {};
-  allPlays.forEach((p) => {
-    const per = p.personnel || "Unknown";
-    personnel[per] = (personnel[per] || 0) + 1;
-  });
-
-  // Tempo breakdown
-  const tempos = {};
-  allPlays.forEach((p) => {
-    const t = p.tempo || "None";
-    tempos[t] = (tempos[t] || 0) + 1;
-  });
-
-  // Run/Pass ratio
-  let runs = 0,
-    passes = 0,
-    other = 0;
-  allPlays.forEach((p) => {
-    const t = (p.type || "").toLowerCase();
-    if (t.includes("run") || t === "rpo") runs++;
-    else if (
-      t.includes("pass") ||
-      t.includes("screen") ||
-      t === "play action" ||
-      t === "pa" ||
-      t.includes("quick") ||
-      t.includes("movement") ||
-      t.includes("drop")
-    )
-      passes++;
-    else other++;
-  });
+  const types = Object.create(null);
+  const personnel = Object.create(null);
+  const tempos = Object.create(null);
+  const balance = { run: 0, pass: 0, either: 0 };
+  for (const play of allPlays) {
+    const type = canonicalPlayType(play.type ?? play.playType) || "Unknown";
+    const group = String(play.personnel || "").trim() || "Unknown";
+    const tempo = String(play.tempo || "").trim() || "None";
+    types[type] = (types[type] || 0) + 1;
+    personnel[group] = (personnel[group] || 0) + 1;
+    tempos[tempo] = (tempos[tempo] || 0) + 1;
+    balance[classifyRunPass(type)]++;
+  }
+  const { run: runs, pass: passes, either: other } = balance;
 
   const buildBar = (items, colorFn) => {
     const sorted = Object.entries(items).sort((a, b) => b[1] - a[1]);
@@ -1932,13 +1913,15 @@ function updateStatsPanel() {
   const typeColor = (t) => {
     const c = {
       Run: CS_COLORS.green,
+      "Run Option": CS_COLORS.green,
       Pass: CS_COLORS.blue,
+      Movement: CS_COLORS.blue,
       RPO: CS_COLORS.orange,
       Screen: CS_COLORS.teal,
       "Play Action": CS_COLORS.purple,
       Quick: CS_COLORS.yellow,
     };
-    return c[t] || CS_COLORS.gray;
+    return Object.hasOwn(c, t) ? c[t] : CS_COLORS.gray;
   };
   const persColor = (p) => getPersonnelBgColor(p);
 
@@ -1957,7 +1940,7 @@ function updateStatsPanel() {
           <span style="color: ${CS_COLORS.green}">${runs}</span> / <span style="color: ${CS_COLORS.blue}">${passes}</span>${other > 0 ? ` / <span style="color: ${CS_COLORS.gray}">${other}</span>` : ""}
         </div>
         <div class="cs-stat-title">Run / Pass${other > 0 ? " / Other" : ""}</div>
-        <div class="cs-stat-sub">${runPct}% / ${passPct}%</div>
+        <div class="cs-stat-sub">${runPct}% / ${passPct}%${other ? ` / ${Math.round(other / total * 100)}%` : ""}</div>
       </div>
     </div>
     <div class="cs-stats-sections">

@@ -151,6 +151,7 @@ test("Call Sheet links a saved wristband and shows intel for the active opponent
     storageManager.set(STORAGE_KEYS.DEFENSIVE_TENDENCIES, [{
       id: "sideline-opponent", name: "Audit Owls", plays: [
         { down: "2", distance: "5", defFront: "Even", defCoverage: "Cover 3", defBlitz: "Mike" },
+        { down: "2", distance: "5", defFront: "Even", defCoverage: "Cover 3", defBlitz: "None" },
         { down: "2", distance: "5", defFront: "Even", defCoverage: "Cover 3" },
       ],
     }]);
@@ -159,7 +160,8 @@ test("Call Sheet links a saved wristband and shows intel for the active opponent
   await selectAction(page, "Scouting Intel");
   const scouting = page.getByTestId("callsheet-grid").locator(".cs-scouting-badge").filter({ hasText: "Cover 3" });
   await expect(scouting).toContainText("Cov: Cover 3 100%");
-  await expect(scouting).toContainText("Blitz: 50%");
+  await expect(scouting).toContainText("Blitz: 50% (1/2 marked)");
+  await expect(scouting).toContainText("(n=3)");
   await expect(rows.first().getByRole("img", { name: /Scouting warning.*Cover 3/i })).toBeVisible();
   await page.screenshot({ path: testInfo.outputPath("scouting-intel.png"), animations: "disabled", scale: "css" });
   await selectAction(page, "Scouting Intel");

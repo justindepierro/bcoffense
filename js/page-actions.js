@@ -360,7 +360,10 @@ function openPageActions() {
   requestAnimationFrame(() => {
     if (overlay.inert) return;
     overlay.classList.add("visible");
-    overlay.querySelector(".page-actions-close")?.focus();
+    // A quick keyboard choice can already have focus before the first frame.
+    if (!overlay.contains(document.activeElement) || document.activeElement === overlay) {
+      overlay.querySelector(".page-actions-close")?.focus();
+    }
   });
 }
 

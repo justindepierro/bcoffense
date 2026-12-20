@@ -106,6 +106,19 @@ async function savePdf(paper, testInfo, filename, mediaBox, pageCount) {
   expect(raw.match(/\/Type\s*\/Page\b/g)).toHaveLength(pageCount);
 }
 
+test("Actions keeps a quick keyboard selection while the menu opens", async ({ page }) => {
+  await seedCallSheet(page);
+  const selected = await page.evaluate(async () => {
+    openPageActions();
+    const print = [...document.querySelectorAll("#pageActionsSheet button")]
+      .find((button) => button.textContent.trim() === "Print");
+    print.focus();
+    await new Promise(requestAnimationFrame);
+    return document.activeElement === print;
+  });
+  expect(selected).toBe(true);
+});
+
 test("Call Sheet options and preview agree with the printed job and return focus", async ({ page }, testInfo) => {
   await seedCallSheet(page);
   const screenTitle = await page.title();
