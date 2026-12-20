@@ -246,7 +246,10 @@ for (const theme of ["light", "dark"]) {
 
     await page.evaluate(() => {
       const board = _gpEnsureBoard();
-      board.assignments.Pass = plays.slice(1, 3).map((play) => ({ ...play, preferredDown: "1" }));
+      // Coverage reads the linked editor records, including after a preference edit.
+      board.assignments.Pass = plays.slice(1, 3).map((play) => ({ ...play }));
+      for (const play of plays.slice(1, 3)) play.preferredDown = "1";
+      invalidatePlaybookRuntimeIndex();
       if (!_gpSaveBoards({ [_gpActiveOpponentKey()]: board }, { skipCloudAutoPush: true })) throw new Error("Could not seed Game Plan score cases");
       renderGamePlan();
     });
@@ -281,5 +284,62 @@ for (const theme of ["light", "dark"]) {
       engine: page.context().browser().browserType().name(), browserVersion: page.context().browser().version(),
       viewport: page.viewportSize(), zoom: "100%", theme, role: "admin", measurements,
     }, null, 2) + "\n");
+  });
+}
+
+for (const theme of ["light", "dark"]) {
+  test(`Playbook action and detail contrast on desktop and phone in ${theme} mode`, async ({ page }, info) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    if (theme === "dark") await setDarkTheme(page);
+    await goToTab(page, "playbook");
+    await page.evaluate(() => {
+      Object.assign(plays[0], { motion: "Jet", back: "Dot", tempo: "Fast", basePlay: "Counter" });
+      script = [createScriptPlayFromPlaybook(plays[0])];
+      renderPlaybook();
+    });
+    const measurements = {};
+    const sample = async (group, selector) => {
+      const elements = page.locator(selector);
+      await expect(elements.first()).toBeVisible();
+      const rows = [];
+      for (const element of await elements.all()) {
+        let paint;
+        await expect.poll(async () => {
+          paint = await element.evaluate(readPaint, "text");
+          return Boolean(paint);
+        }).toBe(true);
+        const label = await element.evaluate((el) => el.dataset.action || el.textContent.trim() || el.className);
+        expect.soft(paint.backgroundsSampled.every((layer) => layer.backgroundImage === "none" && layer.opacity === "1"),
+          group + " " + label + " solid colors").toBe(true);
+        expect.soft(paint.background[3], group + " " + label + " opaque").toBe(255);
+        expect.soft(paint.ratio, group + " " + label).toBeGreaterThanOrEqual(4.5);
+        rows.push({ label, ratio: paint.ratio });
+      }
+      measurements[group] = rows;
+    };
+    await sample("Toolbar", "#playbook .pb-top-row .btn:visible");
+    const first = "#playbookTable tbody tr:first-child ";
+    await sample("Row controls", first + ".pb-row-actions button:visible");
+    await sample("Details", first + ":is(.col-formation, .col-motion, .col-basePlay, .col-tempo, .pb-usage-pill, .install-star.empty):visible");
+    await page.locator(first + ".pb-edit-btn").hover();
+    await sample("Edit hover", first + ".pb-edit-btn");
+    await page.locator("#pbFilterToggleBtn").click();
+    await sample("Transfers", "#pbFilterDrawer .pb-action-btn:visible");
+    await page.locator("#pbChipsType .pb-chip").first().click();
+    await sample("Selected filter", "#pbChipsType .pb-chip.active");
+    await page.keyboard.press("Escape");
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.evaluate(() => {
+      clearAllFilters();
+      renderPlaybook();
+    });
+    await expect(page.locator("#pbCards .pb-card")).toHaveCount(playbookFixture.length);
+    await sample("Phone controls", "#pbCards .pb-card:first-child :is(.pb-card-action, .pb-card-pill, .pb-card-study-badge):visible");
+    await sample("Phone titles", "#pbCards .pb-card-play:visible");
+    await sample("Phone workflow", "#pbCards .pb-card-workflow:visible");
+    await sample("Phone stats", "#statsBar .stat-item:visible");
+    await page.locator("#pbActionSheetToggle").click();
+    await sample("Phone actions", "#pbActionSheet .pb-sheet-btn:visible");
+    await writeFile(info.outputPath("playbook-ratios.json"), JSON.stringify(measurements, null, 2));
   });
 }

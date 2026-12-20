@@ -564,9 +564,9 @@ function _renderPlaybookCard(item, view) {
         ${_renderPlaybookShareButton(play)}
         ${cardEditButton}
       </div>`;
-  const pills = [play.type, play.back, play.motion, play.tempo]
-    .filter(Boolean)
-    .map((value) => `<span class="pb-card-pill">${escapeHtml(value)}</span>`)
+  const pills = ["type", "back", "motion", "tempo"]
+    .filter((key) => play[key])
+    .map((key) => `<span class="pb-card-pill pb-card-pill--${key}">${escapeHtml(play[key])}</span>`)
     .join("");
   const playerCardMedia =
     isStudyPortal ? _renderPlayerPlaybookCardMedia(item) : "";

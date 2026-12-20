@@ -201,9 +201,10 @@ function getPlayInstallRating(play, data = getInstallationData()) {
  * @param {number} stars - Number of filled stars
  * @param {number} maxStars - Total possible stars
  * @param {string} [size='sm'] - Size: 'sm', 'md', 'lg'
+ * @param {boolean} [outlineEmpty] - Use hollow stars for untaught Playbook components.
  * @returns {string} HTML string
  */
-function renderStarRating(stars, maxStars, size = "sm") {
+function renderStarRating(stars, maxStars, size = "sm", outlineEmpty = false) {
   if (maxStars === 0) return '<span class="install-na">N/A</span>';
 
   let html = `<span class="install-stars install-stars-${size}" title="${stars}/${maxStars} components installed">`;
@@ -211,7 +212,7 @@ function renderStarRating(stars, maxStars, size = "sm") {
     if (i < stars) {
       html += '<span class="install-star filled">★</span>';
     } else {
-      html += '<span class="install-star empty">★</span>';
+      html += `<span class="install-star empty">${outlineEmpty ? "☆" : "★"}</span>`;
     }
   }
   html += "</span>";
@@ -653,5 +654,5 @@ function getPlayStarBadge(play) {
   if (rating.maxStars === 0) return "";
 
   const level = getInstallRatingClass(rating.stars, rating.maxStars);
-  return `<span class="install-badge ${level}" title="${rating.stars}/${rating.maxStars} installed">${renderStarRating(rating.stars, rating.maxStars, "sm")}</span>`;
+  return `<span class="install-badge ${level}" title="${rating.stars}/${rating.maxStars} installed">${renderStarRating(rating.stars, rating.maxStars, "sm", true)}</span>`;
 }

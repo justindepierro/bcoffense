@@ -1954,7 +1954,6 @@ body[data-auth-role="player"] .gp-card-btn {
   width: 44px;
   min-height: 44px;
   padding: 0 6px;
-  opacity: 0.65;
   flex-shrink: 0;
 }
 
@@ -1963,10 +1962,6 @@ body.is-mobile-screen .pb-shortcuts-hint {
   min-width: 44px;
   min-height: 44px;
   justify-content: center;
-}
-
-.pb-shortcuts-hint:hover {
-  opacity: 1;
 }
 
 .pb-more-count {
@@ -8448,8 +8443,9 @@ body.shell-phone.is-staff-mobile-shell #playbook #pbCards .pb-card-workflow {
 }
 body.shell-phone #pbCards .pb-card-workflow span { display: none; }
 body.shell-phone #pbCards .pb-card-workflow svg { width: 20px; height: 20px; }
-body.shell-phone.is-staff-mobile-shell #playbook #pbCards button.pb-card-play {
-  padding-right: 49px;
+body.shell-phone.is-staff-mobile-shell #playbook #pbCards .pb-card-play {
+  min-height: 44px;
+  padding-right: 52px;
   font-size: 15px;
 }
 .pb-wf-empty {
@@ -9754,4 +9750,145 @@ body.shell-phone:has(#playbook.pb-filter-open) :is(.quick-tools, .mobile-primary
 @media (max-width: 680px) {
   .pb-audit-tools, .pb-audit-finding { grid-template-columns: minmax(0, 1fr); }
   #playbookClassificationOverlay .custom-modal-actions .pb-audit-note { flex: 1; min-width: 0; }
+}
+
+/* Playbook action colors stay consistent across the toolbar, rows and cards.
+   Use opaque surfaces so selection and alternating rows don't change contrast. */
+@media screen {
+  #playbook {
+    --pb-blue: #154fa2;
+    --pb-blue-bg: #e1edff;
+    --pb-teal: #006052;
+    --pb-teal-bg: #d6f5ec;
+    --pb-violet: #6033a0;
+    --pb-violet-bg: #efe6ff;
+    --pb-amber: #844006;
+    --pb-amber-bg: #ffedcb;
+    --pb-rose: #a02452;
+    --pb-rose-bg: #ffe5ed;
+    --pb-slate: #354967;
+    --pb-slate-bg: #e9eff7;
+    --pb-focus: #134fb6;
+  }
+  [data-theme="dark"] #playbook {
+    --pb-blue: #afd3ff;
+    --pb-blue-bg: #19365f;
+    --pb-teal: #85ecd8;
+    --pb-teal-bg: #103e3d;
+    --pb-violet: #dac1ff;
+    --pb-violet-bg: #39285b;
+    --pb-amber: #ffda92;
+    --pb-amber-bg: #4b3218;
+    --pb-rose: #ffbad2;
+    --pb-rose-bg: #51243b;
+    --pb-slate: #d0def4;
+    --pb-slate-bg: #27354c;
+    --pb-focus: #a6d5ff;
+  }
+
+  #playbook :where(.pb-top-row .btn, .pb-row-actions button, .pb-card-action,
+    .pb-card-workflow, .pb-action-btn, .pb-sheet-btn, .pb-chip, .pb-sort-dir,
+    .pb-more-toggle, .pb-filter-drawer-close, .pb-col-reset-btn, .stat-item) {
+    --pb-ink: var(--pb-blue);
+    --pb-tint: var(--pb-blue-bg);
+  }
+  #playbook :is(.column-toggle > button, .pb-filter-drawer-close, .pb-sort-dir, .pb-chip, .stat-item) {
+    --pb-ink: var(--pb-slate);
+    --pb-tint: var(--pb-slate-bg);
+  }
+  #playbook :is(.pb-analytics-toggle, .pb-action-collections, .pb-action-save,
+    .pb-player-visibility-btn, .pb-card-action--visibility, .pb-action-sheet-toggle,
+    [data-action="sharePlayToBulletin"], [data-action="showPlayReadinessPlaybookHistory"]) {
+    --pb-ink: var(--pb-violet);
+    --pb-tint: var(--pb-violet-bg);
+  }
+  #playbook :is(.pb-data-toggle, .pb-edit-btn, .pb-action-script, .pb-card-action--edit, .pb-card-workflow) {
+    --pb-ink: var(--pb-teal);
+    --pb-tint: var(--pb-teal-bg);
+  }
+  #playbook :is(.pb-add-week-btn, .pb-action-print, .pb-card-action[data-action="addPlayToWeek"]) {
+    --pb-ink: var(--pb-amber);
+    --pb-tint: var(--pb-amber-bg);
+  }
+  #playbook :is(.pb-ask-coach-btn, .pb-card-action--ask, .pb-shortcuts-hint, .pb-player-visibility-btn.is-hidden,
+    .pb-card-action--visibility.is-hidden) {
+    --pb-ink: var(--pb-rose);
+    --pb-tint: var(--pb-rose-bg);
+  }
+
+  #playbook #playbookTable .pb-row-actions > button:enabled,
+  #playbook :is(.pb-top-row .btn,
+    .pb-card-action, .pb-card-workflow, .pb-action-btn, .pb-sheet-btn,
+    .pb-chip, .pb-sort-dir, .pb-more-toggle, .pb-filter-drawer-close,
+    .pb-col-reset-btn, .stat-item):where(:not(:disabled)) {
+    background: var(--pb-tint);
+    color: var(--pb-ink);
+    border-color: color-mix(in srgb, var(--pb-ink) 35%, var(--pb-tint));
+    border-radius: 6px;
+  }
+  #playbook :is(.pb-top-row, #pbCards, #pbFilterDrawer, #statsBar, #pbActionSheet)
+    :is(.pb-chip.active, .stat-item--active, .stat-item--all-active,
+    .pb-filter-toggle-btn[aria-expanded="true"], .pb-card-action--study,
+    [data-action="openSelectedPlaybookPresentation"]) {
+    background: #204fa0;
+    border-color: #204fa0;
+    color: white;
+  }
+  #playbook :is(.pb-top-row, #pbActionSheet) [data-action="addNewPlay"] {
+    color: white;
+    background: #087150;
+    border-color: #087150;
+  }
+  /* Switch ink and fill together so the two never fade through each other. */
+  #playbook :is(#statsBar .stat-item, #pbFilterDrawer .pb-chip) {
+    border-radius: var(--radius-pill);
+    transition-property: border-color, box-shadow;
+  }
+  #playbook #statsBar .stat-count { color: inherit; }
+  #playbook :is(.pb-top-row, #pbCards, #playbookTable, #pbFilterDrawer, #pbActionSheet, #statsBar)
+    button:not(:disabled):hover {
+    box-shadow: inset 0 0 0 1px currentColor;
+  }
+  #playbook :is(#playbookTable, #pbCards, .pb-top-row, #pbFilterDrawer, #pbActionSheet, #statsBar)
+    :is(button, input, select):focus-visible {
+    outline: 2px solid var(--pb-focus);
+    outline-offset: 1px;
+  }
+
+  #playbook #playbookTable thead th {
+    color: var(--pb-slate);
+    background: var(--pb-slate-bg);
+    box-shadow: inset 0 -2px var(--pb-blue);
+  }
+  #playbook #playbookTable thead th:hover { color: var(--pb-blue); background: var(--pb-blue-bg); }
+  #playbook #playbookTable td.col-formation { color: var(--pb-blue); font-weight: 700; }
+  #playbook #playbookTable td:is(.col-motion, .col-basePlay) { color: var(--pb-teal); }
+  #playbook #playbookTable td:is(.col-personnel, .col-tempo) { color: var(--pb-violet); }
+  #playbook #playbookTable .play-type-chip { border-radius: 5px; }
+  #playbook :is(.pb-wf-empty, .pb-card-pill, .pb-usage-pill) {
+    background: var(--pb-blue-bg);
+    color: var(--pb-blue);
+  }
+  #playbook :is(.pb-usage-pill:nth-child(2), .pb-card-pill--motion) {
+    color: var(--pb-teal);
+    background: var(--pb-teal-bg);
+  }
+  #playbook :is(.pb-usage-pill:nth-child(3), .pb-card-pill--tempo) {
+    color: var(--pb-violet);
+    background: var(--pb-violet-bg);
+  }
+  #playbook .pb-card-pill--back { color: var(--pb-slate); background: var(--pb-slate-bg); }
+  #playbook .pb-card-study-badge--empty { background: var(--pb-slate-bg); color: var(--pb-slate); }
+  #playbook .install-badge { background: var(--pb-slate-bg); }
+  #playbook .install-star.empty { color: var(--pb-slate); }
+  #playbook .install-star.filled { color: var(--pb-amber); text-shadow: none; }
+  #playbook .install-level-max { background: var(--pb-amber-bg); border-color: var(--pb-amber); }
+  #playbook .install-level-high { background: var(--pb-teal-bg); }
+  #playbook .install-level-high .filled { color: var(--pb-teal); }
+  #playbook .pb-card[data-play-type="movement"] { --pb-card-ink: white; }
+  [data-theme="dark"] #playbook .pb-card[data-play-type="movement"] { --pb-card-ink: var(--color-bg-body); }
+  body.shell-phone.is-staff-mobile-shell #playbook #pbCards .pb-card-workflow {
+    color: var(--pb-card-ink, white);
+    background: var(--pb-card-type, var(--color-primary));
+  }
 }
