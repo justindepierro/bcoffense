@@ -27,6 +27,23 @@ const INSTALL_CATEGORIES = [
  * @returns {{ installed: Object<string, string[]>, order: Object<string, string[]> }}
  */
 let _installDataCache = null;
+// Reporting must distinguish a missing or unreadable checklist from a
+// checklist where the coach has explicitly cleared every component.
+function getTeachingChecklist() {
+  let checklist = null;
+  if (canAccessTab("installation")) {
+    try {
+      const data = storageManager.get(STORAGE_KEYS.INSTALLATION, null, { throwOnError: true });
+      if (data?.installed && typeof data.installed === "object" && Object.values(data.installed).every(Array.isArray)) {
+        checklist = normalizeInstallationDataRecord(data);
+      }
+    } catch {
+      // Unreadable work must never look like an empty checklist.
+    }
+  }
+  return checklist;
+}
+
 function getInstallationData() {
   try {
     if (_installDataCache) return _installDataCache;

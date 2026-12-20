@@ -635,43 +635,20 @@ function getHelpDataForTab(tab) {
         icon: "🖱️",
         name: "Mouse & Touch",
         items: [
-          { key: "Click card", desc: "Select play to view details" },
-          {
-            key: "Right-click card",
-            desc: "Context menu (add to script, rate)",
-          },
-          { key: "Long-press card", desc: "Context menu on mobile" },
-          { key: "Click star", desc: "Rate play (1–5 stars)" },
+          { key: "Play name", desc: "Open variations, notes and missing teaching components" },
+          { key: "Stars", desc: "Rate a name across all its variations" },
+          { key: "Teaching", desc: "Expand a partial count to see missing Installation items" },
         ],
       },
       {
         icon: "🔍",
-        name: "Filtering",
+        name: "Build a shortlist",
         items: [
-          { key: "Search bar", desc: "Filter plays by name" },
-          {
-            key: "Type / Personnel / Formation",
-            desc: "Filter by play attributes",
-          },
-          { key: "Rated Only", desc: "Show only plays you've rated" },
-        ],
-      },
-      {
-        icon: "📊",
-        name: "Analysis",
-        items: [
-          {
-            key: "Detail Panel",
-            desc: "View play attributes, constraints, and notes",
-          },
-          {
-            key: "Gap Analysis",
-            desc: "Identifies missing coverage in your rated plays",
-          },
-          {
-            key: "Recommendations",
-            desc: "Suggestions based on gaps in your offense",
-          },
+          { key: "Search", desc: "Match play name, base concept, formation or personnel" },
+          { key: "Rated only", desc: "Limit the list to names with stars" },
+          { key: "Build shortlist", desc: "Review individual calls and declared answers with Playbook editing access" },
+          { key: "Save collection", desc: "Save checked calls to Playbook Collections without changing the Game Plan" },
+          { key: "Export", desc: "Download all play names and ratings as CSV" },
         ],
       },
     ],

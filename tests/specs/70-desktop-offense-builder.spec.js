@@ -114,7 +114,7 @@ test("Offense Builder keeps keyboard focus and persists successful rating change
   await expect(detail(page)).toContainText("Taylor");
   await expect(detail(page)).toContainText("C Gap (2)");
   await expect(detail(page).getByText("Use the boundary.", { exact: true })).toHaveCount(1);
-  await expect(detail(page).locator(".ob-play-installed")).toHaveCount(2);
+  await expect(detail(page).locator(".ob-play-installed")).toHaveCount(0);
   await expect(detail(page).getByRole("table").getByRole("row")).toHaveCount(3);
   await page.screenshot({ path: testInfo.outputPath("offense-builder-detail.png"), animations: "disabled", scale: "css" });
 
@@ -240,4 +240,108 @@ test("Offense Builder lists each exact named answer and flags self-only referenc
   await expect(detail(page).getByRole("button", { name: /^Open answer Boot · / })).toHaveCount(2);
   await detail(page).getByRole("button", { name: "Open answer Boot · Flood" }).click();
   await expect(detail(page).locator("h3")).toContainText("Flood");
+});
+
+test("Teaching distinguishes formations under one shared rating and preserves unknown checklists", async ({ page }) => {
+  await page.evaluate(() => {
+    saveInstallationData({ installed: { play: ["Audit Buck Sweep"], formation: ["Ace Bunch"],
+      personnel: ["11", "12"], motion: ["Jet", "Orbit"], basePlay: ["Buck Family"] }, order: {} });
+  });
+  await playButton(page, buck).click();
+  const rows = detail(page).locator("tbody tr");
+  await expect(rows.first()).toContainText("Complete");
+  await expect(rows.last()).toContainText("4/5 taught");
+  await rows.last().locator("summary").click();
+  await expect(rows.last()).toContainText("Formations · Trips Close");
+  await page.evaluate(() => {
+    storageManager.remove(STORAGE_KEYS.INSTALLATION);
+    obRenderSidebar();
+  });
+  await expect(detail(page)).toContainText("checklist unavailable");
+  await expect(rows.first()).toContainText("Unchecked");
+  await expect(rows.last()).toContainText("Unchecked");
+});
+
+test("Shortlist saves only reviewed variations and answers without changing ratings or filters", async ({ page }) => {
+  await page.locator("#obSearchInput").fill(buck);
+  const open = builder(page).getByRole("button", { name: "Build shortlist" });
+  const modal = page.getByRole("dialog", { name: "Build a Playbook collection" });
+  const data = () => page.evaluate(() => ({
+    ratings: obLoadRatings(), collection: storageManager.get(STORAGE_KEYS.PLAY_COLLECTIONS, []),
+    filters: _captureFilterState(), board: _gpLoadBoards(), plays,
+  }));
+  const before = await data();
+  await open.click();
+  await expect(modal.getByRole("checkbox")).toHaveCount(3);
+  await expect(modal).toContainText("Missing answer · Missing Trap");
+  await expect(modal).toContainText("Answers Audit Buck Sweep · Counter GT");
+  await expect(modal.getByRole("button", { name: "Save collection" })).toBeDisabled();
+  await modal.getByRole("button", { name: "Cancel" }).click();
+  await expect(open).toBeFocused();
+  expect(await data()).toEqual(before);
+  await open.click();
+  await modal.getByLabel("Collection name").fill("Weekly calls");
+  await modal.getByRole("checkbox", { name: /Trips Close/ }).check();
+  await modal.getByRole("checkbox", { name: /Wing/ }).check();
+  await expect(modal).toContainText("2 selected");
+  await modal.getByRole("button", { name: "Save collection" }).click();
+  await expect(modal).toBeHidden();
+  const after = await data();
+  expect(after.collection.at(-1).playKeys.map((key) => key.sourceId)).toEqual([sample[1].id, sample[3].id]);
+  expect({ ...after, collection: before.collection }).toEqual(before);
+  await expect(page.locator("#obSearchInput")).toHaveValue(buck);
+  await page.reload();
+  await goToTab(page, "playbook");
+  expect(await page.evaluate(() => {
+    const saved = storageManager.get(STORAGE_KEYS.PLAY_COLLECTIONS, []);
+    loadCollection(saved.length - 1);
+    return filteredPlays.map((play) => play.id).sort();
+  })).toEqual([sample[1].id, sample[3].id].sort());
+});
+
+test("Builder guards stale reviews, ambiguous legacy rows and failed writes", async ({ page }) => {
+  const open = builder(page).getByRole("button", { name: "Build shortlist" });
+  const modal = page.getByRole("dialog", { name: "Build a Playbook collection" });
+  const save = modal.getByRole("button", { name: "Save collection" });
+  const review = async () => {
+    await open.click();
+    await modal.getByLabel("Collection name").fill("Friday");
+    await modal.getByRole("checkbox", { name: /Ace Bunch/ }).first().check();
+  };
+  const collections = () => page.evaluate(() => storageManager.get(STORAGE_KEYS.PLAY_COLLECTIONS, []));
+  const before = await collections();
+  await review();
+  await page.evaluate(() => { plays[0].play = "Renamed Sweep"; });
+  await save.click();
+  await expect(page.locator(".toast.show")).toContainText("Reopen the shortlist");
+  await page.keyboard.press("Escape");
+  await page.evaluate(() => {
+    delete plays[0].id;
+    plays.push({ ...plays[0], motion: "Ambiguous" });
+  });
+  await review();
+  await save.click();
+  await expect(page.locator(".toast.show")).toContainText("no unique Playbook match");
+  await page.keyboard.press("Escape");
+  await page.evaluate(() => {
+    plays.pop();
+    const write = storageManager.set.bind(storageManager);
+    let fail = true;
+    storageManager.set = (key, ...args) => {
+      if (fail && key === STORAGE_KEYS.PLAY_COLLECTIONS) {
+        fail = false;
+        return false;
+      }
+      return write(key, ...args);
+    };
+  });
+  await review();
+  await save.click();
+  await expect(modal).toContainText("1 selected");
+  expect(await collections()).toEqual(before);
+  await save.click();
+  await expect(modal).toBeHidden();
+  const saved = await collections();
+  expect(saved).toHaveLength(before.length + 1);
+  expect(saved.at(-1).playKeys).toEqual([expect.objectContaining({ sourceId: "", play: "Renamed Sweep" })]);
 });

@@ -139,17 +139,7 @@ function _gpTeachingReview(board) {
   }
 
   const notes = [];
-  let checklist = null;
-  if (canAccessTab("installation")) {
-    try {
-      const data = storageManager.get(STORAGE_KEYS.INSTALLATION, null, { throwOnError: true });
-      if (data?.installed && typeof data.installed === "object" && Object.values(data.installed).every(Array.isArray)) {
-        checklist = normalizeInstallationDataRecord(data);
-      }
-    } catch {
-      // Unreadable work must never look like an empty checklist.
-    }
-  }
+  const checklist = getTeachingChecklist();
   if (!checklist) notes.push("Installation checklist unavailable or not started.");
   if (hasPractice) {
     const name = document.getElementById("scriptName")?.value.trim();

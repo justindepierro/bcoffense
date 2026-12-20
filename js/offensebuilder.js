@@ -429,7 +429,9 @@ function renderOffenseBuilder() {
       ">" +
       "<span>Rated only</span>" +
       "</label>" +
-      '<button class="btn btn-sm" data-action="exportOffenseBuilderCSV" title="Export all plays as CSV">📄 Export</button>' +
+      '<div class="ob-tools">' +
+      (_obCanSaveCollection() ? '<button type="button" class="btn btn-sm btn-primary" data-action="obReviewShortlist">Build shortlist</button>' : "") +
+      '<button class="btn btn-sm" data-action="exportOffenseBuilderCSV" title="Export all plays as CSV">📄 Export</button></div>' +
       "</div>" +
       '<div class="ob-body">' +
       '<aside class="ob-source-rail" aria-label="Play library">' +
@@ -761,18 +763,7 @@ function _obBuildDetailHtml() {
   const ratings = obLoadRatings();
   const rating = ratings[entry.name] || 0;
 
-  // Installation status
-  const installData =
-    typeof getInstallationData === "function"
-      ? getInstallationData()
-      : { installed: {} };
-  const installedPlays =
-    (installData.installed && installData.installed.play) || [];
-  const installedSet = new Set(
-    installedPlays.map(function (v) {
-      return v.trim();
-    }),
-  );
+  const checklist = getTeachingChecklist();
 
   // Constraints
   const constraintParts = [];
@@ -882,14 +873,19 @@ function _obBuildDetailHtml() {
   // Variations table
   const rowHtml = entry.rows
     .map(function (p) {
-      const isInstalled = installedSet.has((p.play || "").trim());
+      const coverage = checklist && getPlayInstallRating(p, checklist);
+      const isInstalled = coverage?.maxStars && coverage.stars === coverage.maxStars;
+      const status = !coverage?.maxStars ? "Unchecked" : isInstalled ? "Complete"
+        : `<details><summary>${coverage.stars}/${coverage.maxStars} taught</summary>${coverage.details
+          .filter((item) => !item.installed)
+          .map((item) => `<div>${escapeHtml(item.category)} · ${escapeHtml(item.value)}</div>`).join("")}</details>`;
       const tags = [p.playTag1, p.playTag2].filter(Boolean).join(", ");
       return (
         '<tr class="' +
         (isInstalled ? "ob-play-installed" : "") +
         '">' +
         "<td>" +
-        (isInstalled ? "\u2705" : "\u2B1C") +
+        status +
         "</td>" +
         "<td>" +
         escapeHtml(p.formation || "") +
@@ -1033,8 +1029,10 @@ function _obBuildDetailHtml() {
     '<div class="ob-detail-section"><div class="ob-section-title">\u{1F4CB} Variations (' +
     entry.rows.length +
     ")</div>" +
+    '<p class="ob-checklist-note">Stars rate the play name across variations. ' +
+    (checklist ? "Expand a partial count to see missing components." : "Installation checklist unavailable or not started.") + "</p>" +
     '<div class="ob-plays-table-wrap"><table class="ob-plays-table">' +
-    "<thead><tr><th>Inst</th><th>Formation</th><th>Personnel</th><th>Motion</th><th>Tags</th></tr></thead>" +
+    "<thead><tr><th>Teaching</th><th>Formation</th><th>Personnel</th><th>Motion</th><th>Tags</th></tr></thead>" +
     "<tbody>" +
     rowHtml +
     "</tbody>" +
@@ -1179,4 +1177,115 @@ function obEscapeAttr(str) {
     .replace(/"/g, "&quot;")
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;");
+}
+
+function _obCanSaveCollection() {
+  return canAccessTab("offensebuilder") && canAccessTab("playbook") &&
+    canEditUser() && isActionAllowedForRole("savePlayCollection");
+}
+
+// Keep name-level ratings separate from row-level choices. An answer that
+// appears under several names is still just one selectable Playbook row.
+function _obShortlistRows() {
+  const entries = obGetFilteredPlays();
+  const candidates = new Map();
+  const index = constraintAnswerIndex(plays);
+  const include = (play) => {
+    if (!candidates.has(play)) candidates.set(play, new Set());
+    return candidates.get(play);
+  };
+  for (const entry of entries) {
+    for (const play of entry.rows) include(play);
+  }
+  for (const entry of entries) {
+    for (const source of entry.rows) {
+      for (const term of playConstraintTerms(source)) {
+        const answers = matchingConstraintAnswers(index, source, term);
+        if (!answers.length) include(source).add("Missing answer · " + term);
+        for (const answer of answers) include(answer).add("Answers " + entry.name + " · " + term);
+      }
+    }
+  }
+  return candidates;
+}
+
+function obReviewShortlist() {
+  if (!_obCanSaveCollection() || document.getElementById("obShortlist")) return;
+  _obRebuildMaps();
+  const candidates = _obShortlistRows();
+  if (!candidates.size) {
+    showToast("No matching play names. Adjust your Builder filters.", { type: "warning" });
+    return;
+  }
+  const session = _pbPlaybookWriteSession();
+  const ratings = obLoadRatings();
+  const baseline = JSON.stringify([plays, ratings]);
+  const sourceRows = [...candidates.keys()];
+  const indexes = new Map(plays.map((play, index) => [play, index]));
+  const overlay = document.createElement("div");
+  overlay.id = "obShortlist";
+  overlay.className = "custom-modal-overlay visible";
+  overlay.innerHTML = `
+    <div class="custom-modal ob-shortlist" role="dialog" aria-modal="true" aria-labelledby="obShortlistTitle">
+      <div class="custom-modal-header"><h3 id="obShortlistTitle">Build a Playbook collection</h3></div>
+      <div class="custom-modal-body">
+        <p>Choose individual calls from the visible play names and their declared answers. Stars apply to the whole name. Only checked calls will be saved.</p>
+        <label>Collection name<input type="text" autocomplete="off" placeholder="Friday calls"></label>
+        ${sourceRows.map((play, i) => {
+          const stars = ratings[String(play.play || "").trim()] || 0;
+          const label = [play.type, play.personnel, play.formation, play.formTag1, play.formTag2,
+            play.shift, play.motion, play.back, play.protection, play.play, play.playTag1, play.playTag2].filter(Boolean).join(" · ");
+          const notes = ["Playbook #" + (indexes.get(play) + 1), stars ? stars + " ★" : "Unrated", ...candidates.get(play)];
+          return `<label class="ob-shortlist-call"><input type="checkbox" value="${i}">
+            <span>${escapeHtml(label)}<small>${escapeHtml(notes.join(" · "))}</small></span></label>`;
+        }).join("")}
+      </div>
+      <div class="custom-modal-actions">
+        <span role="status">0 selected</span>
+        <button type="button" class="btn" data-action="obCloseShortlist">Cancel</button>
+        <button type="button" class="btn btn-primary" data-action="obSaveShortlist" disabled>Save collection</button>
+      </div>
+    </div>`;
+  document.body.appendChild(overlay);
+  const name = overlay.querySelector('input[type="text"]');
+  const selected = () => Array.from(overlay.querySelectorAll("input:checked"), (input) => sourceRows[Number(input.value)]);
+  overlay.addEventListener("input", () => {
+    const count = selected().length;
+    overlay.querySelector('[role="status"]').textContent = count + " selected";
+    overlay.querySelector('[data-action="obSaveShortlist"]').disabled = !count || !name.value.trim();
+  });
+  overlay.saveSelection = () => {
+    const calls = selected();
+    if (!name.value.trim() || !calls.length || !_obCanSaveCollection()) return;
+    if (_pbPlaybookWriteSession() !== session || JSON.stringify([plays, obLoadRatings()]) !== baseline ||
+        !calls.every((call) => plays[indexes.get(call)] === call)) {
+      showToast("The Playbook, ratings or session changed. Reopen the shortlist.", { type: "warning" });
+      return;
+    }
+    // Require a unique round trip through the same keys used by Collections.
+    const resolved = _resolveCollectionPlays({ playKeys: calls.map(_pbCollectionKey) }, { savedOrder: true });
+    if (resolved.length !== calls.length || calls.some((call, i) => resolved[i] !== call)) {
+      showToast("A selected call has no unique Playbook match. Review duplicates before saving.", { type: "warning" });
+      return;
+    }
+    try {
+      if (_pbSaveCollectionSelection(name.value.trim(), calls)) obCloseShortlist();
+    } catch {
+      showToast("Could not save this collection. Review your saved collections before retrying.", { type: "error" });
+    }
+  };
+  openLayer(overlay, {
+    id: overlay.id, scrollElement: overlay.querySelector(".custom-modal-body"),
+    initialFocus: name, fitVisualViewport: true, onEscape: obCloseShortlist,
+    returnFocus: document.querySelector('[data-action="obReviewShortlist"]'),
+  });
+}
+
+function obSaveShortlist() {
+  document.getElementById("obShortlist")?.saveSelection();
+}
+
+function obCloseShortlist() {
+  closeLayer("obShortlist");
+  document.getElementById("obShortlist")?.remove();
 }

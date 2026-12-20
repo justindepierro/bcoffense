@@ -1,6 +1,6 @@
 # How BCOffense labels a play
 
-Updated for v2235. Use this guide when a call looks assigned somewhere unexpected.
+Updated for v2236. Use this guide when a call looks assigned somewhere unexpected.
 
 ## Check a call on the sheet
 
@@ -25,6 +25,10 @@ Open **Game Plan → Actions → Bucket Audit** for the selected board. Placed c
 - Automatic transfers check plan restrictions and use a linked current play when available. Unlinked transfers use the supplied snapshot. The first matching visible rule in board order wins. A configured bucket cannot receive a failed match by type.
 - Without a rule match, Run, Pass, Screen, Quick, Play Action, RPO, Run Option and Movement accept their corresponding canonical type when visible and unconfigured. Option maps to Run Option. Remaining eligible calls go to Holding. Custom names and Call Sheet destinations never create a matching rule.
 - Suggest targets the chosen bucket. A visible custom bucket without criteria offers manual picks. Smart Builder ranks recommendations for its own groups and respects plan restrictions, hidden groups and configured group rules. Loading the linked wristband remains a separate explicit transfer.
+
+## Check a Builder variation
+
+Offense Builder stars apply to a trimmed play name across formations. **Teaching** uses the same Installation component checklist as Game Plan for each individual variation. **Build shortlist** includes all variations under visible names and their exact declared answers. Choose each call explicitly. Saving creates a Playbook collection, leaving the active filters and Game Plan alone. A source ID follows a rename. A legacy call without one requires a unique match on formation, play name, type and personnel when saving. Recheck legacy collections after renames.
 
 ## Trace a Game Plan placement
 

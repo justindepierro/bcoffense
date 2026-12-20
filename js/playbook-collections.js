@@ -40,38 +40,46 @@ async function savePlayCollection() {
       return;
     }
 
-    const collections = storageManager.get(STORAGE_KEYS.PLAY_COLLECTIONS, [], { throwOnError: true });
-    if (_pbCollectionNameTaken(collections, name)) return;
-    const filterState = _captureFilterState();
-    const playKeys = filteredPlays.map((play) => ({
-      sourceId: getStablePlaySourceId(play),
-      formation: play.formation || "",
-      play: play.play || "",
-      type: play.type || "",
-      personnel: play.personnel || "",
-    }));
-
-    collections.push({
-      name,
-      playKeys,
-      filterState,
-      count: filteredPlays.length,
-      created: new Date().toISOString(),
-    });
-
-    if (!storageManager.set(STORAGE_KEYS.PLAY_COLLECTIONS, collections)) {
-      showToast("Could not confirm the collection was saved. Please review the list.", { type: "error", duration: 7000 });
-      return;
-    }
-    updateCollectionsBadge();
-    renderCollectionsPanel();
-    showToast(`Saved "${name}" (${filteredPlays.length} plays)`, {
-      type: "success",
-    });
+    _pbSaveCollectionSelection(name, filteredPlays, _captureFilterState());
   } catch (err) {
     console.error("savePlayCollection error:", err);
     showToast("❌ Error saving collection.", { duration: 4000, type: "error" });
   }
+}
+
+function _pbCollectionKey(play) {
+  return {
+    sourceId: getStablePlaySourceId(play),
+    formation: play.formation || "",
+    play: play.play || "",
+    type: play.type || "",
+    personnel: play.personnel || "",
+  };
+}
+
+function _pbSaveCollectionSelection(name, selected, filterState = null) {
+  const collections = storageManager.get(STORAGE_KEYS.PLAY_COLLECTIONS, [], { throwOnError: true });
+  if (_pbCollectionNameTaken(collections, name)) return;
+  const playKeys = selected.map(_pbCollectionKey);
+
+  collections.push({
+    name,
+    playKeys,
+    ...(filterState ? { filterState } : {}),
+    count: selected.length,
+    created: new Date().toISOString(),
+  });
+
+  if (!storageManager.set(STORAGE_KEYS.PLAY_COLLECTIONS, collections)) {
+    showToast("Could not confirm the collection was saved. Please review the list.", { type: "error", duration: 7000 });
+    return;
+  }
+  updateCollectionsBadge();
+  renderCollectionsPanel();
+  showToast(`Saved "${name}" (${selected.length} plays)`, {
+    type: "success",
+  });
+  return true;
 }
 
 function _captureFilterState() {

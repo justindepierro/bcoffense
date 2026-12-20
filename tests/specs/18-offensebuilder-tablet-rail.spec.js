@@ -111,8 +111,8 @@ async function getOffenseBuilderState(page) {
     const clear = firstCard?.querySelector(".ob-star-clear");
     const detail = document.getElementById("obDetailPanel");
     const detailStars = Array.from(detail?.querySelectorAll(".ob-star") || []);
-    const concept = detail?.querySelector("button[data-concept]");
-    const related = detail?.querySelector("button[data-related-play]");
+    const concept = detail?.querySelector("button[aria-label^='Open answer ']");
+    const related = detail?.querySelector("button.ob-related-chip");
     const toggle = panel?.querySelector(".ob-toggle-label");
     const toggleInput = document.getElementById("obShowRated");
 
@@ -186,6 +186,16 @@ test.describe("Offense Builder staff tablet rail", () => {
       await goToTab(page, "offensebuilder");
       await expect(page.locator("#obPlayList .ob-card-select").first()).toBeVisible();
 
+      const shortlist = page.getByRole("button", { name: "Build shortlist" });
+      await shortlist.click();
+      const review = page.getByRole("dialog", { name: "Build a Playbook collection" });
+      await expect(review.getByLabel("Collection name")).toBeFocused();
+      await review.getByRole("checkbox").first().check();
+      await expect(review).toContainText("1 selected");
+      await assertNoHorizontalOverflow(page);
+      await page.keyboard.press("Escape");
+      await expect(review).toBeHidden();
+      await expect(shortlist).toBeFocused();
       const beforeSelection = await getOffenseBuilderState(page);
       expectLandscapeShell(beforeSelection, viewport.width);
       expect(beforeSelection.display.body).toBe("grid");
@@ -236,7 +246,7 @@ test.describe("Offense Builder staff tablet rail", () => {
       expectTarget(selected.controls.related.rect, "Related-play navigation");
       expect(selected.scroll.sidebarHeight).toBeGreaterThan(selected.scroll.sidebarClient);
 
-      const concept = page.locator("#obDetailPanel button[data-concept='Counter']");
+      const concept = page.locator("#obDetailPanel button[aria-label='Open answer Counter · Counter GT']");
       await concept.focus();
       await page.keyboard.press("Enter");
       await expect(page.locator("#obDetailPanel h3")).toHaveText("Counter GT");

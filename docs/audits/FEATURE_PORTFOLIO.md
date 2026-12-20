@@ -1,6 +1,16 @@
 # BCOffense feature audit and proposed roadmap
 
-19 December 2026 · Reviewed v2223 at `5657399a` · Decision proposal only
+19 December 2026 · Original inventory at v2223 · Updated through v2236
+
+## Winter cleanup decisions
+
+- **Enhance Offense Builder.** A name can have several formations. Builder now uses the same component checklist as Game Plan and keeps preference stars on the play name. Expand a partial teaching count to see missing components.
+- **Consolidate weekly selection in Playbook Collections.** In Builder, filter the visible names and choose **Build shortlist**. Review each variation and declared answer, including unrated answers outside the filter. Missing answers are labeled. Check individual calls and save a new named collection. Use the existing Playbook Collections actions for practice and Call Sheet transfers. Requires Builder and Playbook access and permission to edit. No ratings, active filters, saved plans or CSV columns change.
+- **Keep Installation and grading separate.** Plan Health already distinguishes teaching, scheduled reps and permission-limited logs. A missing or inaccessible checklist stays unchecked. Installation remains the place to mark components taught.
+- **Keep the existing constraint checks in their respective workflows.** Use the Playbook Classification Audit for declarations and the Call Sheet for actual placements. The [label guide](../architecture/PLAY_LABELS.md) describes current routing and review.
+- **Leave Identity and Vision unchanged.** The earlier proposals below are on hold. No navigation or permissions have been withdrawn. Scout recommendation evidence remains a separate follow-up.
+
+## Original assessment
 
 **Start with one coaching question. Which calls on this week's Game Plan still need teaching or reps?** Installation, Script and Playbook each hold part of the answer. Put their evidence beside the actual calls before adding another screen.
 
@@ -25,7 +35,7 @@ This is a source and test inventory of all 13 tab destinations plus shared tools
 ### A call can be installed in three different senses
 
 - [Installation](../../js/installation.js) tracks ten categories, including formation, protection, concept and play. [Its drilldowns](../../js/installation-render.js) use component coverage.
-- [Offense Builder](../../js/offensebuilder.js) checks the play name against the installed plays list. It also groups ratings by name. Two formations sharing a play name can share stars while requiring different teaching.
+- [Offense Builder](../../js/offensebuilder.js) originally checked the play name against the installed plays list. It still groups ratings by name. Two formations sharing a play name can share stars while requiring different teaching.
 - [Play Readiness](../../js/play-readiness.js) uses a stable source ID with fallbacks. Its initial tier can be inferred as installed or core from play metadata. That tier sets rep targets. It does not certify checklist completion. The grading switch requires admin access.
 
 Example for testing the proposal: mark Power taught and leave Trips untaught. An Ace Power rep must not give Trips Power credit. Show “Trips still needs teaching”, “2 planned reps” and, for authorized grading users, “No reps logged” separately. Never infer mastery from a star, an assigned quiz or a scheduled rep. Keep unknown and zero distinct.
