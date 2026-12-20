@@ -601,7 +601,7 @@ function _gpRenderCallHtml(play, ctx) {
 }
 
 function _gpRenderLibraryRow(play, onBoard, renderCtx) {
-  const sig = _gpRenderSig(play, renderCtx);
+  const sig = _gpLibraryKey(play);
   const checked = _gpSelected.has(sig);
   const assigned = onBoard(play);
   const callHtml = _gpRenderCallHtml(play, renderCtx);
@@ -1136,8 +1136,10 @@ function _gpRenderBoxActions(box, board, { isHolding, isCustom, playCount, sortM
 
 function _gpBoxDisplayPlay(play, sourcePlay) {
   const variantId = _gpAssignmentVariantId(play);
-  const effective = variantId === "base" ? play
-    : getEffectivePlayVariant(sourcePlay || _gpFindPlayBySig(_gpPlaySignature(play)) || play, variantId);
+  const source = sourcePlay || resolveWorkflowPlay(play) || play;
+  const effective = variantId !== "base" && getPlayPersonnelVariant(source, variantId)
+    ? getEffectivePlayVariant(source, variantId)
+    : play;
   const personnelOverride = String(play.gamePlanPersonnelOverride || "").trim();
   return personnelOverride ? { ...effective, personnel: personnelOverride } : effective;
 }
@@ -1146,7 +1148,7 @@ function _gpRenderBoxPlay(boxId, play, idx, allowReorder, rawIdx, renderCtx) {
   const sig = _gpRenderSig(play, renderCtx);
   const stableRawIdx = _gpNormalizeBoxPlayIndex(rawIdx);
   const actionArg = _gpBuildBoxPlayArg(boxId, sig, stableRawIdx);
-  const sourcePlay = typeof _gpFindPlayBySig === "function" ? _gpFindPlayBySig(sig) || play : play;
+  const sourcePlay = resolveWorkflowPlay(play) || play;
   const variantId = _gpAssignmentVariantId(play);
   const gamePlanPersonnelOverride = String(play.gamePlanPersonnelOverride || "").trim();
   const displayPlay = _gpBoxDisplayPlay(play, sourcePlay);

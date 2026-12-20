@@ -827,15 +827,23 @@ function _gpPlaySignature(play) {
   return getPlayIdentityKey(play, "gameplan", { trim: false });
 }
 
-// A board may intentionally carry the same canonical call for different
-// personnel packages. Keep the base signature for cross-module identity, and
-// use this stricter key only where a single Game Plan box rejects duplicates.
+// Library selections are transient. Keep legacy content signatures readable
+// while addressing current rows by source, even when two calls look alike.
+function _gpLibraryKey(play) {
+  const source = getStablePlaySourceId(play) ? play : resolveWorkflowPlay(play);
+  const id = getStablePlaySourceId(source);
+  if (!id) return _gpPlaySignature(play);
+  return (source.seasonMediaIsolated ? "gp-season:" : "gp-source:") + id;
+}
+
+// Board duplicate checks distinguish personnel versions of the same source.
+// Keep content signatures separate for saved layouts and legacy controls.
 function _gpAssignmentVariantId(play) {
   return String(play?.personnelVariantId || "base").trim() || "base";
 }
 
 function _gpAssignmentIdentity(play) {
-  return `${_gpPlaySignature(play)}::personnel=${_gpAssignmentVariantId(play)}`;
+  return JSON.stringify([_gpLibraryKey(play), _gpAssignmentVariantId(play)]);
 }
 
 function _gpNormalizeBoxPlayIndex(value) {
@@ -918,7 +926,8 @@ function _gpFindBoxPlayIndex(list, sig, rawIdx) {
     if (!sig || _gpPlaySignature(play) === sig) return idx;
   }
   if (!sig) return -1;
-  return list.findIndex((p) => _gpPlaySignature(p) === sig);
+  const matches = list.flatMap((p, index) => _gpPlaySignature(p) === sig ? [index] : []);
+  return matches.length === 1 ? matches[0] : -1;
 }
 
 function _gpFindBoxPlay(list, sig, rawIdx) {
@@ -927,11 +936,17 @@ function _gpFindBoxPlay(list, sig, rawIdx) {
 }
 
 function _gpFindPlayBySig(sig) {
+  if (typeof sig !== "string" || !sig) return null;
+  if (sig.startsWith("gp-source:")) return resolveWorkflowPlay({ id: sig.slice("gp-source:".length) });
+  if (sig.startsWith("gp-season:")) {
+    return resolveWorkflowPlay({ seasonMediaIsolated: true, mediaId: sig.slice("gp-season:".length) });
+  }
   if (typeof findPlayByGamePlanSignature === "function") {
     return findPlayByGamePlanSignature(sig);
   }
   if (!Array.isArray(plays)) return null;
-  return plays.find((p) => _gpPlaySignature(p) === sig) || null;
+  const matches = plays.filter((p) => _gpPlaySignature(p) === sig);
+  return matches.length === 1 ? matches[0] : null;
 }
 
 // Friendly box label for toasts (turns "__holding" into "Holding", etc.)
@@ -978,7 +993,7 @@ function _gpBoxLabel(boxId, board = _gpEnsureBoard()) {
 function _gpAllAssignedSigs(board) {
   const set = new Set();
   Object.values(board.assignments || {}).forEach((arr) => {
-    (arr || []).forEach((p) => set.add(_gpPlaySignature(p)));
+    (arr || []).forEach((p) => set.add(_gpLibraryKey(p)));
   });
   return set;
 }

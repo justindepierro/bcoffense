@@ -111,11 +111,11 @@ function _pbPlanSeasonImport(currentPlays, archivedPlays, selectedIndices, archi
         if (id) archivedIds.add(id);
       });
   });
-  const legacyPlays = [];
+  const legacyCalls = new Set();
   currentPlays.forEach((play) => {
     const sourceId = getStablePlaySourceId(play);
     if (sourceId) sourceIds.add(sourceId);
-    else legacyPlays.push(play);
+    else if (!play.seasonMediaIsolated) legacyCalls.add(workflowCallKey(play));
     const id = String(play.id == null ? "" : play.id).trim();
     const mediaId = getPlayMediaId(play);
     if (id) playIds.add(id);
@@ -138,7 +138,7 @@ function _pbPlanSeasonImport(currentPlays, archivedPlays, selectedIndices, archi
       skipped.push({ index, reason: "missing-identity" });
       continue;
     }
-    if (sourceIds.has(sourceId) || importedSources.has(sourceId) || legacyPlays.some((play) => samePlayRef(play, source))) {
+    if (sourceIds.has(sourceId) || importedSources.has(sourceId) || (!source.seasonMediaIsolated && legacyCalls.has(workflowCallKey(source)))) {
       skipped.push({ index, reason: "duplicate" });
       continue;
     }
@@ -1385,47 +1385,36 @@ function _smartMerge(existing, incoming, presentFields = null) {
   const nMatched = new Uint8Array(incoming.length);
   const pairs = [];
 
-  const byFull = new Map();
-  existing.forEach((play, index) => {
-    const key = _mFullKey(play);
-    if (!byFull.has(key)) byFull.set(key, []);
-    byFull.get(key).push(index);
-  });
-  incoming.forEach((play, incomingIndex) => {
-    const key = _mFullKey(play);
-    const candidates = byFull.get(key);
-    if (!candidates) return;
-    for (const existingIndex of candidates) {
-      if (!eMatched[existingIndex]) {
-        eMatched[existingIndex] = 1;
-        nMatched[incomingIndex] = 1;
-        pairs.push({ ei: existingIndex, ni: incomingIndex });
-        break;
-      }
+  // CSV IDs are generated at import. Match only one-to-one groups, from
+  // most specific to least specific. Removing a paired row must never turn
+  // an ambiguous name into evidence for the remaining row.
+  const names = new Set(existing.map(_mKey));
+  const ambiguous = [];
+  // A truncated row cannot identify a play by an omitted column.
+  const callFields = WORKFLOW_CALL_FIELDS.filter((field) =>
+    !presentFields || presentFields.every((fields) => fields.includes(field)));
+  const identityFields = [...new Set(["formation", "play", ...callFields])];
+  const keys = [(play) => workflowCallKey(play, identityFields)];
+  if (["type", "personnel"].every((field) => callFields.includes(field))) keys.push(_mFullKey);
+  keys.push(_mKey);
+  for (const keyFor of keys) {
+    const uniqueIndexes = (list) => {
+      const indexes = new Map();
+      list.forEach((play, index) => {
+        const key = keyFor(play);
+        indexes.set(key, indexes.has(key) ? null : index);
+      });
+      return indexes;
+    };
+    const oldRows = uniqueIndexes(existing);
+    for (const [key, ni] of uniqueIndexes(incoming)) {
+      const ei = oldRows.get(key);
+      if (ni == null || ei == null || eMatched[ei] || nMatched[ni]) continue;
+      eMatched[ei] = 1;
+      nMatched[ni] = 1;
+      pairs.push({ ei, ni });
     }
-  });
-
-  const byPart = new Map();
-  existing.forEach((play, index) => {
-    if (eMatched[index]) return;
-    const key = _mKey(play);
-    if (!byPart.has(key)) byPart.set(key, []);
-    byPart.get(key).push(index);
-  });
-  incoming.forEach((play, incomingIndex) => {
-    if (nMatched[incomingIndex]) return;
-    const key = _mKey(play);
-    const candidates = byPart.get(key);
-    if (!candidates) return;
-    for (const existingIndex of candidates) {
-      if (!eMatched[existingIndex]) {
-        eMatched[existingIndex] = 1;
-        nMatched[incomingIndex] = 1;
-        pairs.push({ ei: existingIndex, ni: incomingIndex });
-        break;
-      }
-    }
-  });
+  }
 
   const updated = [];
   const unchanged = [];
@@ -1448,7 +1437,9 @@ function _smartMerge(existing, incoming, presentFields = null) {
 
   const added = [];
   incoming.forEach((_, index) => {
-    if (!nMatched[index]) added.push(index);
+    if (nMatched[index]) return;
+    if (names.has(_mKey(incoming[index]))) ambiguous.push(incoming[index]);
+    else added.push(index);
   });
   const removed = [];
   existing.forEach((_, index) => {
@@ -1474,6 +1465,7 @@ function _smartMerge(existing, incoming, presentFields = null) {
       added,
       removed,
       addedPlays,
+      ambiguous,
       removedPlays: removed.map((index) => existing[index]),
       totalExisting: existing.length,
       totalNew: incoming.length,
@@ -1487,56 +1479,34 @@ function _mergeUpdateRefs(existing, incoming, report) {
     return { wristbands: 0, scripts: 0, callsheet: 0 };
   }
 
-  const updates = report.updated.map((update) => ({
-    old: existing[update.ei],
-    nw: incoming[update.ni],
-    fields: update.fields || _MERGE_FIELDS,
-  }));
-  const updatesByKey = new Map();
-  for (const update of updates) {
-    const key = _mKey(update.old);
-    if (!updatesByKey.has(key)) updatesByKey.set(key, []);
-    updatesByKey.get(key).push(update);
-  }
+  const sourceIndex = {};
+  const updates = new Map(report.updated.map((update) => [
+    existing[update.ei],
+    {
+      next: incoming[update.ni],
+      fields: update.changes?.map(({ field }) => field) || update.fields || _MERGE_FIELDS,
+    },
+  ]));
 
   let wristbandCount = 0;
   let scriptCount = 0;
   let callSheetCount = 0;
-  const matchesUpdate = (ref, old) =>
-    ref?.seasonMediaIsolated === true || old?.seasonMediaIsolated === true
-      ? samePlayRef(ref, old)
-      : playsMatch(ref, old);
 
-  function applyUpdate(ref) {
-    const key = _mKey(ref);
-    const candidates = updatesByKey.get(key);
-    if (!candidates) return false;
-    for (const candidate of candidates) {
-      if (matchesUpdate(ref, candidate.old)) {
-        for (const field of candidate.fields) {
-          setPlayFieldPreservingRosterIdentity(ref, field, candidate.nw[field] || "");
-        }
-        return true;
-      }
+  function applyUpdate(ref, isScript = false) {
+    const old = resolveWorkflowReference(ref, existing, sourceIndex);
+    const update = updates.get(old);
+    if (!update) return false;
+    let changed = false;
+    for (const field of update.fields) {
+      // Preserve local wording, variant adjustments and manual coaching fields.
+      if (isScript && _MERGE_KEEP.has(field)) continue;
+      if (String(ref[field] ?? "") !== String(old[field] ?? "")) continue;
+      const next = update.next[field] ?? "";
+      if (String(ref[field] ?? "") === String(next)) continue;
+      setPlayFieldPreservingRosterIdentity(ref, field, next);
+      changed = true;
     }
-    return false;
-  }
-
-  function applyScriptUpdate(ref) {
-    const key = _mKey(ref);
-    const candidates = updatesByKey.get(key);
-    if (!candidates) return false;
-    for (const candidate of candidates) {
-      if (matchesUpdate(ref, candidate.old)) {
-        for (const field of candidate.fields) {
-          if (!_MERGE_KEEP.has(field)) {
-            setPlayFieldPreservingRosterIdentity(ref, field, candidate.nw[field] || "");
-          }
-        }
-        return true;
-      }
-    }
-    return false;
+    return changed;
   }
 
   const savedWristbands = storageManager.get(STORAGE_KEYS.SAVED_WRISTBANDS, [], { throwOnError: true });
@@ -1544,9 +1514,10 @@ function _mergeUpdateRefs(existing, incoming, report) {
   for (const wristband of savedWristbands) {
     if (!wristband.cards) continue;
     for (const card of wristband.cards) {
-      if (!card.data) continue;
-      for (let index = 0; index < card.data.length; index++) {
-        if (card.data[index] && applyUpdate(card.data[index])) {
+      const cells = Array.isArray(card) ? card : card?.data;
+      if (!Array.isArray(cells)) continue;
+      for (const cell of cells) {
+        if (applyUpdate(cell)) {
           wristbandCount++;
           wristbandsDirty = true;
         }
@@ -1561,22 +1532,25 @@ function _mergeUpdateRefs(existing, incoming, report) {
 
   if (typeof wristbandCards !== "undefined" && Array.isArray(wristbandCards)) {
     for (const card of wristbandCards) {
-      if (!card.data) continue;
-      for (let index = 0; index < card.data.length; index++) {
-        if (card.data[index] && applyUpdate(card.data[index])) {
+      const cells = Array.isArray(card) ? card : card?.data;
+      if (!Array.isArray(cells)) continue;
+      for (const cell of cells) {
+        if (applyUpdate(cell)) {
           wristbandCount++;
         }
       }
     }
   }
 
-  const savedScripts = getSavedScripts({ repair: false, throwOnError: true });
+  // Leave unrelated documents, historical versions and legacy object keys
+  // intact. Normalizing the whole library here would rewrite other records.
+  const savedScripts = storageManager.get(STORAGE_KEYS.SAVED_SCRIPTS, [], { throwOnError: true });
+  if (!savedScripts || typeof savedScripts !== "object") throw new Error("Saved scripts are invalid.");
   let scriptsDirty = false;
-  for (const savedScript of savedScripts) {
-    if (!savedScript.plays) continue;
+  for (const savedScript of Object.values(savedScripts)) {
+    if (!Array.isArray(savedScript?.plays)) continue;
     for (const item of savedScript.plays) {
-      if (item.isSeparator || item.isBlank) continue;
-      if (applyScriptUpdate(item)) {
+      if (applyUpdate(item, true)) {
         scriptCount++;
         scriptsDirty = true;
       }
@@ -1590,8 +1564,7 @@ function _mergeUpdateRefs(existing, incoming, report) {
 
   if (typeof script !== "undefined" && Array.isArray(script)) {
     for (const item of script) {
-      if (item.isSeparator || item.isBlank) continue;
-      if (applyScriptUpdate(item)) scriptCount++;
+      if (applyUpdate(item, true)) scriptCount++;
     }
   }
 
@@ -1637,6 +1610,17 @@ function _mergeUpdateRefs(existing, incoming, report) {
   };
 }
 
+function _pbMergeAmbiguityHtml(report) {
+  const rows = report.ambiguous;
+  if (!rows?.length) return "";
+  const labels = rows.slice(0, 10).map((play) =>
+    escapeHtml([play.type, play.personnel, play.formation, play.play, play.motion, play.playTag1]
+      .filter(Boolean).join(" ")));
+  return `<p><strong>Smart Merge skips ${rows.length} ambiguous CSV row${rows.length === 1 ? "" : "s"}.</strong> ` +
+    `Check duplicate calls and include distinguishing fields such as personnel, motion or tags before retrying.<br>` +
+    labels.join("<br>") + (rows.length > labels.length ? "<br>…" : "") + "</p>";
+}
+
 function _buildMergeReportHtml(report, refCounts, existingPlays) {
   const { updated, unchanged, added, removed, addedPlays, removedPlays } =
     report;
@@ -1647,10 +1631,11 @@ function _buildMergeReportHtml(report, refCounts, existingPlays) {
   html += `<span>➕</span><span><strong>${added.length}</strong> new play${added.length !== 1 ? "s" : ""} added</span>`;
   html += `<span>📌</span><span><strong>${unchanged.length}</strong> play${unchanged.length !== 1 ? "s" : ""} unchanged</span>`;
   if (removed.length > 0) {
-    html += `<span>📁</span><span><strong>${removed.length}</strong> play${removed.length !== 1 ? "s" : ""} only in old playbook (kept)</span>`;
+    html += `<span>📁</span><span><strong>${removed.length}</strong> play${removed.length !== 1 ? "s" : ""} kept without a CSV match</span>`;
   }
   html += "</div>";
 
+  html += _pbMergeAmbiguityHtml(report);
   const totalRefs =
     refCounts.wristbands + refCounts.scripts + refCounts.callsheet;
   if (totalRefs > 0) {
@@ -1698,7 +1683,7 @@ function _buildMergeReportHtml(report, refCounts, existingPlays) {
   }
 
   if (removed.length > 0) {
-    html += '<details class="merge-report-details"><summary class="merge-report-summary">Plays only in old playbook</summary>';
+    html += '<details class="merge-report-details"><summary class="merge-report-summary">Existing plays without a unique CSV match</summary>';
     html += '<div class="merge-report-list merge-report-list--medium">';
     html += '<div class="merge-report-muted-gap">These plays were not in the new CSV but have been kept in your playbook.</div>';
     const shown = removedPlays.slice(0, 20);
@@ -1829,12 +1814,15 @@ function handleFileUpload(event) {
         const sampleNote = `<br><br><em>Sample:</em><br>${sample}${parsed.length > 3 ? "<br>…" : ""}`;
 
         if (existingCount) {
+          const preMerge = JSON.parse(baseJson);
+          const { merged, report } = _smartMerge(preMerge, parsed, fieldMapping.presentFields);
           const choiceMsg =
             `${found} in the CSV.${dupNote}${mappingNote}${relationNote}<br>` +
             `The current Playbook has <strong>${existingCount}</strong> play${existingCount === 1 ? "" : "s"}.` +
             `${sampleNote}${rejectedRows}<br><br>` +
-            `<strong>🔄 Smart Merge</strong> — Matches plays by name, updates changed fields, adds new plays. ` +
-            `Only columns included in the CSV are updated; blank cells clear those fields. Keeps your wristband, script, and call sheet references in sync.<br><br>` +
+            `<strong>🔄 Smart Merge</strong> updates unique matches and adds new calls. ` +
+            `Blank cells clear fields in included columns. Linked copies keep local edits.` +
+            _pbMergeAmbiguityHtml(report) + "<br><br>" +
             `<strong>🔁 Full Replace</strong> — Replaces entire playbook. Saved wristbands, scripts, and call sheets keep their old play data.`;
 
           const choice = await showChoice(choiceMsg, {
@@ -1850,8 +1838,6 @@ function handleFileUpload(event) {
 
           if (choice === "merge") {
             loadingOverlay = showLoadingOverlay("Saving Playbook…");
-            const preMerge = JSON.parse(baseJson);
-            const { merged, report } = _smartMerge(preMerge, parsed, fieldMapping.presentFields);
             if (typeof ensurePlaybookPlayIds === "function") ensurePlaybookPlayIds(merged);
             await _pbCommitCsvImport(merged, baseJson, expectedJson, session);
             playbookSaved = true;

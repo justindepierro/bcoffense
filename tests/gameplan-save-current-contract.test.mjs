@@ -40,6 +40,7 @@ function createGamePlanHarness() {
     document: { addEventListener() {} },
     safeDeepClone: structuredClone,
     escapeHtml: (value) => value,
+    getStablePlaySourceId: (play) => play?.id || "",
     getPlayIdentityKey: (play) => play.id,
     getGameWeek: () => ({ opponentName: state.opponent }),
     showPrompt: async () => state.prompt,

@@ -595,7 +595,7 @@ function autoRouteHoldingBox() {
 
 function gpSelectAllVisible() {
   const board = _gpEnsureBoard();
-  _gpFilteredLibrary(board).forEach((p) => _gpSelected.add(_gpPlaySignature(p)));
+  _gpFilteredLibrary(board).forEach((p) => _gpSelected.add(_gpLibraryKey(p)));
   if (!_gpRefreshPhoneSelection()) requestRenderGamePlan();
 }
 
@@ -607,7 +607,7 @@ function gpClearLibrarySelection() {
 function gpInvertVisibleSelection() {
   const board = _gpEnsureBoard();
   _gpFilteredLibrary(board).forEach((p) => {
-    const sig = _gpPlaySignature(p);
+    const sig = _gpLibraryKey(p);
     if (_gpSelected.has(sig)) _gpSelected.delete(sig);
     else _gpSelected.add(sig);
   });
@@ -622,7 +622,7 @@ async function gpAddAllVisibleToBox(trigger = document.activeElement) {
     return;
   }
   return _gpChooseLibraryDestination(
-    filtered.map((play) => _gpPlaySignature(play)),
+    filtered.map((play) => _gpLibraryKey(play)),
     "Add Visible to Box",
     `Add all ${filtered.length} visible play${filtered.length === 1 ? "" : "s"} to which box?`,
     board,
@@ -645,7 +645,7 @@ async function addPlayToGamePlanBox(boxId) {
     return;
   }
   const items = candidates.map((p) => {
-    const sig = _gpPlaySignature(p);
+    const sig = _gpLibraryKey(p);
     const label = [p.type, p.formation, p.personnel, p.play].filter(Boolean).join(" • ");
     return { value: sig, label };
   });
@@ -839,7 +839,7 @@ async function openGamePlanPersonnelVariant(combined) {
   const index = _gpFindBoxPlayIndex(list, ref.sig, ref.rawIdx);
   const boardPlay = index >= 0 ? list[index] : null;
   if (!boardPlay) return;
-  const source = _gpFindPlayBySig(ref.sig) || boardPlay;
+  const source = resolveWorkflowPlay(boardPlay) || boardPlay;
   const options = typeof getPlayPersonnelOptions === "function" ? getPlayPersonnelOptions(source) : [];
   const current = String(boardPlay.personnelVariantId || "base").trim() || "base";
   const customPersonnel = String(boardPlay.gamePlanPersonnelOverride || "").trim();
@@ -877,7 +877,7 @@ async function openGamePlanPersonnelVariant(combined) {
     showToast("Restored approved personnel for this Game Plan call.", { type: "success" });
     return;
   }
-  const selectedIdentity = `${ref.sig}::personnel=${String(selected || "base")}`;
+  const selectedIdentity = _gpAssignmentIdentity({ ...boardPlay, personnelVariantId: selected });
   const hasExactDuplicate = list.some((candidate, candidateIndex) =>
     candidateIndex !== index && _gpAssignmentIdentity(candidate) === selectedIdentity,
   );
@@ -911,7 +911,7 @@ async function openGamePlanDuplicatePersonnelVariant(boxId, sig) {
   if (!source) return;
   const options = typeof getPlayPersonnelOptions === "function" ? getPlayPersonnelOptions(source) : [];
   const usedVariantIds = new Set(list
-    .filter((play) => _gpPlaySignature(play) === sig)
+    .filter((play) => samePlayRef(play, source))
     .map((play) => _gpAssignmentVariantId(play)));
   const available = options.filter((option) => !usedVariantIds.has(String(option.id || "base")));
   if (!available.length) {
@@ -933,7 +933,7 @@ async function openGamePlanDuplicatePersonnelVariant(boxId, sig) {
   _gpUpdateBoard((nextBoard) => {
     if (!Array.isArray(nextBoard.assignments?.[boxId])) return;
     const nextList = nextBoard.assignments[boxId];
-    const chosenIdentity = `${sig}::personnel=${String(selected || "base")}`;
+    const chosenIdentity = _gpAssignmentIdentity({ ...source, personnelVariantId: selected });
     if (nextList.some((play) => _gpAssignmentIdentity(play) === chosenIdentity)) return;
     const copy = typeof copyPlayWithSourceIdentity === "function"
       ? copyPlayWithSourceIdentity(source)
@@ -1058,7 +1058,7 @@ async function openGamePlanPersonnelVariantsPicker(combined) {
   const list = board.assignments?.[ref.boxId] || [];
   const index = _gpFindBoxPlayIndex(list, ref.sig, ref.rawIdx);
   const current = index >= 0 ? list[index] : null;
-  const source = _gpFindPlayBySig(ref.sig) || current;
+  const source = resolveWorkflowPlay(current) || current;
   if (!source) return;
   const options = typeof getPlayPersonnelOptions === "function" ? getPlayPersonnelOptions(source) : [];
   if (options.length < 2) {
@@ -1069,7 +1069,7 @@ async function openGamePlanPersonnelVariantsPicker(combined) {
     return;
   }
   const usedVariantIds = new Set(list
-    .filter((play) => _gpPlaySignature(play) === ref.sig)
+    .filter((play) => samePlayRef(play, source))
     .map((play) => _gpAssignmentVariantId(play)));
   const available = options.filter((option) => !usedVariantIds.has(String(option.id || "base")));
   if (!available.length) {
@@ -1088,7 +1088,7 @@ async function openGamePlanPersonnelVariantsPicker(combined) {
     const nextList = nextBoard.assignments?.[ref.boxId];
     if (!Array.isArray(nextList)) return;
     additions.forEach((option) => {
-      const identity = `${ref.sig}::personnel=${String(option.id || "base")}`;
+      const identity = _gpAssignmentIdentity({ ...source, personnelVariantId: option.id });
       if (nextList.some((play) => _gpAssignmentIdentity(play) === identity)) return;
       const copy = typeof copyPlayWithSourceIdentity === "function"
         ? copyPlayWithSourceIdentity(source)
@@ -1209,7 +1209,7 @@ function _gpOpenPlayContextMenu(e, boxId, sig, rawIdx, trigger) {
     icon: "users",
     onClick: () => openGamePlanPersonnelVariant(playArg),
   });
-  const source = _gpFindPlayBySig(sig) || play;
+  const source = resolveWorkflowPlay(play) || play;
   const personnelOptions = typeof getPlayPersonnelOptions === "function"
     ? getPlayPersonnelOptions(source)
     : [];
@@ -1232,15 +1232,12 @@ function _gpOpenPlayContextMenu(e, boxId, sig, rawIdx, trigger) {
     onClick: () => moveGamePlanPlayDown(playArg),
   });
   items.push({ separator: true });
-  if (typeof openPlayEditor === "function") {
-    const playbookIdx = Array.isArray(plays) ? plays.findIndex((p) => _gpPlaySignature(p) === sig) : -1;
-    if (playbookIdx >= 0) {
-      items.push({
-        label: "Edit play in playbook",
-        icon: "pencil",
-        onClick: () => openPlayEditor(playbookIdx),
-      });
-    }
+  if (typeof openPlayEditorForPlay === "function" && resolveWorkflowPlay(play)) {
+    items.push({
+      label: "Edit play in playbook",
+      icon: "pencil",
+      onClick: () => openPlayEditorForPlay(play),
+    });
   }
   items.push({
     label: "Remove from box",

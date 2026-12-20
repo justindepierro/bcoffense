@@ -313,7 +313,10 @@ function doImportFromCallSheet(separatorIndex, modal) {
 
     allPlays.forEach((csPlay) => {
       if (!csPlay || csPlay._blank || csPlay._divider) return;
-      const isDupe = existingPlays.some((existingPlay) => samePlayRef(existingPlay, csPlay));
+      const isDupe = existingPlays.some((existingPlay) =>
+        samePlayRef(existingPlay, csPlay) &&
+        (existingPlay.scriptPersonnelVariantId || existingPlay.personnelVariantId || "base") ===
+          (csPlay.personnelVariantId || "base"));
       if (isDupe) {
         skipped++;
         return;
@@ -332,6 +335,12 @@ function doImportFromCallSheet(separatorIndex, modal) {
         notes: csPlay.cellNote || csPlay.notes || "",
       };
 
+      if (csPlay.personnelVariantId && csPlay.personnelVariantId !== "base") {
+        scriptPlay.scriptPersonnelVariantId = csPlay.personnelVariantId;
+      } else {
+        delete scriptPlay.scriptPersonnelVariantId;
+      }
+      delete scriptPlay.personnelVariantId;
       delete scriptPlay.highlighted;
       delete scriptPlay.borderColor;
       delete scriptPlay.cellBg;

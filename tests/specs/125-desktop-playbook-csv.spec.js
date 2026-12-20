@@ -237,3 +237,48 @@ test("CSV read and save status stay accurate through a failed save and same-file
   expect(await page.evaluate(() => window.auditCsvImport.saveCount)).toBe(2);
   expect(await stored(page)).toMatchObject([counter, { play: "Audit Cross", type: "Pass", personnel: "12", formation: "Trips" }]);
 });
+
+test("Smart Merge skips ambiguous calls and updates only the right saved copies in reverse order", async ({ page }) => {
+  const records = [
+    { ...counter, id: "east", motion: "Jet", preferredDown: "1" },
+    { ...counter, id: "west", motion: "Orbit", preferredDown: "2" },
+    { ...counter, id: "first", play: "Same" },
+    { ...counter, id: "second", play: "Same" },
+  ];
+  await seedPlaybook(page, records);
+  await page.evaluate(() => {
+    const copies = [
+      { ...plays[0], play: "Friday wording", id: "row", playbookId: "east" },
+      { ...plays[1], id: undefined },
+      { ...plays[0], id: "deleted" },
+      { ...plays[0], preferredDown: "4" },
+      { ...plays[0], seasonMediaIsolated: true, mediaId: "east" },
+      { formation: "Wing", play: "Audit Counter" },
+    ];
+    storageManager.set(STORAGE_KEYS.SAVED_WRISTBANDS, [{ cards: [{ data: copies }] }]);
+    storageManager.set(STORAGE_KEYS.CALL_SHEET, { run: { left: copies, right: [] } });
+    storageManager.set(STORAGE_KEYS.SAVED_SCRIPTS, [{ id: 23, name: "Practice", plays: copies }]);
+  });
+  await openSettings(page);
+  await chooseCsv(page, payload("duplicates.csv", [
+    "PlayType,Personnel,Formation,Play,Motion,PreferredDown",
+    "Run,21,Wing,Audit Counter,Orbit,1",
+    "Run,21,Wing,Audit Counter,Jet,3",
+    "Run,21,Wing,Same,,3",
+  ].join("\n")));
+  await expect(preview(page)).toContainText("Smart Merge skips 1 ambiguous CSV row");
+  await preview(page).getByRole("button", { name: /Smart Merge/ }).click();
+  await expect(dialog(page, "Merge Complete")).toContainText("Smart Merge skips 1 ambiguous CSV row");
+  expect((await stored(page)).map((p) => [p.id, p.preferredDown])).toEqual([
+    ["east", "3"], ["west", "1"], ["first", undefined], ["second", undefined],
+  ]);
+  const groups = await page.evaluate(() => [
+    storageManager.get(STORAGE_KEYS.SAVED_WRISTBANDS)[0].cards[0].data,
+    storageManager.get(STORAGE_KEYS.CALL_SHEET).run.left,
+    storageManager.get(STORAGE_KEYS.SAVED_SCRIPTS)[0].plays,
+  ]);
+  for (const rows of groups) {
+    expect(rows.map((p) => p.preferredDown)).toEqual(["3", "1", "1", "4", "1", undefined]);
+    expect(rows[0].play).toBe("Friday wording");
+  }
+});

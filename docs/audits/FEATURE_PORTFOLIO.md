@@ -1,6 +1,6 @@
 # BCOffense feature audit and proposed roadmap
 
-19 December 2026 · Original inventory at v2223 · Updated through v2242
+19 December 2026 · Original inventory at v2223 · Updated through v2243
 
 ## Winter cleanup decisions
 
@@ -9,6 +9,12 @@
 - **Keep Installation and grading separate.** Plan Health already distinguishes teaching, scheduled reps and permission-limited logs. A missing or inaccessible checklist stays unchecked. Plan Health and Script can add selected components directly to Installation.
 - **Keep the existing constraint checks in their respective workflows.** Use the Playbook Classification Audit for declarations and the Call Sheet for actual placements. The [label guide](../architecture/PLAY_LABELS.md) describes current routing and review.
 - **Leave Identity and Vision unchanged.** The earlier proposals below are on hold. No navigation or permissions have been withdrawn. Scout recommendations now show opponent and sample evidence. See the [Scout guide](../architecture/PLAY_LABELS.md#trace-a-scout-recommendation).
+
+## Cross-module play identity · v2243
+
+- Game Plan library selection, personnel and editing follow the linked source. Printed calls share the board’s personnel lookup. Saved Call Sheet index card keys remain unchanged.
+- Smart Merge skips ambiguous pairs, checks linked copies against the complete pre-import Playbook, and retains local edits. No existing records are migrated.
+- Browser suites 59, 122 and 125 exercise identical calls, filtered editing, personnel versions, reversed CSV rows and saved copies across three workspaces.
 
 ## Wristband audit · v2242
 

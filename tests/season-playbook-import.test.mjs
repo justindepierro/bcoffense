@@ -147,10 +147,22 @@ for (const [indexed, target, expected] of [
   [[archived[0]], staleCopy, false],
   [[collidingLegacy], imported, false],
   [[imported], collidingLegacy, false],
-  [[archived[0]], legacyCopy, true],
+  [[archived[0]], legacyCopy, false],
 ]) {
   assert.equal(context.buildPlaysMatchLookup(indexed)(target), expected, "render lookup respects season isolation");
 }
+
+// The same lookup must accept one exact legacy source, then abstain as
+// soon as a duplicate or conflicting source ID is introduced.
+context.plays = [archived[0]];
+assert.equal(context.buildPlaysMatchLookup([archived[0]])(legacyCopy), true);
+assert.equal(context.samePlayRef(archived[0], legacyCopy), true);
+const sameText = { ...archived[0], id: "other-id" };
+context.plays = [archived[0], sameText];
+assert.equal(context.buildPlaysMatchLookup([archived[0]])(sameText), false);
+assert.equal(context.buildPlaysMatchLookup([archived[0]])(legacyCopy), false);
+assert.equal(context.samePlayRef(archived[0], legacyCopy), false);
+assert.equal(context.samePlayRef(archived[0], { ...archived[0], play: "Renamed" }), true);
 
 for (const [path, start, end] of [
   ["../js/callsheet.js", "function copyPlayForCallSheet(", "function getCallSheetHighlightConfig("],

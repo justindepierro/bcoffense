@@ -503,7 +503,7 @@ async function sendDashboardGamePlanToBoxes() {
       restricted += 1;
       return;
     }
-    const sig = _gpPlaySignature(play);
+    const sig = _gpLibraryKey(play);
     if (assignedSigs.has(sig)) { alreadyAssigned += 1; return; }
     const { destination: dest, winner } = _gpBucketRoute(play, board);
     if (winner?.configured) routedByCriteria += 1;
@@ -538,7 +538,7 @@ async function sendDashboardGamePlanToBoxes() {
   _gpUpdateBoard((b) => {
     Object.entries(byBox).forEach(([boxId, sigs]) => {
       if (!Array.isArray(b.assignments[boxId])) b.assignments[boxId] = [];
-      const existing = new Set(b.assignments[boxId].map((p) => _gpPlaySignature(p)));
+      const existing = new Set(b.assignments[boxId].map((p) => _gpLibraryKey(p)));
       sigs.forEach((sig) => {
         if (existing.has(sig)) return;
         const play = _gpFindPlayBySig(sig);

@@ -1,6 +1,14 @@
 # How BCOffense labels a play
 
-Updated for v2242. Use this guide when a call looks assigned somewhere unexpected.
+Updated for v2243. Use this guide when a call looks assigned somewhere unexpected.
+
+## When two calls look alike
+
+Game Plan library selections use the Playbook source and season. Two plays can share the same wording and still have different personnel options. **Edit play in playbook** opens the linked record even when the Playbook filter hides it. Call Sheet imports into a Script period keep separate personnel versions and skip repeats of the same version.
+
+A saved source ID follows a rename. If that source is missing, a similar name cannot replace it. Older copies without IDs need one matching call in the Playbook. A preferred down or a coaching note does not identify a call.
+
+**Smart Merge** compares the supplied call fields, then type, personnel, formation and play, then formation and play. Each match must be unique on both sides. The preview and completion report identify ambiguous rows that will be skipped. To retry, include the fields that distinguish the calls, such as motion or tags. Linked copies receive changed fields only when they still match the pre-import values. Existing plays absent from the CSV stay in the Playbook.
 
 ## Review practice coverage
 

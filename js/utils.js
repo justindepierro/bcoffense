@@ -2094,12 +2094,8 @@ function getPlayMediaId(play) {
   return sourceId ? `play:${sourceId}` : "";
 }
 
-// Solid-reference identity match for "is this the SAME play?" decisions
-// (diagram/clip/signal/wristband/readiness/thread lookups, presence checks,
-// dedupe). Matches by canonical stable id first; only falls back to the fuzzy
-// content comparison when either side lacks a stable id (legacy/manual copies).
-// Do NOT use playsMatch() directly for identity — it treats two different plays
-// with the same call/formation as equal and misses renamed copies.
+// References can outlive a deleted source. Only a unique current Playbook
+// match can connect an ID-less row to another call.
 function samePlayRef(a, b) {
   if (!a || !b) return false;
   if (a === b) return true;
@@ -2108,7 +2104,7 @@ function samePlayRef(a, b) {
   const idB = getStablePlaySourceId(b);
   if (idA && idB) return idA === idB;
   if (a.seasonMediaIsolated === true || b.seasonMediaIsolated === true) return false;
-  return playsMatch(a, b);
+  return matchesWorkflowPlay(a, b);
 }
 
 // Stable dedupe/map key for a play: canonical id when present, else the content
@@ -2331,10 +2327,10 @@ function getPlaybookRuntimeIndex() {
     const entry = { play, index, gpSig, tagSig, gpCompareKey, tagCompareKey, searchText, filterVariants };
     byPlay.set(play, entry);
     if (play.id) byId.set(String(play.id), entry);
-    if (gpSig && !byGamePlanSig.has(gpSig)) byGamePlanSig.set(gpSig, entry);
+    if (gpSig) byGamePlanSig.set(gpSig, byGamePlanSig.has(gpSig) ? null : entry);
     if (tagSig && !byTagSig.has(tagSig)) byTagSig.set(tagSig, entry);
-    if (gpCompareKey && !byGamePlanCompareKey.has(gpCompareKey)) {
-      byGamePlanCompareKey.set(gpCompareKey, entry);
+    if (gpCompareKey) {
+      byGamePlanCompareKey.set(gpCompareKey, byGamePlanCompareKey.has(gpCompareKey) ? null : entry);
     }
     if (tagCompareKey && !byTagCompareKey.has(tagCompareKey)) {
       byTagCompareKey.set(tagCompareKey, entry);
@@ -2498,10 +2494,22 @@ const WORKFLOW_CALL_FIELDS = [
   "basePlay", "oneWord", "tempo",
 ];
 
+function workflowCallKey(play, fields = WORKFLOW_CALL_FIELDS) {
+  return JSON.stringify(fields.map((field) =>
+    normalizePlayIdentityValue(play[field], { normalizeCase: true })));
+}
+
 function resolveWorkflowPlay(copy) {
   if (!copy || copy.isSeparator || copy._divider || copy._blank) return null;
   const index = getPlaybookRuntimeIndex();
   if (index.byPlay.has(copy)) return copy;
+  return resolveWorkflowReference(copy, typeof plays === "undefined" ? [] : plays, index);
+}
+
+// Smart Merge resolves against the entire pre-import list, even after the
+// live Playbook has changed. Each index belongs to exactly one source list.
+function resolveWorkflowReference(copy, list, index) {
+  if (!copy || copy.isSeparator || copy.isBlank || copy._divider || copy._blank) return null;
   const id = getStablePlaySourceId(copy);
   const isolated = copy.seasonMediaIsolated === true;
   if (!id && (isolated || !String(copy.play || "").trim())) return null;
@@ -2509,10 +2517,10 @@ function resolveWorkflowPlay(copy) {
   const field = id ? "workflowSources" : "workflowCalls";
   const keyFor = id
     ? (play) => JSON.stringify([play.seasonMediaIsolated === true, getStablePlaySourceId(play)])
-    : (play) => getPlayIdentityKey(play, WORKFLOW_CALL_FIELDS, { normalizeCase: true });
+    : workflowCallKey;
   if (!index[field]) {
     const matches = new Map();
-    for (const play of plays) {
+    for (const play of list) {
       if (!play || (!id && play.seasonMediaIsolated === true)) continue;
       const key = keyFor(play);
       matches.set(key, matches.has(key) ? null : play);
@@ -2600,55 +2608,10 @@ function playsMatch(p1, p2) {
   return playsHaveSameCompareKey(p1, p2, "name");
 }
 
-/**
- * Build an O(1) membership matcher for render hot paths that would otherwise
- * be O(rows × arr).
- *
- * A play matches if it shares a canonical stable id with any indexed play, OR
- * (for legacy/manual copies without ids) if it matches under any of the five
- * pure playsMatch key strategies. Isolated season plays never use content
- * matching, even when the other play has no stable ID.
- * Empty keys/ids are never indexed, so empty never matches empty.
- *
- * @param {Array} arr - Plays to index (falsy entries skipped, like playsMatch).
- * @returns {(play: Object) => boolean}
- */
+// Compatibility for older callers. Use the same membership rules as the
+// Playbook badges, including duplicate names and season isolation.
 function buildPlaysMatchLookup(arr) {
-  const stableIds = new Set();
-  const isolatedIds = new Set();
-  const isolatedRefs = new WeakSet();
-  const coreId = new Set();
-  const nameId = new Set();
-  const nameIdCI = new Set();
-  const coreCmp = new Set();
-  const nameCmp = new Set();
-  (Array.isArray(arr) ? arr : []).forEach((p) => {
-    if (!p) return;
-    const stableId = getStablePlaySourceId(p);
-    if (stableId) (p.seasonMediaIsolated === true ? isolatedIds : stableIds).add(stableId);
-    if (p.seasonMediaIsolated === true) {
-      isolatedRefs.add(p);
-      return;
-    }
-    coreId.add(getPlayIdentityKey(p, "core", { trim: false }));
-    nameId.add(getPlayIdentityKey(p, "name", { trim: false }));
-    nameIdCI.add(getPlayIdentityKey(p, "name", { normalizeCase: true }));
-    coreCmp.add(getPlayCompareKey(p, "core"));
-    nameCmp.add(getPlayCompareKey(p, "name"));
-  });
-  return function playMatchesIndexed(play) {
-    if (!play) return false;
-    const stableId = getStablePlaySourceId(play);
-    if (stableId && (play.seasonMediaIsolated === true ? isolatedIds : stableIds).has(stableId)) return true;
-    if (play.seasonMediaIsolated === true) return isolatedRefs.has(play);
-    return (
-      coreId.has(getPlayIdentityKey(play, "core", { trim: false })) ||
-      nameId.has(getPlayIdentityKey(play, "name", { trim: false })) ||
-      nameIdCI.has(getPlayIdentityKey(play, "name", { normalizeCase: true })) ||
-      coreCmp.has(getPlayCompareKey(play, "core")) ||
-      nameCmp.has(getPlayCompareKey(play, "name"))
-    );
-  };
+  return buildWorkflowLookup(Array.isArray(arr) ? arr : []);
 }
 
 // ============ Defense Taxonomy / Normalization ============

@@ -2012,15 +2012,8 @@ function openPlayEditorForPlay(play, options = {}) {
   }
   _editingMasterIdx = masterIndex;
   const canonicalPlay = _editingMasterIdx >= 0 ? plays[_editingMasterIdx] : null;
-  const canonicalSourceId = typeof getStablePlaySourceId === "function"
-    ? getStablePlaySourceId(canonicalPlay || play)
-    : "";
   _editingFilteredIdx = canonicalPlay && Array.isArray(filteredPlays)
-    ? filteredPlays.findIndex((candidate) =>
-      candidate === canonicalPlay ||
-      (canonicalSourceId && typeof getStablePlaySourceId === "function" &&
-        getStablePlaySourceId(candidate) === canonicalSourceId),
-    )
+    ? filteredPlays.findIndex((candidate) => samePlayRef(candidate, canonicalPlay))
     : -1;
   _playEditorBaseSnapshot = JSON.stringify(plays);
   _playEditorBaseSession = _pbPlaybookWriteSession();

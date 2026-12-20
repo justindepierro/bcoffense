@@ -173,13 +173,9 @@ function _gpMatchesPrintFilters(play, board) {
 // the canonical play or leaking the board-only note into other workspaces.
 function _gpPrintDisplayPlay(play) {
   if (!play || typeof play !== "object") return play || {};
-  const variantId = String(play.personnelVariantId || "base").trim() || "base";
-  const source = typeof _gpFindPlayBySig === "function" ? _gpFindPlayBySig(_gpPlaySignature(play)) || play : play;
-  const effective = variantId !== "base" && typeof getEffectivePlayVariant === "function"
-    ? getEffectivePlayVariant(source, variantId) || play
-    : play;
+  const display = _gpBoxDisplayPlay(play);
   const customPersonnel = String(play.gamePlanPersonnelOverride || "").trim();
-  return customPersonnel ? { ...effective, personnel: customPersonnel, gamePlanPersonnelOverride: customPersonnel } : effective;
+  return customPersonnel ? { ...display, gamePlanPersonnelOverride: customPersonnel } : display;
 }
 
 function _gpPrintBoxList(board, boxId) {

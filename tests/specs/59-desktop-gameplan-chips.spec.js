@@ -233,12 +233,12 @@ test("Game Plan chip menu opens by pointer or keyboard and Escape returns focus"
   const trigger = wing.getByRole("checkbox", { name: "Send to wristband" });
   await trigger.click({ button: "right" });
   const menu = page.locator(".gp-play-context-menu");
-  await expect(menu.getByRole("button", { name: "Move to box…" })).toBeFocused();
+  await expect(menu.getByRole("button", { name: "Why is this here?" })).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(menu).toHaveCount(0);
   await expect(trigger).toBeFocused();
   await trigger.press("Shift+F10");
-  await expect(menu.getByRole("button", { name: "Move to box…" })).toBeFocused();
+  await expect(menu.getByRole("button", { name: "Why is this here?" })).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(menu).toHaveCount(0);
   await expect(trigger).toBeFocused();
@@ -261,4 +261,40 @@ test("Game Plan move follows the chosen personnel version when its row moves dur
   await expect(chip(page, "Run", "Ace Audit Power")).toBeVisible();
   await expect(wing).toHaveCount(0);
   await expect(chip(page, "Pass", "Wing Audit Power")).toBeVisible();
+});
+
+test("Same-name Game Plan rows keep separate sources in selection, print and filtered editing", async ({ page }) => {
+  const result = await page.evaluate(async () => {
+    await loadDeferredFeature("gameplan-print", deferredFeatureSrc("js/gameplan-print.js"));
+    const twins = ["Left", "Right"].map((side) => ({
+      id: side, formation: "Twin", play: "Shared", type: "Run", personnel: "11",
+      personnelVariants: [{ id: "heavy", personnel: "12", overrides: { formation: side } }],
+    }));
+    plays = twins;
+    filteredPlays = [twins[0]];
+    invalidatePlaybookRuntimeIndex();
+    const saved = { ...twins[1], play: "Old call", personnelVariantId: "heavy" };
+    const legacy = { ...twins[0], id: undefined };
+    _gpUpdateBoard((board) => { board.assignments.Run = []; });
+    _gpAddSigsToBox(twins.map(_gpLibraryKey), "Run");
+    renderGamePlan();
+    return {
+      ids: _gpEnsureBoard().assignments.Run.map(getStablePlaySourceId),
+      legacyMatch: samePlayRef(legacy, twins[0]),
+      fallback: _gpFindPlayBySig(_gpPlaySignature(twins[0])),
+      board: _gpBoxDisplayPlay(saved).formation,
+      print: _gpPrintDisplayPlay(saved).formation,
+      removed: _gpPrintDisplayPlay({ ...saved, personnelVariantId: "gone" }).play,
+    };
+  });
+  expect(result).toEqual({
+    ids: ["Left", "Right"], legacyMatch: false, fallback: null,
+    board: "Right", print: "Right", removed: "Old call",
+  });
+  const rows = page.locator(".gp-play-row").filter({ hasText: "Shared" });
+  await rows.last().locator("input").check();
+  await expect(rows.first().locator("input")).not.toBeChecked();
+  const menu = await openChipMenu(chip(page, "Run", "Shared").last());
+  await menu.getByRole("button", { name: "Edit play in playbook" }).click();
+  expect(await page.evaluate(() => plays[_editingMasterIdx]?.id)).toBe("Right");
 });

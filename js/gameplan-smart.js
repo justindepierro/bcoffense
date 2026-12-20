@@ -460,7 +460,7 @@ async function gpSuggestFillBox(boxId) {
     antiFront: "🧱 AF",
   };
   const items = candidates.map((p) => {
-    const sig = _gpPlaySignature(p);
+    const sig = _gpLibraryKey(p);
     const tagged = opponent && typeof isPlayTaggedForOpponent === "function" && isPlayTaggedForOpponent(p, opponent) ? "🎯 " : "";
     const pic = visionOn && typeof getPlayPicture === "function" ? getPlayPicture(p) : null;
     const picBadge = pic && pictureLabels[pic] ? ` [${pictureLabels[pic]}]` : "";

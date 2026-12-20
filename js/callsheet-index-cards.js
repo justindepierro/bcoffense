@@ -36,7 +36,8 @@ function _csIndexPlayKey(play, hash, index) {
   return [hash, play?.id || play?.playId || play?._id || "", play?.wristbandNumber || "", play?.personnel || "", play?.formation || "", play?.protection || "", play?.play || "", index].join("|");
 }
 function _csIndexIdentity(play) {
-  if (typeof _gpAssignmentIdentity === "function") return _gpAssignmentIdentity(play);
+  // Saved card aliases use the original content key across board revisions.
+  if (typeof _gpPlaySignature === "function") return `${_gpPlaySignature(play)}::personnel=${_gpAssignmentVariantId(play)}`;
   if (typeof getPlayIdentityKey === "function") return getPlayIdentityKey(play, "callsheet-index", { trim: false });
   return [play?.personnel, play?.formation, play?.protection, play?.play, play?.personnelVariantId || "base"].map((value) => String(value || "").trim()).join("|");
 }

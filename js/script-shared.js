@@ -919,6 +919,8 @@ function setScriptPersonnelVariant(index, variantId) {
     return;
   }
   beginScriptEdit();
+  // Retire an inherited selection when the coach chooses a Script version.
+  delete play.personnelVariantId;
   if (next.id === "base") delete play.scriptPersonnelVariantId;
   else play.scriptPersonnelVariantId = next.id;
   // A modern variant choice is authoritative. Clear a legacy visual-only

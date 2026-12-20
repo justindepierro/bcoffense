@@ -295,3 +295,20 @@ test("Roster links, duplicate names and starter changes stay distinct from manua
   });
   expect(result).toEqual([[["player1"], [], [], ["player1"]], "next", "manual"]);
 });
+
+test("Period import keeps both personnel versions and skips only repeated versions", async ({ page }) => {
+  await page.evaluate(() => {
+    const heavy = { ...plays[0], personnelVariantId: "audit-heavy" };
+    storageManager.set(STORAGE_KEYS.CALL_SHEET, {
+      "1st-down": { left: [plays[0], heavy], right: [heavy] },
+    }, { skipCloudAutoPush: true });
+  });
+  await usePeriodTool(page, otherPeriod, `Import call sheet plays into ${otherPeriod}`);
+  const picker = page.locator(".cs-import-modal");
+  await picker.locator('input[value="1st-down"]').check();
+  await button(picker, "Import Selected").press("Enter");
+  await expect(picker).toHaveCount(0);
+  expect(await page.evaluate(() => script.slice(5).map((row) => [
+    getStablePlaySourceId(row), getScriptPersonnelVariantId(row), getScriptDisplayPlay(row).formation,
+  ]))).toEqual([[call.id, "base", "Doubles"], [call.id, "audit-heavy", "Wing Tight"]]);
+});
