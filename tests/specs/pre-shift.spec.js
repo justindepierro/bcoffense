@@ -303,3 +303,28 @@ test("Building an index card shows every distinct starting shift once in the pre
   expect(result.printed[1]).toContain("HAG →");
   expect(result.printed[2]).toContain("ZIP →");
 });
+
+test("A single period round-trips shifted calls without dropping options or repeating the base", async ({ page }) => {
+  await openShiftFixture(page);
+  const sent = await page.evaluate(async () => {
+    plays[0].preferredDown = "1";
+    const period = { id: "team", label: "Team", isSeparator: true };
+    const reps = ["", "Hag", "Zip", "Hag"].map((scriptPreShift, index) =>
+      ({ ...plays[0], id: "rep" + index, playbookId: "rex", hash: "Right", scriptPreShift }));
+    script = [period, ...reps];
+    const confirm = window.showConfirm;
+    window.showConfirm = async () => true;
+    try { await pushPeriodToCallSheet(0); } finally { window.showConfirm = confirm; }
+    const calls = callSheet["1st-down"].right;
+    script = [period, reps[0]];
+    await importFromCallSheet(0);
+    return calls.map((play) => play.cellPreShift || "");
+  });
+  expect(sent).toEqual(["", "Hag", "Zip"]);
+  await page.locator("#scriptCallSheetImportOverlay .cs-import-cat-cb[value='1st-down']").check();
+  await page.locator('[data-action="doImportFromCallSheet"]').click();
+  const returned = await page.evaluate(() => script.slice(1).map((play) => [
+    play.scriptPreShift || "", play.cellPreShift || "", getStablePlaySourceId(play),
+  ]));
+  expect(returned).toEqual([["", "", "rex"], ["Hag", "", "rex"], ["Zip", "", "rex"]]);
+});

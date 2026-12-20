@@ -180,7 +180,7 @@ async function pushPeriodToCallSheet(separatorIndex, trigger) {
   const scriptState = JSON.stringify(script);
 
   const plan = planCallSheetPlayTransfer(periodPlays.map((play) => ({
-    play: _scriptBoardHandoffPlay(_scriptIntegrationPlaySnapshot(play)),
+    play: _scriptCallSheetHandoffPlay(_scriptIntegrationPlaySnapshot(play)),
     placementHash: play.hash,
   })), { method: "Script period" });
   const ok = await showConfirm(
@@ -315,6 +315,7 @@ function doImportFromCallSheet(separatorIndex, modal) {
       if (!csPlay || csPlay._blank || csPlay._divider) return;
       const isDupe = existingPlays.some((existingPlay) =>
         samePlayRef(existingPlay, csPlay) &&
+        preShiftPrefix(existingPlay.scriptPreShift) === preShiftPrefix(csPlay.cellPreShift) &&
         (existingPlay.scriptPersonnelVariantId || existingPlay.personnelVariantId || "base") ===
           (csPlay.personnelVariantId || "base"));
       if (isDupe) {
@@ -340,6 +341,9 @@ function doImportFromCallSheet(separatorIndex, modal) {
       } else {
         delete scriptPlay.scriptPersonnelVariantId;
       }
+      if (csPlay.cellPreShift) scriptPlay.scriptPreShift = csPlay.cellPreShift;
+      else delete scriptPlay.scriptPreShift;
+      delete scriptPlay.cellPreShift;
       delete scriptPlay.personnelVariantId;
       delete scriptPlay.highlighted;
       delete scriptPlay.borderColor;
@@ -355,7 +359,7 @@ function doImportFromCallSheet(separatorIndex, modal) {
       delete scriptPlay.wristbandNumber;
 
       toImport.push(scriptPlay);
-      existingPlays.push(csPlay);
+      existingPlays.push(scriptPlay);
       imported++;
     });
   });
