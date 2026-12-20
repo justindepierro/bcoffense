@@ -366,7 +366,7 @@ function findMatchingCategories(play) {
 }
 
 function callSheetAutoFillKey(play) {
-  return callSheetVariantKey(play) || csPlayKey(play);
+  return callSheetCountKey(play);
 }
 
 function normalizeCallSheetPlayerName(value) {

@@ -671,3 +671,78 @@ test("Play Workflow shows editor preferences, actual locations and planned reps 
   await page.keyboard.press("Escape");
   expect(await state()).toEqual(before);
 });
+
+test("Smart Builder needs editor evidence before ranking a situational call, opener or answer", async ({ page }) => {
+  const result = await page.evaluate(() => {
+    const base = { type: "Pass", formation: "Rex", oneWord: "Ace", keyPlayerName1: "Lucas", preferredHash: "Left" };
+    plays = [
+      { ...base, id: "scout", play: "Scout only", practiceFront: "Even", practiceCoverage: "Cover 3" },
+      { ...base, id: "warning", play: "Shot", basePlay: "Pair", deadVs: "Man blitz" },
+      { ...base, id: "partial", play: "Short only", basePlay: "Pair", preferredDistance: "Short", notes: "Manage clock" },
+      { ...base, id: "option", play: "Pitch", type: "Option", preferredDown: "1" },
+      { ...base, id: "both", play: "Hitch", preferredDown: "2nd / 3rd", preferredDistance: "Short" },
+      { ...base, id: "red", play: "Sprint", preferredSituation: "Red Zone" },
+      { ...base, id: "answer", play: "Mesh", goodVsMan: true },
+    ];
+    invalidatePlaybookRuntimeIndex();
+    const before = JSON.stringify(plays);
+    const groups = _gpBuildSmartPlanRecommendations().groups;
+    return { groups: Object.fromEntries(groups.map((g) => [g.id, g.candidates.map((c) => c.play.id).sort()])),
+      untouched: before === JSON.stringify(plays) };
+  });
+  expect(result.untouched).toBe(true);
+  expect(result.groups.openers).toEqual(["option"]);
+  expect(result.groups.situational).toEqual(["both", "red"]);
+  expect(result.groups.answers).toEqual(["answer"]);
+});
+
+test("Smart Builder refuses unseen picks after an editor change", async ({ page }) => {
+  const picks = await openSmartTopPicks(page);
+  const before = await page.evaluate(() => {
+    plays[0].play = "Replacement after preview";
+    invalidatePlaybookRuntimeIndex();
+    return _gpLoadBoards();
+  });
+  await picks.locator('[data-action="addSmartGamePlanTopPicks"]').click();
+  expect(await page.evaluate(() => _gpLoadBoards())).toEqual(before);
+  await expect(page.locator(".toast.show")).toContainText(/changed/i);
+});
+
+test("Player auto-fill keeps each starting shift and skips only exact repeats", async ({ page }) => {
+  const result = await page.evaluate(() => {
+    const base = { ...plays[0], keyPlayerName1: "Lucas" };
+    const calls = [base, { ...base, cellPreShift: "Hag" }, { ...base, cellPreShift: "HAG" }];
+    const targets = (existingSheet) => buildPlayerCategoryAutoFillTargets(calls, { existingSheet })
+      .map((set) => set.has("player1"));
+    return [targets({}), targets({ player1: { left: [base] } })];
+  });
+  expect(result).toEqual([[true, true, false], [false, true, false]]);
+});
+
+test("Smart Builder saves a new box and its call together or leaves the board untouched", async ({ page }) => {
+  await openSmartTopPicks(page);
+  const add = page.locator(".gp-smart-builder-play").filter({ hasText: "Alpha Audit Opener" })
+    .getByRole("button", { name: "Add", exact: true }).first();
+  const before = await page.evaluate(() => _gpLoadBoards());
+  await refuseNextSmartSave(page, "GAME_PLAN_BOARDS");
+  await add.click();
+  expect(await page.evaluate(() => _gpLoadBoards())).toEqual(before);
+  await expect(page.locator(".toast.show")).toContainText(/could not save/i);
+  await add.click();
+  const board = await page.evaluate(() => _gpLoadBoards()[_gpActiveOpponentKey()]);
+  expect(board.customBoxes.filter(({ id }) => id === "Openers")).toHaveLength(1);
+  expect(board.assignments.Openers.map(({ play }) => play)).toEqual(["Alpha Audit Opener"]);
+});
+
+test("Suggest rejects an edited call even if its ID and bucket eligibility still match", async ({ page }) => {
+  await page.locator('#gameplan [data-action="gpSuggestFillBox"][data-arg="Run"]:visible').first().click();
+  const choice = page.getByRole("dialog", { name: "Smart Fill" }).getByRole("button", { name: /Audit Fill Power/ });
+  await expect(choice).toBeVisible();
+  const before = await page.evaluate(() => {
+    plays[4].formation = "Replacement";
+    return _gpLoadBoards();
+  });
+  await choice.click();
+  expect(await page.evaluate(() => _gpLoadBoards())).toEqual(before);
+  await expect(page.locator(".toast.show")).toContainText(/changed/i);
+});

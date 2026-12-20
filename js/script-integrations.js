@@ -218,15 +218,6 @@ async function _confirmScriptWristbandTrim(playCount, capacity, returnFocus) {
   );
 }
 
-function _placeScriptWristbandCall(data, cardIndex, cellIndex, play) {
-  const { scriptPreShift, ...base } = play;
-  data[cellIndex] = safeDeepClone(base);
-  const key = getWristbandCellCustomizationKey(cardIndex, cellIndex);
-  if (scriptPreShift || cellCustomizations[key]?.playPreShift) {
-    setWristbandCellCustomization(key, { ...cellCustomizations[key], playPreShift: scriptPreShift });
-  }
-}
-
 async function sendScriptToWristband(trigger = document.activeElement) {
   if (
     typeof wristbandCards === "undefined" ||
@@ -281,7 +272,7 @@ async function sendScriptToWristband(trigger = document.activeElement) {
       wristbandCards.length === 1 &&
       !(wristbandCards[0]?.data || []).some(Boolean);
     const starterSlots = reusableStarter
-      ? _gpWristbandDestinationSlots(0)
+      ? getWristbandEmptyCellIndexes(0)
       : [];
     const capacity = Math.max(0, maxCards - wristbandCards.length) * cellsPerCard + starterSlots.length;
     if (capacity === 0) {
@@ -311,7 +302,7 @@ async function sendScriptToWristband(trigger = document.activeElement) {
         playsToAdd
           .slice(playOffset, playOffset + slots.length)
           .forEach((play, index) => {
-            _placeScriptWristbandCall(data, reuseStarter ? 0 : wristbandCards.length, slots[index], play);
+            placeWristbandCall(data, reuseStarter ? 0 : wristbandCards.length, slots[index], play);
             added += 1;
           });
         const card = {
@@ -337,7 +328,7 @@ async function sendScriptToWristband(trigger = document.activeElement) {
     );
     const emptyCells = wristbandCards.length
       ? cardOrder.reduce(
-          (total, cardIndex) => total + _gpWristbandDestinationSlots(cardIndex).length,
+          (total, cardIndex) => total + getWristbandEmptyCellIndexes(cardIndex).length,
         0,
       )
       : cellsPerCard;
@@ -370,9 +361,9 @@ async function sendScriptToWristband(trigger = document.activeElement) {
       let playIndex = 0;
       for (const cardIndex of orderedCardIndices) {
         const cardData = wristbandCards[cardIndex].data;
-        for (const cellIndex of _gpWristbandDestinationSlots(cardIndex)) {
+        for (const cellIndex of getWristbandEmptyCellIndexes(cardIndex)) {
           if (playIndex >= playsToAdd.length) break;
-          _placeScriptWristbandCall(cardData, cardIndex, cellIndex, playsToAdd[playIndex]);
+          placeWristbandCall(cardData, cardIndex, cellIndex, playsToAdd[playIndex]);
           playIndex += 1;
           added += 1;
         }

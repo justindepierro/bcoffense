@@ -95,11 +95,23 @@ function getWristbandCellIndexesInNumberOrder(
   return indexes;
 }
 
+// A filled slot owns its copy. Keep the selected starting shift in the
+// cell style so replacing a call also clears any previous choice.
+function placeWristbandCall(data, cardIndex, cellIndex, play) {
+  const { scriptPreShift, ...base } = play;
+  data[cellIndex] = safeDeepClone(base);
+  const key = getWristbandCellCustomizationKey(cardIndex, cellIndex);
+  if (scriptPreShift || cellCustomizations[key]?.playPreShift) {
+    setWristbandCellCustomization(key, { ...cellCustomizations[key], playPreShift: scriptPreShift });
+  }
+}
+
 function getWristbandEmptyCellIndexes(cardIdx) {
   const data = wristbandCards[cardIdx]?.data;
   const absorbed = getWristbandCardAbsorbedSet(cardIdx);
   return getWristbandCellIndexesInNumberOrder()
-    .filter((index) => data?.[index] === null && !absorbed.has(index));
+    .filter((index) => data?.[index] === null && !absorbed.has(index) &&
+      !String(cellCustomizations[getWristbandCellCustomizationKey(cardIdx, index)]?.customWriteIn || "").trim());
 }
 
 // Absorbed cells have no number. Count only merges that precede this slot

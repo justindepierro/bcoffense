@@ -1,6 +1,6 @@
 # How BCOffense labels a play
 
-Updated for v2253. Use this guide when a call looks assigned somewhere unexpected.
+Updated for v2254. Use this guide when a call looks assigned somewhere unexpected.
 
 ## Pre-Shift
 
@@ -92,6 +92,14 @@ For staff with Playbook access, Smart Script, period totals and the timeline use
 **Plan & teaching** lists matching buckets and missing components where available. The period summary counts distinct matched versions and adds planned reps from each matching row. Reordering cannot add a missing call or check an Installation item. Use **To Period** for additional calls.
 
 **Apply Smart Script** keeps the preview order and fills empty hashes and defensive looks. **Apply Preferred** fills empty fields without reordering. Both preserve manually entered values and stop if the practice or linked editor data changes during review.
+
+## Review automatic fills
+
+**Game Plan → Build Plan** requires Opener or first down for Openers. Situational picks need third or fourth down, a relevant field zone, or a specific situation such as Short Yardage or 2 Minute. Distance alone cannot qualify a call. Answers use the play type, positive matchup checks or pressure terms in Practice Blitz. Dead Vs remains a warning. A changed recommendation requires a fresh review.
+
+**Wristband → Smart Fill** searches by the chosen situation. **Auto-Fill** uses the current library results. Both skip reserved write-ins and merged-away cells. If a call or card changes during review, open the preview again. The same protection applies when adding selected calls across cards.
+
+**Call Sheet** player buckets distinguish starting shifts and approved personnel. A base call already in the bucket leaves its HAG version eligible.
 
 ## Trace a Scout recommendation
 

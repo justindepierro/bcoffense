@@ -428,7 +428,7 @@ function _gpAddSigsToBox(sigs, boxId, options = {}) {
   let skipped = 0;
   let restricted = 0;
   const primaryDuplicates = [];
-  _gpUpdateBoard((board) => {
+  const saved = _gpUpdateBoard((board) => {
     if (!Array.isArray(board.assignments[boxId])) board.assignments[boxId] = [];
     const existingIdentities = options.boardWide
       ? _gpAllAssignedIdentities(board)
@@ -446,6 +446,8 @@ function _gpAddSigsToBox(sigs, boxId, options = {}) {
         restricted += 1;
         return;
       }
+      // Commit a new recommendation bucket and its first call in one write.
+      if (!added && options.smartGroup) _gpEnsureSmartRecommendationBoxInBoard(board, options.smartGroup);
       board.assignments[boxId].push(
         typeof copyPlayWithSourceIdentity === "function"
           ? copyPlayWithSourceIdentity(play)
@@ -456,6 +458,10 @@ function _gpAddSigsToBox(sigs, boxId, options = {}) {
       added += 1;
     });
   });
+  if (!saved) {
+    showToast("Could not save the Game Plan. Try again.", { type: "warning" });
+    return;
+  }
   _gpSelected.clear();
   requestRenderGamePlan();
   if (added > 0) {

@@ -390,3 +390,59 @@ test("Wristband labels and numbers follow visible cells and approved versions wi
   await page.locator("#wbFilterType").selectOption("Run Option", { force: true });
   await expect(names(page)).toHaveCount(2);
 });
+
+for (const mode of ["Smart Fill", "Auto-Fill"]) {
+  test(mode + " protects write-ins and refuses changed calls or occupied slots", async ({ page }) => {
+    await useFixture(page, [play("source", "Counter", { preferredDown: "2nd / 3rd", preferredDistance: "Short" })]);
+    const next = await page.evaluate(() => {
+      const [first, next] = getWristbandCellIndexesInNumberOrder();
+      cellCustomizations[getWristbandCellCustomizationKey(0, first)] = { customWriteIn: "Timeout" };
+      return next;
+    });
+    const preview = async () => {
+      await openAction(page, mode);
+      if (mode === "Smart Fill") {
+        await dialog(page, "Smart Fill by Situation").getByRole("button", { name: "3rd & Short", exact: true }).click();
+      }
+      const modal = dialog(page, mode === "Smart Fill" ? mode : "Auto-Fill Preview");
+      await expect(modal).toBeVisible();
+      return modal.getByRole("button", { name: /Fill 1 Play/ });
+    };
+    const first = await preview();
+    await page.evaluate((i) => { wristbandCards[0].data[i] = { id: "manual", play: "Manual" }; }, next);
+    await first.click();
+    expect(await page.evaluate(() => wristbandCards[0].data.filter(Boolean).map((p) => p.play))).toEqual(["Manual"]);
+    await page.evaluate((i) => { wristbandCards[0].data[i] = null; }, next);
+    const second = await preview();
+    await page.evaluate(() => { plays[0].preferredDown = "1"; });
+    await second.click();
+    expect(await page.evaluate(() => wristbandCards[0].data.filter(Boolean))).toEqual([]);
+    await page.evaluate(() => { plays[0].preferredDown = "3"; });
+    await (await preview()).click();
+    expect(await page.evaluate((i) => {
+      plays[0].play = "Later edit";
+      return [wristbandCards[0].data[0], cellCustomizations["0-0"].customWriteIn, wristbandCards[0].data[i]?.play];
+    }, next)).toEqual([null, "Timeout", "Counter"]);
+  });
+}
+
+test("Bulk add keeps the selection and a late write-in when the overflow preview changes", async ({ page }) => {
+  const fixture = [play("first", "Power"), play("second", "Mesh")];
+  const existing = Array.from({ length: 19 }, (_, i) => play("prior-" + i, "Saved " + i));
+  await useFixture(page, fixture, { mode: "player", cards: [existing] });
+  await page.evaluate(() => {
+    plays.forEach((entry) => wbLibrarySelected.add(getWristbandUsageKey(entry)));
+    void addSelectedWbLibraryPlays();
+  });
+  const choice = dialog(page, "Not enough room").getByRole("button", { name: /continue on new cards/ });
+  await expect(choice).toBeVisible();
+  await page.evaluate(() => { cellCustomizations["0-19"] = { customWriteIn: "Reserve" }; });
+  await choice.click();
+  expect(await page.evaluate(() => [wristbandCards.length, wristbandCards[0].data[19],
+    cellCustomizations["0-19"].customWriteIn, wbLibrarySelected.size])).toEqual([1, null, "Reserve", 2]);
+  await page.evaluate(() => { void addSelectedWbLibraryPlays(); });
+  await choice.click();
+  await expect(tabs(page)).toHaveCount(2);
+  expect(await page.evaluate(() => [wristbandCards[0].data[19],
+    ...wristbandCards[1].data.filter(Boolean).map((entry) => entry.play).sort()])).toEqual([null, "Mesh", "Power"]);
+});

@@ -527,7 +527,7 @@ async function createWristbandCardFromScript() {
   mutateWristbandState(() => {
     source.plays.slice(0, cellOrder.length).forEach((play, index) => {
       const call = copyPlayWithSourceIdentity(play, { _scriptSource: true });
-      _placeScriptWristbandCall(cardData, wristbandCards.length, cellOrder[index], call);
+      placeWristbandCall(cardData, wristbandCards.length, cellOrder[index], call);
     });
     wristbandCards.push({
       id: createPlayId("wb-card"),
@@ -669,7 +669,7 @@ async function reconcileWristbandWithSource({ returnFocus } = {}) {
     return;
   }
 
-  const capacity = cardIndexes.reduce((count, index) => count + _gpWristbandDestinationSlots(index).length, 0) +
+  const capacity = cardIndexes.reduce((count, index) => count + getWristbandEmptyCellIndexes(index).length, 0) +
     removed.filter(({ cardIndex, cellIndex }) =>
       !String(cellCustomizations[getWristbandCellCustomizationKey(cardIndex, cellIndex)]?.customWriteIn || "").trim()).length;
   const addable = Math.min(newPlays.length, capacity);
@@ -708,13 +708,13 @@ async function reconcileWristbandWithSource({ returnFocus } = {}) {
       const key = getWristbandCellCustomizationKey(cardIndex, cellIndex);
       if (cellCustomizations[key]?.playPreShift) delete cellCustomizations[key].playPreShift;
     });
-    const slots = cardIndexes.flatMap((cardIndex) => _gpWristbandDestinationSlots(cardIndex).map((cellIndex) => ({ cardIndex, cellIndex })));
+    const slots = cardIndexes.flatMap((cardIndex) => getWristbandEmptyCellIndexes(cardIndex).map((cellIndex) => ({ cardIndex, cellIndex })));
     slots.slice(0, addable).forEach(({ cardIndex, cellIndex }, index) => {
       const play = newPlays[index];
       const call = src.type === "gameplan"
         ? _gpWristbandCopy(play)
         : copyPlayWithSourceIdentity(play, { [flag]: true });
-      _placeScriptWristbandCall(wristbandCards[cardIndex].data, cardIndex, cellIndex, call);
+      placeWristbandCall(wristbandCards[cardIndex].data, cardIndex, cellIndex, call);
     });
     const time = Date.now();
     cardIndexes.forEach((index) => { wristbandCards[index]._source.ts = time; });

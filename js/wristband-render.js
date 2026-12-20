@@ -603,7 +603,9 @@ async function clearWristband() {
 }
 
 async function autoFillWristband({ returnFocus } = {}) {
-  const filtered = getWristbandFillCandidates(getWristbandLibraryMatches().map(({ play }) => play));
+  const review = reviewWristbandFill(() =>
+    getWristbandFillCandidates(getWristbandLibraryMatches().map(({ play }) => play)));
+  const filtered = review.candidates;
   if (filtered.length === 0) {
     showToast("No plays available to fill from the current library results");
     return;
@@ -617,7 +619,7 @@ async function autoFillWristband({ returnFocus } = {}) {
   for (let index = currentCardIndex; index < wristbandCards.length && existingCapacity < filtered.length; index += 1) {
     const slots = getWristbandEmptyCellIndexes(index);
     if (slots.length === 0) continue;
-    targets.push({ card: wristbandCards[index], slots });
+    targets.push({ cardIndex: index, slots });
     existingCapacity += slots.length;
   }
 
@@ -640,7 +642,7 @@ async function autoFillWristband({ returnFocus } = {}) {
       returnFocus: opener,
     },
   );
-  if (!ok || wristbandCards[currentCardIndex] !== startCard) return;
+  if (!ok || !review.isCurrent()) return;
 
   const slotsPerNewCard = getWristbandCellIndexesInNumberOrder();
   let filledCount = 0;
@@ -652,12 +654,12 @@ async function autoFillWristband({ returnFocus } = {}) {
         data: createEmptyWristbandCardData(),
       };
       wristbandCards.push(card);
-      targets.push({ card, slots: slotsPerNewCard });
+      targets.push({ cardIndex: wristbandCards.length - 1, slots: slotsPerNewCard });
     }
-    for (const { card, slots } of targets) {
+    for (const { cardIndex, slots } of targets) {
       for (const slot of slots) {
         if (filledCount === filtered.length) break;
-        card.data[slot] = filtered[filledCount++];
+        placeWristbandCall(wristbandCards[cardIndex].data, cardIndex, slot, filtered[filledCount++]);
       }
     }
     recordRecentWristbandPlays(filtered.slice(0, filledCount));

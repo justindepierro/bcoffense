@@ -459,8 +459,11 @@ async function gpSuggestFillBox(boxId) {
     downhill: "⛏ DH",
     antiFront: "🧱 AF",
   };
+  const session = _pbPlaybookWriteSession();
+  const reviewed = new Map();
   const items = candidates.map((p) => {
     const sig = _gpLibraryKey(p);
+    reviewed.set(sig, JSON.stringify(p));
     const tagged = opponent && typeof isPlayTaggedForOpponent === "function" && isPlayTaggedForOpponent(p, opponent) ? "🎯 " : "";
     const pic = visionOn && typeof getPlayPicture === "function" ? getPlayPicture(p) : null;
     const picBadge = pic && pictureLabels[pic] ? ` [${pictureLabels[pic]}]` : "";
@@ -483,7 +486,8 @@ async function gpSuggestFillBox(boxId) {
     return;
   }
   const selected = _gpFindPlayBySig(choice);
-  if (!selected || !eligible(selected) || !candidates.includes(selected)) {
+  if (!selected || !eligible(selected) || !candidates.includes(selected) ||
+      session !== _pbPlaybookWriteSession() || reviewed.get(choice) !== JSON.stringify(selected)) {
     showToast("The play changed. Reopen Suggest to review the current matches.", { type: "warning" });
     return;
   }
@@ -501,8 +505,8 @@ function _gpSmartPreferredHas(play, field, values) {
 }
 
 function _gpSmartTextHas(play, fields, needles) {
-  const haystack = fields.map((field) => String(play?.[field] || "")).join(" ").toLowerCase();
-  return needles.some((needle) => haystack.includes(String(needle).toLowerCase()));
+  const words = fields.flatMap((field) => String(play?.[field] || "").toLowerCase().split(/[^a-z0-9]+/));
+  return needles.some((needle) => words.includes(needle));
 }
 
 function _gpSmartPlayLabel(play) {
@@ -538,7 +542,14 @@ function _gpSmartMatchesDefenseTerm(value, items, category) {
 }
 
 function _gpSmartTendencyBoost(play, ctx) {
-  const tendency = ctx?.tendency;
+  // Several recommendation groups score the same call during one review.
+  if (!ctx.tendencyScores.has(play)) {
+    ctx.tendencyScores.set(play, _gpScoreTendency(play, ctx.tendency));
+  }
+  return ctx.tendencyScores.get(play);
+}
+
+function _gpScoreTendency(play, tendency) {
   if (!tendency) return { score: 0, reasons: [] };
   let score = 0;
   const reasons = [];
@@ -599,12 +610,11 @@ const GP_SMART_PLAN_GROUPS = [
     label: "Openers",
     targetId: "Openers",
     targetLabel: "Openers",
-    description: "Calls that can start the plan cleanly and reveal how the defense wants to play you.",
+    description: "Ranked from calls marked Opener or 1st Down in the Play Editor.",
     limit: 8,
     evaluate(play, ctx) {
       let score = _gpSmartBaseScore(play, ctx);
       const reasons = [];
-      reasons.push(..._gpSmartTendencyBoost(play, ctx).reasons);
       if (_gpSmartPreferredHas(play, "preferredSituation", ["opener"])) {
         score += 45;
         reasons.push("opener tag");
@@ -613,14 +623,16 @@ const GP_SMART_PLAN_GROUPS = [
         score += 28;
         reasons.push("1st down");
       }
-      if (["Run", "Quick", "RPO", "Play Action", "Movement"].includes(canonicalPlayType(play?.type))) {
+      if (!reasons.length) return null;
+      reasons.push(..._gpSmartTendencyBoost(play, ctx).reasons);
+      if (["Run", "Run Option", "Quick", "RPO", "Play Action", "Movement"].includes(canonicalPlayType(play?.type))) {
         score += 12;
         reasons.push(play.type);
       }
       if (!_gpSmartPreferredHas(play, "preferredFieldPosition", ["goal line", "backed up", "saigon"])) {
         score += 6;
       }
-      return score >= 36 ? { score, reason: reasons.slice(0, 3).join(" / ") || "clean early-down call" } : null;
+      return score >= 36 ? { score, reason: reasons.slice(0, 3).join(" / ") } : null;
     },
   },
   {
@@ -664,7 +676,6 @@ const GP_SMART_PLAN_GROUPS = [
     evaluate(play, ctx) {
       let score = _gpSmartBaseScore(play, ctx);
       const reasons = [];
-      reasons.push(..._gpSmartTendencyBoost(play, ctx).reasons);
       if (["Screen", "Quick", "RPO", "Movement"].includes(canonicalPlayType(play?.type))) {
         score += 30;
         reasons.push(play.type);
@@ -675,11 +686,13 @@ const GP_SMART_PLAN_GROUPS = [
           reasons.push(`vs ${label}`);
         }
       });
-      if (_gpSmartTextHas(play, ["notes", "deadVs", "practiceBlitz"], ["pressure", "blitz", "zero", "hot", "man"])) {
+      if (_gpSmartTextHas(play, ["practiceBlitz"], ["pressure", "blitz", "zero", "hot"])) {
         score += 14;
-        reasons.push("pressure answer");
+        reasons.push("pressure practice");
       }
-      return score >= 34 ? { score, reason: reasons.slice(0, 3).join(" / ") || "defensive answer" } : null;
+      if (!reasons.length) return null;
+      reasons.push(..._gpSmartTendencyBoost(play, ctx).reasons);
+      return score >= 34 ? { score, reason: reasons.slice(0, 3).join(" / ") } : null;
     },
   },
   {
@@ -706,29 +719,32 @@ const GP_SMART_PLAN_GROUPS = [
     label: "Situational",
     targetId: "Situational",
     targetLabel: "Situational",
-    description: "Third down, red zone, backed-up, two-minute, four-minute, and finish-the-drive calls.",
+    description: "Third or fourth down, red zone, backed-up, clock and finish-the-drive calls.",
     limit: 10,
     evaluate(play, ctx) {
       let score = _gpSmartBaseScore(play, ctx);
       const reasons = [];
-      reasons.push(..._gpSmartTendencyBoost(play, ctx).reasons);
       if (_gpSmartPreferredHas(play, "preferredDown", ["3", "4"])) {
         score += 24;
         reasons.push(`${play.preferredDown} down`);
       }
+      if (_gpSmartPreferredHas(play, "preferredFieldPosition", ["lo-rz", "hi-rz", "red zone", "goal line", "backed up", "saigon"])) {
+        score += 22;
+        reasons.push(play.preferredFieldPosition);
+      }
+      if (_gpSmartPreferredHas(play, "preferredSituation", ["short yardage", "2 minute", "4 minute", "red zone", "last play", "two-point conversion"])) {
+        score += 22;
+        reasons.push(play.preferredSituation);
+      }
+      // Distance, opponent tags and film can rank an eligible call, but
+      // none of them establishes a down or a field position.
+      if (!reasons.length) return null;
       if (_gpSmartPreferredHas(play, "preferredDistance", ["short", "long"])) {
         score += 12;
         reasons.push(play.preferredDistance);
       }
-      if (_gpSmartPreferredHas(play, "preferredFieldPosition", ["lo-rz", "hi-rz", "goal line", "backed up", "saigon"])) {
-        score += 22;
-        reasons.push(play.preferredFieldPosition);
-      }
-      if (_gpSmartPreferredHas(play, "preferredSituation", ["short yardage", "2 minute", "4 minute"])) {
-        score += 22;
-        reasons.push(play.preferredSituation);
-      }
-      return score >= 30 ? { score, reason: reasons.slice(0, 3).join(" / ") || "situational fit" } : null;
+      reasons.push(..._gpSmartTendencyBoost(play, ctx).reasons);
+      return score >= 30 ? { score, reason: reasons.slice(0, 3).join(" / ") } : null;
     },
   },
 ];
@@ -876,6 +892,7 @@ function _gpBuildSmartPlanRecommendations() {
     board,
     opponent,
     tendency,
+    tendencyScores: new Map(),
     baseCounts,
     constraintTargets, answers, canAddAnswer,
   };
@@ -1096,6 +1113,7 @@ function openSmartGamePlanBuilder() {
   overlay.className = "custom-modal-overlay gp-modal-layer gp-smart-builder-overlay";
   overlay.id = "gpSmartBuilderOverlay";
   overlay.scoutKey = scoutReviewKey();
+  overlay.recommendationKey = _gpRecommendationKey(recs);
   overlay.innerHTML = `
     <div class="custom-modal custom-modal-wide gp-legacy-modal gp-smart-builder-modal" role="dialog" aria-modal="true" aria-labelledby="gpSmartBuilderTitle">
       <div class="custom-modal-header">
@@ -1156,12 +1174,24 @@ function closeSmartGamePlanBuilder(options = {}) {
   else setTimeout(() => overlay.remove(), 180);
 }
 
-function _gpScoutReviewChanged() {
+function _gpRecommendationKey(recs) {
+  return JSON.stringify([_pbPlaybookWriteSession(), blockedArtifactReviewAuthGeneration,
+    recs.groups.map(({ id, candidates }) => [id, candidates]),
+    recs.balance.missingComplements.map(({ target, candidates }) => [target, candidates])]);
+}
+
+function _gpReviewedRecommendations() {
   const overlay = document.getElementById("gpSmartBuilderOverlay");
-  if (!overlay || overlay.scoutKey === scoutReviewKey()) return false;
+  if (!overlay) return null;
+  const scoutChanged = overlay.scoutKey !== scoutReviewKey();
+  if (!scoutChanged) {
+    const recs = _gpBuildSmartPlanRecommendations();
+    if (overlay.recommendationKey === _gpRecommendationKey(recs)) return recs;
+  }
   closeSmartGamePlanBuilder();
-  showToast("The opponent or Scout report changed. Reopen Smart Builder to review.", { type: "warning" });
-  return true;
+  const reason = scoutChanged ? "The opponent or Scout report changed." : "Recommendations changed.";
+  showToast(reason + " Reopen Smart Builder to review.", { type: "warning" });
+  return null;
 }
 
 function _gpEnsureSmartRecommendationBoxInBoard(board, group) {
@@ -1181,20 +1211,14 @@ function _gpEnsureSmartRecommendationBoxInBoard(board, group) {
   }
 }
 
-function _gpEnsureSmartRecommendationBox(group) {
-  if (!group?.targetId) return;
-  _gpUpdateBoard((board) => _gpEnsureSmartRecommendationBoxInBoard(board, group));
-}
-
 function _gpAddSmartRecommendations(group, sigs) {
-  if (!group || !Array.isArray(sigs) || sigs.length === 0) return;
-  _gpEnsureSmartRecommendationBox(group);
-  _gpAddSigsToBox(sigs, group.targetId, { method: "Automatic · Smart Builder" });
+  if (!group?.targetId) return;
+  _gpAddSigsToBox(sigs, group.targetId, { method: "Automatic · Smart Builder", smartGroup: group });
 }
 
 function addSmartGamePlanRecommendationGroup(groupId) {
-  if (_gpScoutReviewChanged()) return;
-  const recs = _gpBuildSmartPlanRecommendations();
+  const recs = _gpReviewedRecommendations();
+  if (!recs) return;
   const group = recs.groups.find((item) => item.id === groupId);
   if (!group || group.candidates.length === 0) {
     showToast("No recommendations available for that lane.", { type: "warning" });
@@ -1204,10 +1228,10 @@ function addSmartGamePlanRecommendationGroup(groupId) {
 }
 
 function addSmartGamePlanRecommendation(arg) {
-  if (_gpScoutReviewChanged()) return;
   const data = safeJSONParse(arg, null);
   if (!data?.groupId || !data?.sig) return;
-  const recs = _gpBuildSmartPlanRecommendations();
+  const recs = _gpReviewedRecommendations();
+  if (!recs) return;
   const group = recs.groups.find((item) => item.id === data.groupId);
   if (!group?.candidates.some((candidate) => candidate.sig === data.sig)) {
     showToast("Recommendations changed. Reopen Smart Builder to review.", { type: "warning" });
@@ -1217,10 +1241,10 @@ function addSmartGamePlanRecommendation(arg) {
 }
 
 function addSmartGamePlanBalanceComplement(arg) {
-  if (_gpScoutReviewChanged()) return;
   const data = safeJSONParse(arg, null);
   if (!data?.sig) return;
-  const recs = _gpBuildSmartPlanRecommendations();
+  const recs = _gpReviewedRecommendations();
+  if (!recs) return;
   const group = recs.groups.find((item) => item.id === "constraints");
   const gap = recs.balance.missingComplements.find((item) => playConceptKey(item.target) === playConceptKey(data.target));
   if (!group || !gap?.candidates.some((candidate) => candidate.sig === data.sig)) {
@@ -1231,8 +1255,9 @@ function addSmartGamePlanBalanceComplement(arg) {
 }
 
 function addSmartGamePlanTopPicks() {
-  if (_gpScoutReviewChanged()) return;
-  const entries = _gpSmartCollectPushItems();
+  const recs = _gpReviewedRecommendations();
+  if (!recs) return;
+  const entries = _gpSmartCollectPushItems(recs);
   if (entries.length === 0) {
     showToast("No smart recommendations available yet.", { type: "warning" });
     return;
@@ -1282,8 +1307,9 @@ function _gpSmartTransferSource(entries = _gpSmartCollectPushItems()) {
 }
 
 async function pushSmartGamePlanRecommendationsToCallSheet() {
-  if (_gpScoutReviewChanged()) return;
-  const entries = _gpSmartCollectPushItems();
+  const recs = _gpReviewedRecommendations();
+  if (!recs) return;
+  const entries = _gpSmartCollectPushItems(recs);
   if (!entries.length) {
     showToast("No smart recommendations available yet.", { type: "warning" });
     return;
@@ -1307,9 +1333,10 @@ async function pushSmartGamePlanRecommendationsToCallSheet() {
 }
 
 async function pushSmartGamePlanRecommendationsToScript() {
-  if (_gpScoutReviewChanged()) return;
   if (_storageArtifactHeldForReview("script", true)) return;
-  const entries = _gpSmartCollectPushItems();
+  const recs = _gpReviewedRecommendations();
+  if (!recs) return;
+  const entries = _gpSmartCollectPushItems(recs);
   if (!entries.length) {
     showToast("No smart recommendations available yet.", { type: "warning" });
     return;
@@ -1358,13 +1385,14 @@ async function pushSmartGamePlanRecommendationsToScript() {
 }
 
 async function pushSmartGamePlanRecommendationsToWristband() {
-  if (_gpScoutReviewChanged()) return;
   if (_storageArtifactHeldForReview("wristband", true)) return;
   if (wristbandCards.length >= MAX_CARDS) {
     showToast(`Maximum ${MAX_CARDS} wristband cards reached. Remove one first.`, { type: "error" });
     return;
   }
-  const entries = _gpSmartCollectPushItems();
+  const recs = _gpReviewedRecommendations();
+  if (!recs) return;
+  const entries = _gpSmartCollectPushItems(recs);
   if (!entries.length) {
     showToast("No smart recommendations available yet.", { type: "warning" });
     return;

@@ -87,7 +87,7 @@ test("Pre-Shift options belong to the play and choices belong to individual call
   expect(await page.evaluate(() => {
     const data = createEmptyWristbandCardData();
     const calls = [script[1], script[0], { ...script[0], scriptPreShift: "Zip" }];
-    calls.forEach((row, index) => _placeScriptWristbandCall(data, 1, index, row));
+    calls.forEach((row, index) => placeWristbandCall(data, 1, index, row));
     scriptWristband = { cards: [{ data: [] }, { data }], cellStyles: cellCustomizations };
     const linked = buildCallSheetWristbandPlays(scriptWristband);
     const sheetCalls = calls.map(_scriptCallSheetHandoffPlay);

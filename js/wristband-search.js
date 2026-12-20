@@ -151,7 +151,9 @@ async function smartFillBySituation({ returnFocus = document.activeElement } = {
 
   const criteria = situations[Number(picked)];
   if (!criteria) return;
-  const filtered = getWristbandFillCandidates(plays.filter((play) => matchPlayPreferenceCriteria(play, criteria)));
+  const review = reviewWristbandFill(() =>
+    getWristbandFillCandidates(plays.filter((play) => matchPlayPreferenceCriteria(play, criteria))));
+  const filtered = review.candidates;
 
   if (filtered.length === 0) {
     showToast("No plays found for that situation");
@@ -169,14 +171,14 @@ async function smartFillBySituation({ returnFocus = document.activeElement } = {
 
   const sitLabel = criteria.label;
   const ok = await showConfirm(
-    `Add ${toFill} of ${filtered.length} "${sitLabel}" plays to empty cells on ${escapeHtml(card.name)}?`,
+    `Add ${toFill} of ${filtered.length} "${escapeHtml(sitLabel)}" plays to empty cells on ${escapeHtml(card.name)}?`,
     { title: "Smart Fill", icon: "🧠", confirmText: `Fill ${toFill} Plays`, returnFocus },
   );
-  if (!ok || wristbandCards[currentCardIndex] !== card) return;
+  if (!ok || !review.isCurrent()) return;
 
   mutateWristbandState(() => {
     const placed = filtered.slice(0, toFill);
-    placed.forEach((play, index) => { card.data[slots[index]] = play; });
+    placed.forEach((play, index) => { placeWristbandCall(card.data, currentCardIndex, slots[index], play); });
     recordRecentWristbandPlays(placed);
   }, { renderPlays: true });
   showToast(`✅ Added ${toFill} "${sitLabel}" plays`);

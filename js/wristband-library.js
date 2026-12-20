@@ -188,6 +188,26 @@ function getWristbandPlayUsageMap() {
   return usage;
 }
 
+// Capture the proposed calls by value. A coach can change a slot, a filter
+// or an editor field without replacing the active card object.
+function reviewWristbandFill(readCandidates) {
+  const candidates = readCandidates();
+  const card = wristbandCards[currentCardIndex];
+  const fingerprint = (rows) => JSON.stringify([
+    _pbPlaybookWriteSession(), blockedArtifactReviewAuthGeneration,
+    _gpWristbandTransferFingerprint(), wbPreventDuplicates, rows,
+  ]);
+  const before = fingerprint(candidates);
+  return {
+    candidates,
+    isCurrent() {
+      if (card === wristbandCards[currentCardIndex] && before === fingerprint(readCandidates())) return true;
+      showToast("Wristband or Playbook changed. Review the fill again.", { type: "warning" });
+      return false;
+    },
+  };
+}
+
 function getWristbandFillCandidates(candidates) {
   if (!wbPreventDuplicates) return candidates;
   const used = new Set(getWristbandPlayUsageMap().keys());
@@ -662,11 +682,7 @@ function clearWbLibrarySelection() {
   }
 }
 
-// Adds the selected plays in the order the library shows them, into the empty
-// cells of the current card. If they do not all fit, the coach chooses whether
-// to continue on new cards.
-async function addSelectedWbLibraryPlays() {
-  if (!wbLibrarySelected.size) return;
+function getSelectedWristbandFill() {
   const onScreen = getWristbandLibraryMatches().filter(({ play }) => wbLibrarySelected.has(getWristbandUsageKey(play)));
   const onScreenKeys = new Set(onScreen.map(({ play }) => getWristbandUsageKey(play)));
   // Selected plays hidden by a later search or filter follow, in playbook order.
@@ -686,6 +702,13 @@ async function addSelectedWbLibraryPlays() {
     seen.add(key);
     chosen.push(entry);
   });
+  return { chosen, skipped };
+}
+
+async function addSelectedWbLibraryPlays() {
+  if (!wbLibrarySelected.size) return;
+  const review = reviewWristbandFill(getSelectedWristbandFill);
+  const { chosen, skipped } = review.candidates;
   if (!chosen.length) {
     showToast("Those plays are already on a wristband card. Turn off Prevent duplicates to add copies.", { type: "warning", duration: 5000 });
     return;
@@ -699,7 +722,7 @@ async function addSelectedWbLibraryPlays() {
   if (chosen.length > emptySlots.length) {
     const spare = MAX_CARDS - wristbandCards.length;
     const choice = await showChoice(
-      `You selected ${chosen.length} plays, but ${card.name || "this card"} has ${emptySlots.length} empty cell${emptySlots.length === 1 ? "" : "s"}.`,
+      `You selected ${chosen.length} plays, but ${escapeHtml(card.name || "this card")} has ${emptySlots.length} empty cell${emptySlots.length === 1 ? "" : "s"}.`,
       {
         title: "Not enough room",
         icon: "🃏",
@@ -707,7 +730,7 @@ async function addSelectedWbLibraryPlays() {
         option2: spare > 0 ? "Fill this card only" : "Cancel",
       },
     );
-    if (!choice) return;
+    if (!choice || !review.isCurrent()) return;
     if (spare > 0) continueOnNewCards = choice === "option1";
     else if (choice === "option2") return;
   }
@@ -719,7 +742,7 @@ async function addSelectedWbLibraryPlays() {
     let cursor = 0;
     emptySlots.forEach((slot) => {
       if (cursor >= chosen.length) return;
-      card.data[slot] = chosen[cursor].play;
+      placeWristbandCall(card.data, currentCardIndex, slot, chosen[cursor].play);
       cursor += 1;
       placed += 1;
     });
@@ -728,7 +751,7 @@ async function addSelectedWbLibraryPlays() {
       const next = { name: `Card ${wristbandCards.length + 1}`, data: createEmptyWristbandCardData() };
       for (const slot of slotOrder) {
         if (cursor >= chosen.length) break;
-        next.data[slot] = chosen[cursor].play;
+        placeWristbandCall(next.data, wristbandCards.length, slot, chosen[cursor].play);
         cursor += 1;
         placed += 1;
       }

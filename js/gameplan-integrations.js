@@ -666,11 +666,6 @@ function _gpReadWristbandTransferSource(link = null) {
   return { label: group.value === "all" ? title : `${title} · ${group.label}`, plays: _gpUniqueWristbandCalls(group.plays) };
 }
 
-function _gpWristbandDestinationSlots(cardIndex) {
-  return getWristbandEmptyCellIndexes(cardIndex).filter((cellIndex) =>
-    !String(cellCustomizations[getWristbandCellCustomizationKey(cardIndex, cellIndex)]?.customWriteIn || "").trim());
-}
-
 function _gpVisibleWristbandCalls(cardIndexes) {
   const indexes = getWristbandCellIndexesInNumberOrder();
   return cardIndexes.flatMap((cardIndex) => {
@@ -710,7 +705,7 @@ function _gpPlanWristbandTransfer(sourcePlays, destination) {
   const unique = _gpUniqueWristbandCalls(sourcePlays);
   const plays = unique.filter((play) => !currentPlays.some((existing) => _gpMatchesWristbandCall(play, existing)));
   const slots = cardIndexes.flatMap((cardIndex) =>
-    _gpWristbandDestinationSlots(cardIndex).map((cellIndex) => ({ cardIndex, cellIndex })));
+    getWristbandEmptyCellIndexes(cardIndex).map((cellIndex) => ({ cardIndex, cellIndex })));
   const cellOrder = getWristbandCellIndexesInNumberOrder();
   const availableCards = destination === "append" || destination === "new"
     ? Math.max(0, MAX_CARDS - wristbandCards.length)
@@ -751,7 +746,7 @@ async function pushGamePlanToWristband(options = {}) {
     { value: "new", label: "Build new cards" },
     ...wristbandCards.map((card, index) => ({
       value: String(index),
-      label: `Only ${card.name || `Card ${index + 1}`} (${_gpWristbandDestinationSlots(index).length} open)`,
+      label: `Only ${card.name || `Card ${index + 1}`} (${getWristbandEmptyCellIndexes(index).length} open)`,
     })),
   ];
   const choices = (items) => items.map(({ value, label }) =>
@@ -843,14 +838,14 @@ async function pushGamePlanToWristband(options = {}) {
         const linked = card._source;
         if (linked?.type === "gameplan" &&
             ((linked.opponent || "") !== opponent || (linked.scope || "all") !== source.scope)) delete copy._gpSource;
-        _placeScriptWristbandCall(card.data, cardIndex, cellIndex, copy);
+        placeWristbandCall(card.data, cardIndex, cellIndex, copy);
         touched.add(cardIndex);
       });
       for (let cardNumber = 1; cardNumber <= plan.newCards; cardNumber += 1) {
         const data = createEmptyWristbandCardData();
         for (const cellIndex of plan.cellOrder) {
           if (cursor === copies.length) break;
-          _placeScriptWristbandCall(data, wristbandCards.length, cellIndex, copies[cursor++]);
+          placeWristbandCall(data, wristbandCards.length, cellIndex, copies[cursor++]);
         }
         const name = plan.newCards === 1 ? baseName : `${baseName} ${cardNumber}/${plan.newCards}`;
         touched.add(wristbandCards.length);
