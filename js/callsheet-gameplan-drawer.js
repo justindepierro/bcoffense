@@ -39,11 +39,11 @@ window._gpDrawerVisiblePlays = [];
 /* ---------- Source plays ---------------------------------------------------- */
 
 function _gpDrawerPlayKey(play) {
-  const source = callSheetVariantKey(play);
+  const source = callSheetPlacementKey(play);
   if (source) return source;
   // Keep unresolved manual calls available to drag, without claiming a
   // matching location on the sheet or another opponent's board.
-  if (typeof _gpPlaySignature === "function") return _gpPlaySignature(play);
+  if (typeof _gpAssignmentIdentity === "function") return _gpAssignmentIdentity(play);
   return typeof playSignature === "function" ? playSignature(play) : "";
 }
 
@@ -119,7 +119,7 @@ function _gpDrawerFilterAndSort(source, usageMap) {
     out = out.filter((play) => {
       const blob = [
         play.type, play.personnel, play.formation, play.formTag1, play.formTag2,
-        play.under, play.back, play.shift, play.motion, play.protection,
+        play.cellPreShift, play.under, play.back, play.shift, play.motion, play.protection,
         play.lineCall, play.play, play.playTag1, play.playTag2, play.basePlay,
         play.oneWord, play.tempo, play.keyPlayerName1, play.keyPlayerName2,
         play.keyPlayerName3, play.constraint1, play.constraint2, play.constraint3,
@@ -172,7 +172,7 @@ function _gpDrawerFilterAndSort(source, usageMap) {
 
 function _gpDrawerUseCount(play, usageMap) {
   if (!usageMap) return 0;
-  const arr = usageMap[callSheetVariantKey(play)] || [];
+  const arr = usageMap[callSheetPlacementKey(play)] || [];
   return arr.reduce((sum, usage) => sum + (usage.count || 1), 0);
 }
 
@@ -217,7 +217,7 @@ function _gpDrawerBuildUsageMap() {
       const arr = Array.isArray(bucket[side]) ? bucket[side] : [];
       arr.forEach((play) => {
         if (!play) return;
-        const sig = callSheetVariantKey(play);
+        const sig = callSheetPlacementKey(play);
         if (!sig) return;
         // Count once per bucket (both hashes => single chip), but bump count if
         // the same play is in both hashes of the same bucket.
@@ -343,11 +343,11 @@ function _gpDrawerRender() {
     .map((play, idx) => {
       const call =
         typeof getFullCall === "function"
-          ? getFullCall(play, { showEmoji: true })
+          ? _gpFullCall(getCallSheetEffectivePlay(play), { showEmoji: true })
           : escapeHtml(play.play || "");
       const meta = [play.personnel, play.formation, play.type].filter(Boolean).join(" • ");
       const highlightedMeta = q ? _gpDrawerHighlight(meta, q) : escapeHtml(meta);
-      const sig = callSheetVariantKey(play);
+      const sig = callSheetPlacementKey(play);
       const uses = (sig && usageMap[sig]) || [];
       const totalUses = _gpDrawerUseCount(play, usageMap);
       const usageBadge = totalUses

@@ -54,14 +54,10 @@ function _getScriptIntegrationSource() {
   };
 }
 
-function _scriptBoardHandoffPlay(play) {
-  const { scriptPreShift, ...base } = play;
-  return { ...base, personnelVariantId: getScriptPersonnelVariantId(play) };
-}
-
 function _scriptCallSheetHandoffPlay(play) {
-  const call = _scriptBoardHandoffPlay(play);
-  if (play.scriptPreShift) call.cellPreShift = play.scriptPreShift;
+  const { scriptPreShift, ...base } = play;
+  const call = { ...base, personnelVariantId: getScriptPersonnelVariantId(play) };
+  if (scriptPreShift) call.cellPreShift = scriptPreShift;
   else delete call.cellPreShift;
   return call;
 }
@@ -82,7 +78,7 @@ async function sendScriptToGamePlan(trigger = document.activeElement) {
   if (
     typeof _gpEnsureBoard !== "function" ||
     typeof _gpUpdateBoard !== "function" ||
-    typeof gamePlanTransferCallsMatch !== "function"
+    typeof _gpPlanIncomingCalls !== "function"
   ) {
     showToast("Game Plan is not ready yet.", { type: "error" });
     return;
@@ -94,13 +90,16 @@ async function sendScriptToGamePlan(trigger = document.activeElement) {
   }
 
   const scriptRef = script;
-  const scriptState = JSON.stringify([script, getScriptRowIndices()]);
+  const readScriptState = () => JSON.stringify([
+    script, getScriptRowIndices(), source.plays.map((play) => resolveWorkflowPlay(play)),
+  ]);
+  const scriptState = readScriptState();
   const session = _pbPlaybookWriteSession();
   const opponent = _gpActiveOpponentKey();
   const readBoardState = () => JSON.stringify(_gpLoadBoards()[opponent] || null);
   let boardState = readBoardState();
   const transferIsCurrent = () => session === _pbPlaybookWriteSession() && scriptRef === script &&
-    scriptState === JSON.stringify([script, getScriptRowIndices()]) && opponent === _gpActiveOpponentKey() &&
+    scriptState === readScriptState() && opponent === _gpActiveOpponentKey() &&
     boardState === readBoardState();
   const reportChanged = () => showToast("The Script or Game Plan changed. Review it before sending plays.", { type: "warning" });
 
@@ -132,44 +131,31 @@ async function sendScriptToGamePlan(trigger = document.activeElement) {
     if (!transferIsCurrent()) return reportChanged();
   }
 
-  const uniqueSource = _gpUniqueWristbandCalls(source.plays.map(_scriptBoardHandoffPlay));
-  const assigned = Object.values(board.assignments || {}).flat().filter(Boolean);
-  const eligibleSource = uniqueSource.filter(
-    (play) => _gpPlayAllowedOnBoard(play, board),
-  );
-  const restricted = uniqueSource.length - eligibleSource.length;
-  const candidates = eligibleSource.filter(
-    (play) => !assigned.some((existing) => gamePlanTransferCallsMatch(existing, play)),
-  );
-  const skipped = source.plays.length - candidates.length;
-  if (!candidates.length) {
+  const calls = source.plays.map(_scriptCallSheetHandoffPlay);
+  const plan = _gpPlanIncomingCalls(board, calls, selectedBoxId);
+  const skipped = calls.length - plan.count;
+  if (!plan.count) {
+    const restricted = calls.every((play) => !_gpPlayAllowedOnBoard(play, board));
     showToast(
-      restricted > 0
+      restricted
         ? "This game plan template accepts passing play types only."
         : "Those Script plays are already on the Game Plan.",
       {
-        type: restricted > 0 ? "warning" : "info",
+        type: restricted ? "warning" : "info",
       },
     );
     return;
   }
 
-  const byBox = {};
-  candidates.forEach((play) => {
-    const boxId =
-      selectedBoxId || _gpAutoDestinationForPlay(play, board);
-    if (!byBox[boxId]) byBox[boxId] = [];
-    byBox[boxId].push(play);
-  });
-  const breakdown = Object.entries(byBox)
+  const breakdown = Object.entries(plan.byBox)
     .map(([boxId, boxPlays]) => {
       const label =
-        typeof _gpBoxLabel === "function" ? _gpBoxLabel(boxId) : boxId;
+        typeof _gpBoxLabel === "function" ? _gpBoxLabel(boxId, board) : boxId;
       return `<li>${escapeHtml(label)}: <strong>${boxPlays.length}</strong></li>`;
     })
     .join("");
   const confirmed = await showConfirm(
-    `<p>Send <strong>${candidates.length}</strong> play${candidates.length === 1 ? "" : "s"} from the Script?</p>
+    `<p>Send <strong>${plan.count}</strong> play${plan.count === 1 ? "" : "s"} from the Script?</p>
      <ul>${breakdown}</ul>
      ${skipped ? `<p>${skipped} repeated, restricted, or already assigned play${skipped === 1 ? "" : "s"} will be skipped.</p>` : ""}`,
     {
@@ -182,21 +168,11 @@ async function sendScriptToGamePlan(trigger = document.activeElement) {
   if (!confirmed) return;
   if (!transferIsCurrent()) return reportChanged();
 
-  const saved = _gpUpdateBoard((latestBoard) => {
-    Object.entries(byBox).forEach(([boxId, boxPlays]) => {
-      const assignments = latestBoard.assignments[boxId] ||= [];
-      for (const play of boxPlays) {
-        assignments.push(copyPlayWithSourceIdentity(play));
-        const reason = routeChoice === "option2" ? "Selected bucket" : _gpRouteReason(latestBoard, boxId, play);
-        _gpRecordPlacement(latestBoard, boxId, play, "Transfer · Script · " + reason);
-      }
-    });
-  });
-  if (!saved) return;
+  if (!_gpSaveIncomingCalls(plan, "Script")) return;
 
   if (typeof requestRenderGamePlan === "function") requestRenderGamePlan();
   showToast(
-    `Sent ${candidates.length} Script play${candidates.length === 1 ? "" : "s"} to the Game Plan${skipped ? ` (${skipped} skipped)` : ""}.`,
+    `Sent ${plan.count} Script play${plan.count === 1 ? "" : "s"} to the Game Plan${skipped ? ` (${skipped} skipped)` : ""}.`,
     { type: "success", duration: 4000, actionLabel: "→ Game Plan", action: () => showTab("gameplan") },
   );
   if (typeof showTab === "function") showTab("gameplan");

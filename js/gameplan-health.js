@@ -96,13 +96,13 @@ function _gpRenderHealthGauge(board, draftedPlays) {
 // Compare only real board assignments. Holding, week tags, recommendations
 // and preferred situations are not drafted calls. Count a Script row once
 // even when its call appears in more than one bucket.
-function _gpPracticeKey(source, variant, personnel) {
-  return JSON.stringify([workflowLocationKey(source), variant, getPersonnelVariantComparisonKey(personnel)]);
+function _gpPracticeKey(source, variant, personnel, shift) {
+  return JSON.stringify([workflowLocationKey(source), variant, getPersonnelVariantComparisonKey(personnel), preShiftPrefix(shift)]);
 }
 
 function _gpScriptPracticeKey(row) {
   const call = resolveScriptPracticeCall(row);
-  return call ? _gpPracticeKey(call.source, call.variant, call.play.personnel) : "";
+  return call ? _gpPracticeKey(call.source, call.variant, call.play.personnel, row.scriptPreShift) : "";
 }
 
 function _gpPlannedReps() {
@@ -135,8 +135,9 @@ function _gpPracticeCoverage(board, { boxId, includeHolding = false, jv = false,
       // Free-text board labels stay local. Compare approved personnel versions
       // against what a transfer would actually put into the Script.
       const transfer = _gpExternalPlayCopy({ ...source, personnelVariantId: variant, _gpFlags: copy._gpFlags });
+      if (copy.cellPreShift) transfer.cellPreShift = copy.cellPreShift;
       const play = _gpBoxDisplayPlay(transfer, source);
-      const key = _gpPracticeKey(source, variant, play.personnel);
+      const key = _gpPracticeKey(source, variant, play.personnel, copy.cellPreShift);
       if (groups.has(key)) repeated++;
       else groups.set(key, { play, source, transfer, boxes: new Set(), origins: [], variant, planned: planned.get(key) || 0 });
       const group = groups.get(key);
@@ -178,7 +179,7 @@ function _gpTeachingReview(board, review = { record: readTeachingRecord() }) {
   const unknown = [];
   const noLogs = new Map();
   function renderRow({ play, boxes }, status, reps = []) {
-    return `<li><strong>${escapeHtml(play.personnel || "")} ${getFullCall(play) || "Unnamed call"}</strong>
+    return `<li><strong>${escapeHtml(play.personnel || "")} ${_gpFullCall(play) || "Unnamed call"}</strong>
       <span>${escapeHtml([...boxes].join(" · "))}</span>
       <span class="gp-teaching-status">${escapeHtml(status)}</span>
       ${reps.length ? `<span>${escapeHtml(reps.join(" · "))}</span>` : ""}</li>`;
@@ -227,7 +228,7 @@ function _gpPracticePanel(groups) {
       else status = rating.stars ? "Partly taught · unscheduled" : "Untouched";
     }
     return `<div class="gp-practice-row" data-teaching="${status}" data-planned="${planned}">
-      <strong>${escapeHtml(play.personnel || "")} ${getFullCall(play) || "Unnamed call"}</strong>
+      <strong>${escapeHtml(play.personnel || "")} ${_gpFullCall(play) || "Unnamed call"}</strong>
       <small>${escapeHtml([...boxes].join(" · "))}</small>
       <span>${status} · <b></b></span></div>`;
   });

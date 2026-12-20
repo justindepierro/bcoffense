@@ -100,7 +100,7 @@ function buildDeadVsBadge(play, categoryId) {
 function _csSuggestionPlaced(play, categoryId) {
   const bucket = callSheet[categoryId];
   return [...(bucket?.left || []), ...(bucket?.right || [])].some((row) =>
-    row && !row._blank && !row._divider && gamePlanTransferCallsMatch(play, row));
+    row && !row._blank && !row._divider && callSheetTransferCallsMatch(play, row));
 }
 
 function openSmartSuggestionsModal(categoryId, libraryOnly = false) {
@@ -131,7 +131,7 @@ function openSmartSuggestionsModal(categoryId, libraryOnly = false) {
   } else {
     listHtml = suggestions
       .map((s, idx) => {
-        const fullCall = getFullCall(getCallSheetEffectivePlay(s.play), { showEmoji: true });
+        const fullCall = _gpFullCall(getCallSheetEffectivePlay(s.play), { showEmoji: true });
         const scoreClass =
           s.score >= 50
             ? "cs-score-high"

@@ -32,9 +32,11 @@ function _gpCallSheetTransferEntries(board, boxId) {
 function _csDraftedCall(play) {
   const current = resolveWorkflowPlay(play);
   if (!current) return play;
-  return play.personnelVariantId
-    ? { ...current, personnelVariantId: play.personnelVariantId }
-    : current;
+  if (!play.personnelVariantId && !play.cellPreShift) return current;
+  const call = { ...current };
+  if (play.personnelVariantId) call.personnelVariantId = play.personnelVariantId;
+  if (play.cellPreShift) call.cellPreShift = play.cellPreShift;
+  return call;
 }
 
 // Dashboard and suggestions read a single saved board without initializing it.
@@ -50,7 +52,7 @@ function _csDraftedSource(opponent = _gpActiveOpponentKey()) {
       for (const play of assigned) {
         if (!play || play._blank || play._divider) continue;
         entries.push({ play, sourceBoxId: id, sourceBoard: board });
-        const key = callSheetVariantKey(play) || _gpAssignmentIdentity(play);
+        const key = callSheetPlacementKey(play) || _gpAssignmentIdentity(play);
         if (!unique.has(key)) unique.set(key, _csDraftedCall(play));
       }
     }
@@ -154,6 +156,11 @@ function callSheetShiftKey(play) {
   return String(play?.cellPreShift || "").trim().toUpperCase();
 }
 
+function callSheetTransferKey(play) {
+  const id = getStablePlaySourceId(play);
+  return id && JSON.stringify([id, play.seasonMediaIsolated === true, _gpAssignmentVariantId(play), callSheetShiftKey(play)]);
+}
+
 function callSheetTransferCallsMatch(a, b) {
   return callSheetShiftKey(a) === callSheetShiftKey(b) && gamePlanTransferCallsMatch(a, b);
 }
@@ -180,8 +187,7 @@ function planCallSheetPlayTransfer(entries, { fallbackCategoryId = "", numberSou
   let activeBoard;
   const linkedWristband = callSheetSettings.loadedWristbandId || callSheetSettings.loadedWristbandName;
   eligible.forEach(({ play, sourceBoxId, sourceBoard, wristbandNumber, wristbandCategory, placementHash }, index) => {
-    const id = getStablePlaySourceId(play);
-    const key = id && JSON.stringify([id, play.seasonMediaIsolated === true, _gpAssignmentVariantId(play), callSheetShiftKey(play)]);
+    const key = callSheetTransferKey(play);
     let item = identified.get(key) || (key ? legacy : plays).find((candidate) =>
       callSheetTransferCallsMatch(candidate.play, play));
     if (!item) {
@@ -644,7 +650,7 @@ function gamePlanTransferCallsMatch(left, right) {
 function _gpUniqueWristbandCalls(plays) {
   const unique = [];
   plays.forEach((play) => {
-    if (!unique.some((existing) => gamePlanTransferCallsMatch(existing, play))) unique.push(play);
+    if (!unique.some((existing) => callSheetTransferCallsMatch(existing, play))) unique.push(play);
   });
   return unique;
 }
@@ -679,13 +685,30 @@ function _gpVisibleWristbandCalls(cardIndexes) {
   });
 }
 
+// Visible Wristband calls carry the selected shift on the Script projection.
+function _gpMatchesWristbandCall(play, call) {
+  return callSheetTransferCallsMatch(play, { ...call, cellPreShift: call.scriptPreShift });
+}
+
+function _gpWristbandCopy(entry) {
+  // The saved board can carry base wording plus an approved variant ID.
+  const play = getCallSheetEffectivePlay(entry);
+  const copy = copyPlayWithSourceIdentity(_gpStripFlags(_gpExternalPlayCopy(play)), { _gpSource: true });
+  delete copy.scriptPersonnelVariantId;
+  delete copy.scriptPersonnelOverride;
+  if (entry.cellPreShift) copy.scriptPreShift = entry.cellPreShift;
+  else delete copy.scriptPreShift;
+  delete copy.cellPreShift;
+  return copy;
+}
+
 function _gpPlanWristbandTransfer(sourcePlays, destination) {
   const cardIndexes = destination === "append"
     ? wristbandCards.map((_, index) => index)
     : destination === "new" ? [] : [Number(destination)];
   const currentPlays = _gpVisibleWristbandCalls(cardIndexes);
   const unique = _gpUniqueWristbandCalls(sourcePlays);
-  const plays = unique.filter((play) => !currentPlays.some((existing) => gamePlanTransferCallsMatch(play, existing)));
+  const plays = unique.filter((play) => !currentPlays.some((existing) => _gpMatchesWristbandCall(play, existing)));
   const slots = cardIndexes.flatMap((cardIndex) =>
     _gpWristbandDestinationSlots(cardIndex).map((cellIndex) => ({ cardIndex, cellIndex })));
   const cellOrder = getWristbandCellIndexesInNumberOrder();
@@ -808,8 +831,7 @@ async function pushGamePlanToWristband(options = {}) {
     if (!plan.plays.length || plan.missing) return false;
     const source = { type: "gameplan", opponent, scope: getSource().value, groupId: createPlayId("wb-source"), ts: Date.now() };
     const baseName = nameControl.value.trim() || defaultName;
-    const copies = plan.plays.map((play) =>
-      copyPlayWithSourceIdentity(_gpStripFlags(_gpExternalPlayCopy(play)), { _gpSource: true }));
+    const copies = plan.plays.map(_gpWristbandCopy);
     const touched = new Set();
     mutateWristbandState(() => {
       let cursor = 0;
@@ -821,14 +843,14 @@ async function pushGamePlanToWristband(options = {}) {
         const linked = card._source;
         if (linked?.type === "gameplan" &&
             ((linked.opponent || "") !== opponent || (linked.scope || "all") !== source.scope)) delete copy._gpSource;
-        card.data[cellIndex] = copy;
+        _placeScriptWristbandCall(card.data, cardIndex, cellIndex, copy);
         touched.add(cardIndex);
       });
       for (let cardNumber = 1; cardNumber <= plan.newCards; cardNumber += 1) {
         const data = createEmptyWristbandCardData();
         for (const cellIndex of plan.cellOrder) {
           if (cursor === copies.length) break;
-          data[cellIndex] = copies[cursor++];
+          _placeScriptWristbandCall(data, wristbandCards.length, cellIndex, copies[cursor++]);
         }
         const name = plan.newCards === 1 ? baseName : `${baseName} ${cardNumber}/${plan.newCards}`;
         touched.add(wristbandCards.length);
@@ -1002,7 +1024,7 @@ function _gpRenderCompareModal(a, b) {
     const variantId = _gpAssignmentVariantId(play);
     const savedVariant = getPlayPersonnelVariant(play, variantId);
     const display = _gpBoxDisplayPlay(play, savedVariant ? play : undefined);
-    const call = getFullCall(display, { showLineCall: false, showEmoji: true });
+    const call = _gpFullCall(display, { showLineCall: false, showEmoji: true });
     const personnel = (variantId !== "base" || play.gamePlanPersonnelOverride) && display.personnel;
     return personnel ? `${call} (${escapeHtml(personnel)})` : call;
   };
@@ -1143,11 +1165,44 @@ async function loadGamePlanSnapshotToPlaybook() {
 }
 
 /* -------------------------------------------------------------------------
-   Send active wristband card → game plan boxes
-   Reverse direction of sendGamePlanToWristbandCard() in gameplan-actions.js.
-   Reads all non-null plays from the current wristband card and lets the
-   user auto-route by rules and type or choose a specific game plan box.
+   Shared Script and Wristband transfers into Game Plan boxes.
    ------------------------------------------------------------------------- */
+
+// Automatic sends count hidden drafts. Holding only blocks another copy
+// in Holding. An explicit destination checks that box alone.
+function _gpPlanIncomingCalls(board, calls, selectedBoxId) {
+  const drafted = selectedBoxId ? board.assignments[selectedBoxId] || []
+    : _gpGetBoardBoxes(board, { includeHolding: false, includeHidden: true })
+      .flatMap(({ id }) => board.assignments[id] || []);
+  const keys = (rows) => new Set(rows.filter(Boolean).map((p) => _gpAssignmentIdentity(p)));
+  const seen = keys(drafted);
+  const holding = keys(board.assignments[GP_HOLDING_ID] || []);
+  const byBox = Object.create(null);
+  let count = 0;
+  for (const play of calls) {
+    const key = _gpAssignmentIdentity(play);
+    if (seen.has(key) || !_gpPlayAllowedOnBoard(play, board)) continue;
+    const boxId = selectedBoxId || _gpAutoDestinationForPlay(play, board);
+    if (boxId === GP_HOLDING_ID && holding.has(key)) continue;
+    seen.add(key);
+    (byBox[boxId] ||= []).push(play);
+    count++;
+  }
+  return { byBox, count, selectedBoxId };
+}
+
+function _gpSaveIncomingCalls({ byBox, selectedBoxId }, source) {
+  return _gpUpdateBoard((board) => {
+    for (const [boxId, plays] of Object.entries(byBox)) {
+      const assignments = board.assignments[boxId] ||= [];
+      for (const play of plays) {
+        assignments.push(copyPlayWithSourceIdentity(play));
+        const reason = selectedBoxId ? "Selected bucket" : _gpRouteReason(board, boxId, play);
+        _gpRecordPlacement(board, boxId, play, "Transfer · " + source + " · " + reason);
+      }
+    }
+  });
+}
 
 async function sendWristbandToGamePlan() {
   if (typeof wristbandCards === "undefined" || !Array.isArray(wristbandCards) || wristbandCards.length === 0) {
@@ -1166,6 +1221,19 @@ async function sendWristbandToGamePlan() {
     return;
   }
   const board = _gpEnsureBoard();
+  const opponent = _gpActiveOpponentKey();
+  const session = _pbPlaybookWriteSession();
+  const readState = () => JSON.stringify([
+    _gpLoadBoards()[opponent], _gpWristbandTransferFingerprint(),
+    buildCallSheetWristbandPlays(getLiveWristbandTransferRecord(), { cardIndex: cardIdx })
+      .map((play) => [play, resolveWorkflowPlay(play)]),
+  ]);
+  const reviewed = readState();
+  const isCurrent = () => {
+    if (session === _pbPlaybookWriteSession() && opponent === _gpActiveOpponentKey() && reviewed === readState()) return true;
+    showToast("The Wristband or Game Plan changed. Review the transfer again.", { type: "warning" });
+    return false;
+  };
   const eligiblePlays = wbPlays.filter(
     (play) => _gpPlayAllowedOnBoard(play, board),
   );
@@ -1188,68 +1256,21 @@ async function sendWristbandToGamePlan() {
   );
   if (!routeChoice) return;
 
-  let added = 0;
-  let skipped = restricted;
-
-  if (routeChoice === "option1") {
-    const typeMap = {};
-    eligiblePlays.forEach((p) => {
-      const boxId = _gpAutoDestinationForPlay(p, board);
-      if (!typeMap[boxId]) typeMap[boxId] = [];
-      typeMap[boxId].push(p);
-    });
-
-    _gpUpdateBoard((board) => {
-      Object.entries(typeMap).forEach(([boxId, plays]) => {
-        if (!Array.isArray(board.assignments[boxId])) board.assignments[boxId] = [];
-        const existing = new Set(board.assignments[boxId].map((p) => _gpAssignmentIdentity(p)));
-        plays.forEach((p) => {
-          const sig = _gpAssignmentIdentity(p);
-          if (
-            existing.has(sig) ||
-            !_gpPlayAllowedOnBoard(p, board)
-          ) {
-            skipped++;
-            return;
-          }
-          board.assignments[boxId].push({ ...p });
-          _gpRecordPlacement(board, boxId, p, "Transfer · Wristband · " + _gpRouteReason(board, boxId, p));
-          existing.add(sig);
-          added++;
-        });
-      });
-    });
-  } else {
-    // Pick a specific box
-    const items = _gpGetBoardBoxes(board, { includeHolding: true }).map((b) => ({
-      value: b.id,
-      label: b.label,
-    }));
-    const choice = await showListPicker("Choose a game plan box:", items, {
+  if (!isCurrent()) return;
+  let choice = null;
+  if (routeChoice === "option2") {
+    const items = _gpGetBoardBoxes(board, { includeHolding: true }).map(({ id, label }) => ({ value: id, label }));
+    choice = await showListPicker("Choose a game plan box:", items, {
       title: "📋 Send to Box",
       icon: "📋",
     });
-    if (!choice) return;
-
-    _gpUpdateBoard((board) => {
-      if (!Array.isArray(board.assignments[choice])) board.assignments[choice] = [];
-      const existing = new Set(board.assignments[choice].map((p) => _gpAssignmentIdentity(p)));
-      eligiblePlays.forEach((p) => {
-        const sig = _gpAssignmentIdentity(p);
-        if (
-          existing.has(sig) ||
-          !_gpPlayAllowedOnBoard(p, board)
-        ) {
-          skipped++;
-          return;
-        }
-        board.assignments[choice].push({ ...p });
-        _gpRecordPlacement(board, choice, p, "Transfer · Wristband · Selected bucket");
-        existing.add(sig);
-        added++;
-      });
-    });
+    if (!choice || !isCurrent()) return;
   }
+
+  const plan = _gpPlanIncomingCalls(board, eligiblePlays, choice);
+  const added = plan.count;
+  const skipped = wbPlays.length - added;
+  if (added && !_gpSaveIncomingCalls(plan, "Wristband")) return;
 
   if (typeof requestRenderGamePlan === "function") requestRenderGamePlan();
   else if (typeof renderGamePlan === "function") renderGamePlan();

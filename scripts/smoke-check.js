@@ -1986,7 +1986,11 @@ function checkPlayIdentityHandoffFixtures() {
     !/copyPlayWithSourceIdentity\(play\)/.test(gameplanDnd) ||
     !/copyPlayWithSourceIdentity\(play\)/.test(gameplanSmart) ||
     !/copyPlayWithSourceIdentity\(play, \{ id: Date\.now\(\) \+ Math\.random\(\) \}\)/.test(scriptExport) ||
-    !/copyPlayWithSourceIdentity\(play\)/.test(scriptIntegrations)
+    !/_gpSaveIncomingCalls\(plan, "Script"\)/.test(scriptIntegrations) ||
+    !/_gpSaveIncomingCalls\(plan, "Wristband"\)/.test(gameplanIntegrations) ||
+    !/assignments\.push\(copyPlayWithSourceIdentity\(play\)\)/.test(
+      extractFunctionSource(gameplanIntegrations, "_gpSaveIncomingCalls") || "",
+    )
   ) {
     fail("play identity helper is not used across the main handoff paths");
   }

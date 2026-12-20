@@ -589,13 +589,20 @@ function _gpRenderSig(play, ctx) {
   return sig;
 }
 
+// The starting shift belongs to this assignment, including when the
+// approved personnel wording comes from a fresh Playbook projection.
+function _gpFullCall(play, options) {
+  const prefix = preShiftPrefix(play?.cellPreShift);
+  return (prefix ? escapeHtml(prefix) + " " : "") + getFullCall(play, options);
+}
+
 function _gpRenderCallHtml(play, ctx) {
   if (!play || typeof play !== "object") return escapeHtml(play?.play || "");
   if (ctx && ctx.callHtmlCache && ctx.callHtmlCache.has(play)) {
     return ctx.callHtmlCache.get(play);
   }
   const html = typeof getFullCall === "function"
-    ? getFullCall(play, { showLineCall: false, showEmoji: true })
+    ? _gpFullCall(play, { showLineCall: false, showEmoji: true })
     : escapeHtml(play.play || "");
   if (ctx && ctx.callHtmlCache) ctx.callHtmlCache.set(play, html);
   return html;
@@ -1138,7 +1145,11 @@ function _gpBoxDisplayPlay(play, sourcePlay) {
     ? getEffectivePlayVariant(source, variantId)
     : play;
   const personnelOverride = String(play.gamePlanPersonnelOverride || "").trim();
-  return personnelOverride ? { ...effective, personnel: personnelOverride } : effective;
+  if (!personnelOverride && (!play.cellPreShift || effective === play)) return effective;
+  const display = { ...effective };
+  if (play.cellPreShift) display.cellPreShift = play.cellPreShift;
+  if (personnelOverride) display.personnel = personnelOverride;
+  return display;
 }
 
 function _gpRenderBoxPlay(boxId, play, idx, allowReorder, rawIdx, renderCtx) {

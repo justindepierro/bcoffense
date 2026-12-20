@@ -719,7 +719,7 @@ function _gpSyncLoadedWristbandBox(board, wristbandPlays) {
   if (!board.assignments || typeof board.assignments !== "object") {
     board.assignments = {};
   }
-  const previous = new Set((board.assignments[boxId] || []).map(_gpPlaySignature));
+  const previous = new Set((board.assignments[boxId] || []).map(_gpAssignmentIdentity));
   const seen = new Set();
   board.assignments[boxId] = (Array.isArray(wristbandPlays) ? wristbandPlays : [])
     .filter(
@@ -728,7 +728,7 @@ function _gpSyncLoadedWristbandBox(board, wristbandPlays) {
         _gpPlayAllowedOnBoard(play, board),
     )
     .filter((play) => {
-      const signature = _gpPlaySignature(play);
+      const signature = _gpAssignmentIdentity(play);
       if (!signature || seen.has(signature)) return false;
       seen.add(signature);
       if (!previous.has(signature)) _gpRecordPlacement(board, boxId, play, "Transfer · Loaded wristband");
@@ -836,14 +836,17 @@ function _gpLibraryKey(play) {
   return (source.seasonMediaIsolated ? "gp-season:" : "gp-source:") + id;
 }
 
-// Board duplicate checks distinguish personnel versions of the same source.
+// Board duplicates distinguish approved personnel and selected starting shifts.
 // Keep content signatures separate for saved layouts and legacy controls.
 function _gpAssignmentVariantId(play) {
   return String(play?.personnelVariantId || "base").trim() || "base";
 }
 
 function _gpAssignmentIdentity(play) {
-  return JSON.stringify([_gpLibraryKey(play), _gpAssignmentVariantId(play)]);
+  const parts = [_gpLibraryKey(play), _gpAssignmentVariantId(play)];
+  const shift = callSheetShiftKey(play);
+  if (shift) parts.push(shift);
+  return JSON.stringify(parts);
 }
 
 function _gpNormalizeBoxPlayIndex(value) {
@@ -955,7 +958,7 @@ function _gpFindPlayBySig(sig) {
 function _gpRecordPlacement(board, boxId, play, method, fromBoxId = "") {
   const history = board.placementHistory ||= [];
   const display = _gpBoxDisplayPlay(play);
-  const call = [display.personnel, display.formation, display.play || display.basePlay]
+  const call = [display.personnel, preShiftPrefix(play.cellPreShift), display.formation, display.play || display.basePlay]
     .filter(Boolean).join(" · ") || "Unnamed play";
   history.push({
     at: Date.now(),
@@ -963,6 +966,7 @@ function _gpRecordPlacement(board, boxId, play, method, fromBoxId = "") {
     sourceId: getStablePlaySourceId(play),
     isolated: play.seasonMediaIsolated === true,
     variant: _gpAssignmentVariantId(play),
+    ...(play.cellPreShift ? { cellPreShift: play.cellPreShift } : {}),
     call,
     method,
     from: fromBoxId ? _gpBoxLabel(fromBoxId, board) : "",
@@ -1414,6 +1418,7 @@ function refreshGamePlanFromPlaybook() {
       if (!fresh) return;
       // The variant and flags belong to this assignment, not the master play.
       const preserved = {};
+      if (snap.cellPreShift) preserved.cellPreShift = snap.cellPreShift;
       if (snap._gpFlags) preserved._gpFlags = { ...snap._gpFlags };
       if (String(snap.gamePlanPersonnelOverride || "").trim()) {
         preserved.gamePlanPersonnelOverride = String(snap.gamePlanPersonnelOverride).trim();

@@ -2643,9 +2643,8 @@ function _dashPlanCoverage(board) {
     tile("script", "Practice", fraction(count), (total - count) + " unscheduled in open Script");
   }
   function placed(rows) {
-    const keys = new Set(rows.filter((row) => resolveWorkflowPlay(row)).map(callSheetVariantKey));
-    return fraction(calls.filter(({ source, variant }) =>
-      keys.has(callSheetVariantKey({ ...source, personnelVariantId: variant }))).length);
+    const keys = new Set(rows.filter((row) => resolveWorkflowPlay(row)).map(callSheetPlacementKey));
+    return fraction(calls.filter(({ transfer }) => keys.has(callSheetPlacementKey(transfer))).length);
   }
   if (canAccessTab("callsheet")) {
     try {
@@ -2662,10 +2661,10 @@ function _dashPlanCoverage(board) {
   }
   if (canAccessTab("wristband")) {
     const rows = _gpVisibleWristbandCalls(wristbandCards.map((_, index) => index));
-    tile("wristband", "Wristband", placed(rows), "On current cards");
+    tile("wristband", "Wristband", placed(rows.map((row) => ({ ...row, cellPreShift: row.scriptPreShift }))), "On current cards");
   }
   return `<section class="dash-plan-coverage"><h4>Game-week coverage</h4>
-    <p>${total} matched calls by personnel version · Holding excluded${unmatched.length ? " · " + unmatched.length + " unmatched copies excluded" : ""}</p>
+    <p>${total} matched calls by personnel and Pre-Shift · Holding excluded${unmatched.length ? " · " + unmatched.length + " unmatched copies excluded" : ""}</p>
     <div>${tiles.join("")}</div></section>`;
 }
 
@@ -2697,7 +2696,7 @@ function renderGamePlanSummary(archive = getSelectedGameWeekArchive()) {
     .join("");
 
   const flagCount = (flag) => new Set(entries.filter(({ play }) => _gpHasFlag(play, flag))
-    .map(({ play }) => callSheetVariantKey(play) || _gpAssignmentIdentity(play))).size;
+    .map(({ play }) => callSheetPlacementKey(play) || _gpAssignmentIdentity(play))).size;
   const wbCount = flagCount("wb");
   const jvCount = flagCount("jv");
   const flagsHtml = `
@@ -2913,7 +2912,7 @@ function printFullGamePlan() {
             html += (data.left || [])
               .map(
                 (play) =>
-                  `<span class="gp-cs-play">${typeof getFullCall === "function" ? getFullCall(play) : escapeHtml(play.play || play.name || "?")}</span>`,
+                  `<span class="gp-cs-play">${typeof getFullCall === "function" ? _gpFullCall(play) : escapeHtml(play.play || play.name || "?")}</span>`,
               )
               .join(", ");
             html += `</div>`;
@@ -2923,7 +2922,7 @@ function printFullGamePlan() {
             html += (data.right || [])
               .map(
                 (play) =>
-                  `<span class="gp-cs-play">${typeof getFullCall === "function" ? getFullCall(play) : escapeHtml(play.play || play.name || "?")}</span>`,
+                  `<span class="gp-cs-play">${typeof getFullCall === "function" ? _gpFullCall(play) : escapeHtml(play.play || play.name || "?")}</span>`,
               )
               .join(", ");
             html += `</div>`;

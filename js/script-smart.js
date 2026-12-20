@@ -427,7 +427,7 @@ function smartScriptPeriodCoverage(rows, context) {
   const labels = rows.map(({ original }) => {
     const call = resolveScriptPracticeCall(original);
     if (!call) return "Script copy";
-    const key = _gpPracticeKey(call.source, call.variant, call.play.personnel);
+    const key = _gpPracticeKey(call.source, call.variant, call.play.personnel, original.scriptPreShift);
     const group = groups?.get(key);
     const labels = [];
     if (group) {

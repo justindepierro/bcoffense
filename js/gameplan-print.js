@@ -693,7 +693,7 @@ function _gpRenderPrintPlay(play, board = null) {
   const o = _gpPrintOptions;
   const displayPlay = _gpPrintDisplayPlay(play);
   const callHtml = typeof getFullCall === "function"
-    ? getFullCall(displayPlay, { showLineCall: false, showEmoji: o.showMeta, useSquares: true })
+    ? _gpFullCall(displayPlay, { showLineCall: false, showEmoji: o.showMeta, useSquares: true })
     : escapeHtml(displayPlay.play || "");
   const oneWordRaw = String(displayPlay?.oneWord || "").trim();
   const oneWordHtml = o.showOneWord && oneWordRaw
@@ -788,7 +788,7 @@ function _gpRenderPrintImageAppendix(allBoxes, board) {
       const url = getPlayImageUrl(play);
       if (!url) continue;
       const callHtml = (typeof getFullCall === "function")
-        ? getFullCall(play, { showLineCall: false, showEmoji: true, useSquares: true })
+        ? _gpFullCall(play, { showLineCall: false, showEmoji: true, useSquares: true })
         : escapeHtml(play.play || "");
       items.push(`<figure class="gp-print-img-card">
           <img src="${url}" alt="Play diagram" />

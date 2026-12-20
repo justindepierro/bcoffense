@@ -1,6 +1,6 @@
 # How BCOffense labels a play
 
-Updated for v2252. Use this guide when a call looks assigned somewhere unexpected.
+Updated for v2253. Use this guide when a call looks assigned somewhere unexpected.
 
 ## Pre-Shift
 
@@ -11,6 +11,14 @@ Choose **Pre-Shift** from the Script row’s **Aa** button, the Call Sheet play 
 Each placement stores its choice. Sending a full Script or a single period to Call Sheet keeps the selected shift. Importing categories into a period skips repeats only when the play, personnel and starting shift match. Removing an option from the Playbook leaves it marked **(saved)** on existing calls. A published practice includes the chosen shift, while the alternatives stay with coaches. Number matching, linked passing rows, Script placement counts and index cards distinguish shifted calls. The Playbook, Game Plan and grading still track a single source play. Picker location badges show all approved personnel using the same starting shift. A custom Wristband component order moves the manual tags only. The selected starting shift stays ahead of the call.
 
 To check a change, run [the Pre-Shift browser tests](../../tests/specs/pre-shift.spec.js). They cover adding the original call back after a shift edit, clearing a choice, undo and redo, stale editors, printed cards and CSV exports.
+
+## Transfer calls through Game Plan
+
+Sending a Script or Wristband to Game Plan keeps the selected Pre-Shift and approved personnel together. For example, **HAG → Rex Odell Glitch** and **Rex Odell Glitch** can occupy different numbered cells and be scheduled separately. Both link to the same Playbook play. Changing a Pre-Shift on one copy leaves the others alone.
+
+Automatic routing skips matching calls already drafted, including in hidden boxes. A copy in Holding stays there and only blocks a second copy in Holding. Picking a specific box checks for duplicates in that box so you can intentionally put the call in several situations.
+
+If the opponent, board, source calls or linked Playbook details change while you review a send to Game Plan, reopen the transfer to review the current calls.
 
 ## Check the Call Sheet
 

@@ -312,3 +312,57 @@ test("Period import keeps both personnel versions and skips only repeated versio
     getStablePlaySourceId(row), getScriptPersonnelVariantId(row), getScriptDisplayPlay(row).formation,
   ]))).toEqual([[call.id, "base", "Doubles"], [call.id, "audit-heavy", "Wing Tight"]]);
 });
+
+test("Holding does not block a Script draft and hidden drafted calls still count", async ({ page }) => {
+  await page.evaluate(() => {
+    const board = _gpCreateEmptyBoard();
+    board.assignments[GP_HOLDING_ID] = [plays[0]];
+    board.assignments.Pass = [plays[1]];
+    board.hiddenBoxes = ["Pass"];
+    _gpSaveBoards({ [_gpActiveOpponentKey()]: board });
+  });
+  await openHandoff(page, "Game Plan");
+  const review = dialog(page, "Send Script to Game Plan");
+  await button(review, "Auto-route by rules/type").press("Enter");
+  await expect(review).toContainText("Send 2 plays from the Script");
+  await button(review, "Send").press("Enter");
+  await expect(page.locator("#gameplan.panel.active")).toBeVisible();
+  expect(await destinationRows(page, "gameplan")).toEqual(expectedPair);
+  expect(await page.evaluate(() => _gpEnsureBoard().assignments[GP_HOLDING_ID].length)).toBe(1);
+});
+
+test("Shifted reps survive a Script round trip and an editor change cancels pending placement", async ({ page }) => {
+  await page.evaluate(() => {
+    const shifted = { ...script[1], id: "hag-rep", scriptPreShift: "Hag" };
+    script.push(shifted, { ...shifted, id: "repeat", scriptPreShift: "HAG" });
+    renderScript();
+  });
+  const review = dialog(page, "Send Script to Game Plan");
+  await openHandoff(page, "Game Plan");
+  await button(review, "Auto-route by rules/type").click();
+  await expect(review).toContainText("Send 4 plays from the Script");
+  await page.evaluate(() => { plays[0].type = "Option"; });
+  await button(review, "Send").click();
+  await expect(page.locator(".toast")).toContainText(/changed/i);
+  expect(await destinationRows(page, "gameplan")).toEqual([]);
+
+  await openHandoff(page, "Game Plan");
+  await button(review, "Auto-route by rules/type").click();
+  await button(review, "Send").click();
+  await expect(page.locator("#gameplan.panel.active")).toBeVisible();
+  const result = await page.evaluate(() => {
+    const board = _gpEnsureBoard();
+    return {
+      drafted: board.assignments["Run Option"].map((play) => [play.type, play.cellPreShift || ""]),
+      planned: _gpScriptCandidates(board, { boxId: "Run Option" }).calls.map((call) => call.planned),
+      explicit: _gpPlanIncomingCalls(board, board.assignments["Run Option"], "Pass").count,
+      repeated: _gpPlanIncomingCalls(board, board.assignments["Run Option"], "Run Option").count,
+      history: board.placementHistory.map(({ call }) => call),
+    };
+  });
+  expect(result.drafted).toEqual([["Option", ""], ["Option", ""], ["Option", "Hag"]]);
+  expect(result.planned).toEqual([1, 1, 2]);
+  expect(result.explicit).toBe(3);
+  expect(result.repeated).toBe(0);
+  expect(result.history.filter((label) => label.includes("HAG →"))).toHaveLength(1);
+});

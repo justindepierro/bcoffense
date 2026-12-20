@@ -16,7 +16,7 @@ function _gpCurrentIndexCard(board = _gpEnsureBoard()) {
 function _gpIndexCardSide(card) { return _gpIndexCardSelectedSide === "back" ? card.back : card.front; }
 function _gpIndexCardBuckets(board) { return _gpGetBoardBoxes(board, { includeHolding: false, includeHidden: true }); }
 function _gpIndexCardBucketPlays(board, bucket) { const list = board.assignments?.[bucket.sourceBoxId]; return Array.isArray(list) ? list : []; }
-function _gpIndexCardCall(play) { return typeof getFullCall === "function" ? getFullCall(play, { showLineCall: false, showEmoji: true, useSquares: true }) : escapeHtml(play?.play || ""); }
+function _gpIndexCardCall(play) { return typeof getFullCall === "function" ? _gpFullCall(play, { showLineCall: false, showEmoji: true, useSquares: true }) : escapeHtml(play?.play || ""); }
 
 function _gpIndexCardCardMarkup(card, side, board, options = {}) {
   const buckets = Array.isArray(card?.[side]) ? card[side] : [];

@@ -587,7 +587,7 @@ function readWristbandLinkedSource(source) {
     };
   }
   const board = _gpReadWristbandTransferSource(source);
-  return board && { ...board, matches: gamePlanTransferCallsMatch };
+  return board && { ...board, matches: _gpMatchesWristbandCall };
 }
 
 async function showWristbandNotYetList({ returnFocus } = {}) {
@@ -657,7 +657,7 @@ async function reconcileWristbandWithSource({ returnFocus } = {}) {
     return getWristbandCellIndexesInNumberOrder().flatMap((cellIndex) => {
       const cell = data[cellIndex];
       const style = cellCustomizations[getWristbandCellCustomizationKey(cardIndex, cellIndex)];
-      const call = src.type === "script" ? { ...cell, scriptPreShift: style?.playPreShift } : cell;
+      const call = cell && getWristbandScriptCall(cell, style);
       return cell?.[flag] && !absorbed.has(cellIndex) && !sourcePlays.some((play) => matches(play, call))
         ? [{ cardIndex, cellIndex }]
         : [];
@@ -711,10 +711,10 @@ async function reconcileWristbandWithSource({ returnFocus } = {}) {
     const slots = cardIndexes.flatMap((cardIndex) => _gpWristbandDestinationSlots(cardIndex).map((cellIndex) => ({ cardIndex, cellIndex })));
     slots.slice(0, addable).forEach(({ cardIndex, cellIndex }, index) => {
       const play = newPlays[index];
-      const sourceCall = src.type === "gameplan" ? _gpStripFlags(_gpExternalPlayCopy(play)) : play;
-      const call = copyPlayWithSourceIdentity(sourceCall, { [flag]: true });
-      if (src.type === "script") _placeScriptWristbandCall(wristbandCards[cardIndex].data, cardIndex, cellIndex, call);
-      else wristbandCards[cardIndex].data[cellIndex] = call;
+      const call = src.type === "gameplan"
+        ? _gpWristbandCopy(play)
+        : copyPlayWithSourceIdentity(play, { [flag]: true });
+      _placeScriptWristbandCall(wristbandCards[cardIndex].data, cardIndex, cellIndex, call);
     });
     const time = Date.now();
     cardIndexes.forEach((index) => { wristbandCards[index]._source.ts = time; });

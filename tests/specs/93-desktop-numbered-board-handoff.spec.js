@@ -216,3 +216,92 @@ test("The active three-column card follows printed number order and skips absorb
     { ...expected[0], variant: "base", formation: wide.formation, personnel: wide.personnel, number: 12 },
   ]);
 });
+
+test("Wristband review refuses a changed opponent or card before writing", async ({ page }) => {
+  const review = page.getByRole("dialog", { name: /Send to Game Plan/ });
+  await action(page, "wristband", "Send to Game Plan");
+  await expect(review).toBeVisible();
+  await page.evaluate(() => storageManager.set(STORAGE_KEYS.GAME_WEEK, { opponentName: "Late opponent" }));
+  await review.getByRole("button", { name: "Auto-route by rules and type" }).click();
+  await expect(review).toBeHidden();
+  expect(await page.evaluate(() => _gpLoadBoards()["Late opponent"])).toBeUndefined();
+  await action(page, "wristband", "Send to Game Plan");
+  await review.getByRole("button", { name: "Pick a box" }).click();
+  const picker = page.getByRole("dialog", { name: /Send to Box/ });
+  await expect(picker).toBeVisible();
+  await page.evaluate(() => { cellCustomizations["0-0"].playPreShift = "Hag"; });
+  await picker.getByRole("button", { name: "Pass", exact: true }).click();
+  await expect(picker).toBeHidden();
+  expect(await page.evaluate(() => _gpLoadBoards()["Late opponent"]?.assignments.Pass || [])).toEqual([]);
+  await expect(page.locator("#wristband.panel.active")).toBeVisible();
+});
+
+test("Numbered calls keep base, shifted and approved versions on the board and back to a card", async ({ page }) => {
+  await page.evaluate(() => {
+    const data = wristbandCards[0].data;
+    data[3] = data[6] = data[9] = data[0];
+    cellCustomizations["0-0"].playPreShift = "Hag";
+    cellCustomizations["0-3"] = { personnelVariantId: "handoff-heavy" };
+    cellCustomizations["0-9"] = { personnelVariantId: "handoff-heavy", playPreShift: "HAG" };
+  });
+  await action(page, "wristband", "Send to Game Plan");
+  await page.getByRole("button", { name: "Auto-route by rules and type" }).click();
+  await expect(page.locator("#gameplan.panel.active")).toBeVisible();
+  const result = await page.evaluate(() => {
+    const board = _gpEnsureBoard();
+    const entries = board.assignments.Pass;
+    const auto = _gpCreateEmptyBoard();
+    auto.wristbandAutoBoxId = "Pass";
+    _gpSyncLoadedWristbandBox(auto, buildCallSheetWristbandPlays(getLiveWristbandTransferRecord()));
+    const summary = (list) => list.map((row) => [_gpAssignmentVariantId(row), row.cellPreShift || "", row.wristbandNumber]);
+    return { direct: summary(entries), linked: summary(auto.assignments.Pass),
+      planned: summary(_gpPlanWristbandTransfer(entries, "new").plays) };
+  });
+  const calls = [["handoff-heavy", "Hag", 11], ["handoff-heavy", "", 12], ["base", "", 13]];
+  expect(result.direct).toEqual(calls);
+  expect(result.linked).toEqual(calls);
+  expect(result.planned).toEqual(calls);
+  const coverage = await page.evaluate(async () => {
+    await loadDeferredFeature("gameplan-print", "js/gameplan-print.js");
+    const board = _gpEnsureBoard();
+    const [shifted] = board.assignments.Pass;
+    const reps = _gpScriptCandidates(board).calls.map(({ play }) => createScriptPlayFromGamePlan(play, { board }));
+    script = [reps[0]];
+    callSheetNeedsInit = false;
+    callSheet = { "1st-down": { left: [copyPlayForCallSheet(shifted)], right: [] } };
+    const usage = _gpDrawerBuildUsageMap();
+    updateCSSourceBar();
+    return {
+      shifts: reps.map((row) => row.scriptPreShift || ""),
+      scheduled: _gpScriptCandidates(board).calls.map((call) => call.planned),
+      sheet: _gpDrawerSourcePlays().map((row) => _gpDrawerUseCount(row, usage)),
+      bar: document.getElementById("csSourceBar").textContent,
+      dashboard: _dashPlanCoverage(board),
+      printed: _gpRenderPrintPlay(shifted, board),
+      personnel: renderPersonnelCallSheet(),
+    };
+  });
+  expect(coverage.shifts).toEqual(["Hag", "", ""]);
+  expect(coverage.scheduled).toEqual([1, 0, 0]);
+  expect(coverage.sheet).toEqual([1, 0, 0]);
+  expect(coverage.bar).toContain("1 placed · 2 ready");
+  expect(coverage.dashboard).toMatch(/Call Sheet<\/span><strong>1\/3/);
+  expect(coverage.dashboard).toMatch(/Wristband<\/span><strong>3\/3/);
+  expect(coverage.printed).toContain("HAG →");
+  expect(coverage.personnel).toContain("HAG →");
+  const rows = page.locator('#gameplan .gp-box-play[data-box-id="Pass"] .gp-box-play-call');
+  await expect(rows.first()).toContainText("HAG →");
+  await expect(rows.nth(1)).not.toContainText("HAG");
+  await action(page, "gameplan", "Send to Wristband");
+  const review = page.getByRole("dialog", { name: "Send Game Plan to Wristband" });
+  await review.getByLabel("Destination").selectOption("new");
+  await review.getByRole("button", { name: "Send Plays" }).click();
+  await expect(page.locator("#wristband.panel.active")).toBeVisible();
+  expect(await page.evaluate(() => _gpVisibleWristbandCalls([currentCardIndex])
+    .map((row) => [row.personnelVariantId || "base", row.scriptPreShift || "", row.formation, row.protection])))
+    .toEqual([
+      ["handoff-heavy", "Hag", "Heavy Audit", "Max"],
+      ["handoff-heavy", "", "Heavy Audit", "Max"],
+      ["base", "", "Trips", "Slide"],
+    ]);
+});

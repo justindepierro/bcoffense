@@ -8,7 +8,7 @@ function _gpExplainPlacement(board, boxId, play) {
   const record = sourceId && (board.placementHistory || []).slice().reverse().find((entry) =>
     entry.boxId === boxId && entry.sourceId === sourceId &&
     entry.isolated === (play.seasonMediaIsolated === true) &&
-    entry.variant === _gpAssignmentVariantId(play));
+    entry.variant === _gpAssignmentVariantId(play) && callSheetShiftKey(entry) === callSheetShiftKey(play));
   const current = resolveWorkflowPlay(play);
   const rules = _gpBucketRules(board);
   const rule = rules.find((item) => item.id === boxId);
@@ -506,7 +506,7 @@ function _gpSmartTextHas(play, fields, needles) {
 }
 
 function _gpSmartPlayLabel(play) {
-  return [play?.type, play?.personnel, play?.formation, play?.play || play?.basePlay]
+  return [play?.type, play?.personnel, preShiftPrefix(play?.cellPreShift), play?.formation, play?.play || play?.basePlay]
     .filter(Boolean)
     .join(" • ") || "Unnamed play";
 }

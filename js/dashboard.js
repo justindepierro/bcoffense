@@ -317,10 +317,10 @@ async function dashFillCategoryFromGamePlan(categoryId) {
   overlay.id = "dashFillPickerOverlay";
   const rows = matches
     .map(({ play: p, explicit }, i) => {
-      const isDup = already.some((row) => gamePlanTransferCallsMatch(row, p));
+      const isDup = already.some((row) => callSheetTransferCallsMatch(row, p));
       const call =
         typeof getFullCall === "function"
-          ? getFullCall(getCallSheetEffectivePlay(p))
+          ? _gpFullCall(getCallSheetEffectivePlay(p))
           : escapeHtml(p.play || p.formation || "");
       return `<label class="dash-fill-row" style="display:flex;gap:var(--space-sm);padding:6px 8px;border-bottom:1px solid var(--color-border-light);${isDup ? "opacity:0.5;" : ""}">
         <input type="checkbox" class="dash-fill-check" data-idx="${i}" ${isDup ? "disabled" : "checked"} />

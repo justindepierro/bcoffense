@@ -2121,18 +2121,13 @@ function updateCSSourceBar() {
       .flatMap((bucket) => [bucket?.left, bucket?.right].filter(Array.isArray).flat())
       .filter((play) => play && !play._blank && !play._divider);
     // Stable identities match directly. Legacy rows keep the transfer's call comparison.
-    const identityKey = (play) => {
-      const sourceId = getStablePlaySourceId(play);
-      if (!sourceId) return "";
-      return JSON.stringify([sourceId, _gpAssignmentVariantId(play), play.seasonMediaIsolated === true]);
-    };
     const createIndex = (initialCalls = []) => {
       const calls = [];
       const legacy = [];
       const identities = new Set();
       const add = (play) => {
         calls.push(play);
-        const key = identityKey(play);
+        const key = callSheetTransferKey(play);
         if (key) identities.add(key);
         else legacy.push(play);
       };
@@ -2140,9 +2135,9 @@ function updateCSSourceBar() {
       return {
         add,
         has(play) {
-          const key = identityKey(play);
+          const key = callSheetTransferKey(play);
           if (key && identities.has(key)) return true;
-          return (key ? legacy : calls).some((other) => gamePlanTransferCallsMatch(other, play));
+          return (key ? legacy : calls).some((other) => callSheetTransferCallsMatch(other, play));
         },
       };
     };

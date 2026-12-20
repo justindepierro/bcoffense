@@ -73,6 +73,8 @@ function createScriptPlayFromGamePlan(play, options = {}) {
   const copy = createScriptPlayFromPlaybook(play, {
     personnelVariantId: String(play?.personnelVariantId || "base").trim() || "base",
   });
+  if (play.cellPreShift) copy.scriptPreShift = play.cellPreShift;
+  delete copy.cellPreShift;
   copy._gpSource = getGamePlanScriptSourceContext(play, options);
   return copy;
 }
@@ -562,7 +564,7 @@ async function reviewGamePlanPeriod(options = {}) {
   const scheduled = calls.filter((call) => call.planned).length;
   const choices = calls.map(({ display, boxes, planned }) =>
     `<label><input type="checkbox" ${planned ? "" : "checked"}>
-      <span><strong>${escapeHtml(display.personnel || "")} ${getFullCall(display) || "Unnamed call"}</strong>
+      <span><strong>${escapeHtml(display.personnel || "")} ${_gpFullCall(display) || "Unnamed call"}</strong>
       <small>${escapeHtml(boxes.map((box) => box.label).join(" · "))} · ${planned ? planned + " reps planned" : "Unscheduled"}</small></span></label>`).join("");
   const answer = showConfirm(`<div class="gp-period-options">
     <p>${escapeHtml(opponent === "__unassigned__" ? "Unassigned" : opponent)} → ${escapeHtml(destination)}</p>
@@ -579,7 +581,7 @@ async function reviewGamePlanPeriod(options = {}) {
   if (!selected.length) return showToast("No calls selected. Script unchanged.");
   const periods = getScriptPeriodChoices();
   if (!periods.length) periods.push({ label: "Create Period 1", value: -1 });
-  const names = selected.map(({ display }) => escapeHtml(display.personnel || "") + " " + (getFullCall(display) || "Unnamed call"));
+  const names = selected.map(({ display }) => escapeHtml(display.personnel || "") + " " + (_gpFullCall(display) || "Unnamed call"));
   const target = await showListPicker(
     `<strong>${escapeHtml(destination)} · ${selected.length} to add</strong><p>${names.join(" · ")}</p>Choose a period to append these calls. Existing rows stay in place.`,
     periods.map((period) => ({ ...period, ctaLabel: "Add here" })),
