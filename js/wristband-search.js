@@ -83,9 +83,9 @@ function renderQuickSearchResults(query) {
   const search = query.trim().toLowerCase();
   const matches = [];
   if (search) {
-    const filter = { type: "", search, selectedTempos: [], selectedPersonnel: [] };
+    const filter = { type: "", search, query: parsePlaySearch(search), selectedTempos: [], selectedPersonnel: [] };
     for (const [index, play] of plays.entries()) {
-      const candidate = findWristbandPlayFilterMatch(play, filter, { searchMode: "quickCall" });
+      const candidate = findWristbandPlayFilterMatch(play, filter);
       if (candidate) matches.push({ play, candidate, index });
       if (matches.length === 20) break;
     }

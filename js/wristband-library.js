@@ -142,14 +142,8 @@ function findWristbandPlayFilterMatch(play, filterState, opts = {}) {
     if (filterState.selectedTempos.length > 0 && !filterState.selectedTempos.includes(candidate.tempo)) return false;
     if (filterState.selectedPersonnel.length > 0 && !filterState.selectedPersonnel.includes(candidate.personnel)) return false;
     if (!filterState.search) return true;
-    if (opts.searchMode === "fullCall") return getFullCall(candidate).toLowerCase().includes(filterState.search);
-    if (opts.searchMode === "quickCall" &&
-      [candidate.formation, candidate.protection, candidate.play, candidate.type, candidate.personnel]
-        .filter(Boolean).join(" ").toLowerCase().includes(filterState.search)) return true;
-    return [candidate.play, candidate.formation, candidate.protection, candidate.personnel, candidate.type,
-      candidate.oneWord, candidate.basePlay, candidate.lineCall, candidate.playTag1, candidate.playTag2]
-      .filter(Boolean)
-      .some((value) => String(value).toLowerCase().includes(filterState.search));
+    const query = filterState.query || parsePlaySearch(filterState.search);
+    return matchesPlaySearch(candidate, query, opts.searchMode === "fullCall" ? getFullCall(candidate) : "");
   });
 }
 
@@ -366,10 +360,11 @@ function getWristbandLibraryMatches(filterState = getWristbandFilterState()) {
   );
   const usageMap = getWristbandPlayUsageMap();
 
+  const filters = { ...filterState, query: parsePlaySearch(filterState.search) };
   const filtered = plays
     .map((play, index) => ({ play, index, key: getWbLibraryPlayKey(play) }))
     .filter(({ play, key }) => {
-      if (!matchesWristbandPlayFilters(play, filterState)) return false;
+      if (!matchesWristbandPlayFilters(play, filters)) return false;
       if (wbLibraryQuickFilter === "pinned") return favoriteSet.has(key);
       if (wbLibraryQuickFilter === "recent") return recentOrder.has(key);
       if (wbLibraryQuickFilter === "not-on-card") {

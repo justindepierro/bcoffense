@@ -125,7 +125,7 @@ function populateCallSheetPickerFilters() {
     tempo: new Set(),
     type: new Set(),
   };
-  const source = getCallSheetPickerSource() === "wristband" ? callSheetSettings.loadedWristbandPlays || [] : plays;
+  const source = getCallSheetPickerSource() === "wristband" ? callSheetSettings.loadedWristbandPlays || [] : plays.flatMap(playLibraryVariants);
   const fields = Object.entries(sets);
   for (const play of source) {
     for (const [key, values] of fields) {
@@ -294,19 +294,6 @@ function populateCallSheetPlayList() {
   const notOnSheetOnly = document.getElementById("csPickerNotOnSheetFilter")?.checked || false;
   const refreshContext = _csPickerBuildRefreshContext({ gamePlanOnly, jvOnly });
 
-  // Update chip count badges
-  const gpCountEl = document.getElementById("csPickerGamePlanCount");
-  if (gpCountEl) {
-    const membership = refreshContext.gamePlanMembership || (typeof getGamePlanBoardMembership === "function" ? getGamePlanBoardMembership() : null);
-    const n = membership ? plays.filter(membership).length : 0;
-    gpCountEl.textContent = n > 0 ? ` (${n})` : "";
-  }
-  const jvCountEl = document.getElementById("csPickerJvCount");
-  if (jvCountEl) {
-    const n = plays.filter(refreshContext.isJv).length;
-    jvCountEl.textContent = n > 0 ? ` (${n})` : "";
-  }
-
   const search = document.getElementById("callSheetPlaySearch").value.toLowerCase().trim();
   const clearBtn = document.getElementById("clearCsPickerSearch");
   if (clearBtn) clearBtn.classList.toggle("hidden", !search);
@@ -322,7 +309,7 @@ function populateCallSheetPlayList() {
   let sourceList;
   if (source === "wristband") {
     sourceList = (callSheetSettings.loadedWristbandPlays || []).map((play, index) => ({
-      ...play,
+      ...withCurrentPlayPreferences(play),
       _sourceIdx: index,
     }));
   } else {
@@ -333,6 +320,19 @@ function populateCallSheetPlayList() {
       return copy;
     });
   }
+  // Update chip count badges
+  const gpCountEl = document.getElementById("csPickerGamePlanCount");
+  if (gpCountEl) {
+    const membership = refreshContext.gamePlanMembership || (typeof getGamePlanBoardMembership === "function" ? getGamePlanBoardMembership() : null);
+    const n = membership ? sourceList.filter(membership).length : 0;
+    gpCountEl.textContent = n > 0 ? ` (${n})` : "";
+  }
+  const jvCountEl = document.getElementById("csPickerJvCount");
+  if (jvCountEl) {
+    const n = sourceList.filter(refreshContext.isJv).length;
+    jvCountEl.textContent = n > 0 ? ` (${n})` : "";
+  }
+
   const unloadedWristband = source === "wristband" && sourceList.length === 0;
 
   const onSheet = (play) => refreshContext.locationsByKey.has(_csPickerLocationKey(play));
@@ -342,53 +342,34 @@ function populateCallSheetPlayList() {
     notOnSheetCountEl.textContent = n > 0 ? ` (${n})` : "";
   }
 
-  let filtered = sourceList;
+  const query = search ? parsePlaySearch(search) : null;
+  const filters = Object.entries({
+    personnel: personnelFilter, formation: formationFilter, type: playTypeFilter,
+    back: backFilter, tempo: tempoFilter,
+  }).filter(([, value]) => value);
+  const matches = (play) => {
+    if (!filters.every(([field, value]) => String(play[field] ?? "").trim() === value)) return false;
+    if (!query) return true;
+    const number = play.wristbandNumber == null ? "" : "#" + play.wristbandNumber;
+    return matchesPlaySearch(play, query, [number, play.cellPreShift].join(" "));
+  };
 
-  if (search) {
-    const searchTerms = search.split(/\s+/).filter(Boolean);
-    filtered = filtered.filter((play) => {
-      const blob = [
-        play.wristbandNumber == null ? "" : `#${play.wristbandNumber}`,
-        play.cellPreShift,
-        play.type,
-        play.personnel,
-        play.formation,
-        play.formTag1,
-        play.formTag2,
-        play.under,
-        play.back,
-        play.shift,
-        play.motion,
-        play.protection,
-        play.lineCall,
-        play.play,
-        play.playTag1,
-        play.playTag2,
-        play.basePlay,
-        play.oneWord,
-        play.tempo,
-        play.keyPlayer1,
-        play.keyPlayer2,
-        play.keyPlayer3,
-        play.constraint1,
-        play.constraint2,
-        play.constraint3,
-        play.deadVs,
-        play.notes,
-        play.preferredSituation,
-        play.preferredFieldPosition,
-      ]
-        .filter(Boolean)
-        .join(" ")
-        .toLowerCase();
-
-      return searchTerms.every((term) => blob.includes(term));
-    });
-  }
-
-  const exactFilters = { personnel: personnelFilter, formation: formationFilter, type: playTypeFilter, back: backFilter, tempo: tempoFilter };
-  for (const [field, value] of Object.entries(exactFilters)) {
-    if (value) filtered = filtered.filter((play) => String(play[field] ?? "").trim() === value);
+  // A numbered row already represents a specific call. Playbook results
+  // instead choose the first matching package and retain one row per source.
+  let filtered = [];
+  for (const row of sourceList) {
+    if (matches(row)) {
+      filtered.push(row);
+    } else if (source !== "wristband") {
+      for (const candidate of playLibraryVariants(plays[row._sourceIdx])) {
+        if (!candidate.personnelVariantId || candidate.personnelVariantId === "base") continue;
+        const wristbandNumber = refreshContext.wristbandNumbers.get(callSheetVariantKey(candidate));
+        const alternate = { ...candidate, wristbandNumber, _sourceIdx: row._sourceIdx };
+        if (!matches(alternate)) continue;
+        filtered.push(alternate);
+        break;
+      }
+    }
   }
 
   if (gamePlanOnly && refreshContext.gamePlanMembership) {

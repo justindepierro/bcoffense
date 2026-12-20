@@ -222,11 +222,11 @@ test("Script advanced keyboard filters produce exact counts and restore a saved 
   const checks = [
     ["Play Type", "scriptTypeFilters", "Run", [/Zulu/, /Alpha/, /Delta/, /Echo/]],
     ["Personnel", "scriptPersonnelFilters", "22", [/Heavy Alpha/, /Delta/]],
-    ["Situation", "scriptSituationFilters", "Red zone", [/Beta/, /Alpha/, /Delta/]],
+    ["Situation", "scriptSituationFilters", "Red Zone", [/Beta/, /Alpha/, /Delta/]],
     ["Down", "scriptDownFilters", "3rd", [/Beta/, /Alpha/, /Echo/]],
     ["Distance", "scriptDistanceFilters", "Short", [/Zulu/, /Alpha/, /Delta/]],
     ["Hash", "scriptHashFilters", "Right", [/Beta/, /Alpha/, /Echo/]],
-    ["Field Position", "scriptFieldPosFilters", "High red zone", [/Beta/, /Alpha/]],
+    ["Field Position", "scriptFieldPosFilters", "Hi-RZ", [/Beta/, /Alpha/]],
   ];
   for (const [name, id, option, expected] of checks) {
     const group = library.getByRole("button", { name: new RegExp(`^Toggle ${name} filters$`, "i") });

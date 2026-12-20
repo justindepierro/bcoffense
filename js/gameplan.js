@@ -1100,13 +1100,14 @@ function _gpLibraryView(board, onBoard, draftedPlays) {
   if (!Array.isArray(plays)) return { visible: [], libraryOnly: 0 };
   const scenario = _gpFilters.spotlight?.kind === "scenario" ? _gpFilters.spotlight : null;
   const search = (_gpFilters.search || "").trim().toLowerCase();
+  const query = search ? parsePlaySearch(search) : null;
   const matches = plays.filter(
     (play) =>
       _gpPlayAllowedOnBoard(play, board) &&
       _gpPlayMatchesCurrentFilters(play, board, {
         includeHideAssigned: !scenario,
         onBoard,
-        search,
+        query,
       }),
   );
   if (!scenario) return { visible: matches };
@@ -1165,10 +1166,7 @@ function _gpPersonnelChoicesForPlay(play) {
 }
 
 function _gpPersonnelFilterMatches(play, filterValue) {
-  const selected = _gpFilterValueList(filterValue);
-  if (!selected.length) return true;
-  const choices = _gpPersonnelChoicesForPlay(play);
-  return selected.some((target) => choices.some((personnel) => _gpFilterValueMatches(personnel, target)));
+  return _gpFilterMatchesAny(play.personnel, filterValue);
 }
 
 function _gpFilterAnyFieldMatches(play, fields, target) {
@@ -1211,12 +1209,18 @@ function _gpHasActivePlayFilters(options = {}) {
 function _gpPlayMatchesCurrentFilters(p, board, options = {}) {
   if (_gpFilters.spotlight && !_gpPlayMatchesSpotlight(p)) return false;
   const includeHideAssigned = options.includeHideAssigned !== false;
-  const search = options.search !== undefined
-    ? options.search
-    : (_gpFilters.search || "").trim().toLowerCase();
-  const gw = typeof getGameWeek === "function" ? getGameWeek() : null;
-  const opponent = gw && gw.opponentName ? gw.opponentName : null;
+  if (_gpFilters.onlyOpponentTagged) {
+    const opponent = typeof getGameWeek === "function" ? getGameWeek()?.opponentName : null;
+    if (!opponent) return false;
+    if (typeof isPlayTaggedForOpponent === "function" && !isPlayTaggedForOpponent(p, opponent)) return false;
+  }
+  if (includeHideAssigned && _gpFilters.hideAssigned && (options.onBoard || getGamePlanBoardMembership(board))(p)) return false;
+  const query = options.query === undefined && _gpFilters.search
+    ? parsePlaySearch(_gpFilters.search) : options.query;
+  return playLibraryVariants(p).some((candidate) => _gpPlayVariantMatchesFilters(candidate, query));
+}
 
+function _gpPlayVariantMatchesFilters(p, query) {
   const canonicalType = _gpCanonicalFilterType(p.type);
   const canonicalTypeFilters = _gpFilterValueList(_gpFilters.type).map(_gpCanonicalFilterType);
   if (!_gpFilterMatchesAny(canonicalType, canonicalTypeFilters)) return false;
@@ -1237,34 +1241,7 @@ function _gpPlayMatchesCurrentFilters(p, board, options = {}) {
   if (_gpFilters.goodVsMan && !p.goodVsMan) return false;
   if (_gpFilters.goodVsBear && !p.goodVsBear) return false;
   if (_gpFilters.goodVsOkie && !p.goodVsOkie) return false;
-  if (_gpFilters.onlyOpponentTagged) {
-    if (!opponent) return false;
-    if (typeof isPlayTaggedForOpponent === "function" && !isPlayTaggedForOpponent(p, opponent)) return false;
-  }
-  if (includeHideAssigned && _gpFilters.hideAssigned && (options.onBoard || getGamePlanBoardMembership(board))(p)) return false;
-  if (search) {
-    const runtimeIndex =
-      typeof getPlaybookRuntimeIndex === "function" ? getPlaybookRuntimeIndex() : null;
-    const meta = runtimeIndex && runtimeIndex.byPlay ? runtimeIndex.byPlay.get(p) : null;
-    const hay = [meta ? meta.searchText : "", ..._gpPersonnelChoicesForPlay(p),
-      ...PLAY_GROUP_FIELDS.flatMap(({ key }) => playClassificationValues(p, key)),
-      ...(meta ? [] : [
-      p.type, p.personnel, p.formation, p.formTag1, p.formTag2,
-      p.under, p.back, p.shift, p.motion, p.protection, p.lineCall,
-      p.play, p.playTag1, p.playTag2, p.basePlay, p.oneWord, p.notes,
-      p.tempo, p.preferredDown, p.preferredDistance, p.preferredSituation,
-      p.preferredFieldPosition, p.preferredHash,
-      p.practiceFront, p.practiceDefense, p.practiceCoverage,
-      p.practiceBlitz, p.practiceStunt,
-      p.keyPlayer1, p.keyPlayer2, p.keyPlayer3,
-      p.keyPlayerName1, p.keyPlayerName2, p.keyPlayerName3,
-      p.constraint1, p.constraint2, p.constraint3,
-      p.hitChart1, p.hitChart2, p.hitChart3,
-      p.deadVs, p.opponent,
-    ])].filter(Boolean).join(" ").toLowerCase();
-    if (!hay.includes(search)) return false;
-  }
-  return true;
+  return !query || matchesPlaySearch(p, query);
 }
 
 function _gpShouldFilterBoxes() {

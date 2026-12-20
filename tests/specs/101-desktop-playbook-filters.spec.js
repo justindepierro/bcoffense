@@ -295,3 +295,89 @@ test("Short desktop lets the last advanced filter clear without leaving a stale 
   await page.keyboard.press("Escape");
   await expect(launcher(page)).toBeFocused();
 });
+
+test("Cross-library search uses editor downs and a single approved package per result", async ({ page }) => {
+  const results = await page.evaluate(() => {
+    plays = [
+      { ...plays[0], preferredDown: "2nd / 3rd", preferredDistance: "Short" },
+      { ...plays[1], preferredDown: "1", preferredDistance: "Short", notes: "3rd Down" },
+    ];
+    invalidateFilterCache();
+    populateFilters();
+    populateCallSheetPickerFilters();
+    const ids = (list) => list.map((p) => p.id).sort();
+    function searchAll(search) {
+      for (const id of ["searchPlay", "scriptSearchPlay", "callSheetPlaySearch"]) {
+        document.getElementById(id).value = search;
+      }
+      filterPlays();
+      _gpFilters.search = search;
+      renderAvailablePlays();
+      populateCallSheetPlayList();
+      _gpDrawerState.search = search;
+      return [
+        ids(filteredPlays), ids(_gpFilteredLibrary(_gpEnsureBoard())),
+        ids(currentFilteredPlayEntries.map((entry) => entry.play)),
+        ids(getWristbandLibraryMatches({ search, selectedPersonnel: [], selectedTempos: [] }).map((entry) => entry.play)),
+        ids(_csPickerFiltered), ids(_gpDrawerFilterAndSort(plays, new Map())),
+      ];
+    }
+    const down = ["3rd down", "2nd", "third & short", "3rd and long"].map(searchAll);
+    searchAll("Counter");
+    const defaultPackage = currentFilteredPlayEntries.find((entry) => entry.playIdx === 0)?.personnelVariantId;
+    const alternate = searchAll("JUMBO Trips");
+    const scriptPackage = currentFilteredPlayEntries[0]?.personnelVariantId;
+    const pickerPackage = _csPickerFiltered[0]?.personnelVariantId;
+    searchAll("");
+    _gpFilters.personnel = ["JUMBO"];
+    _gpFilters.formation = "Ace";
+    const mixed = ids(_gpFilteredLibrary(_gpEnsureBoard()));
+    scriptSelectedPersonnel = ["JUMBO"];
+    renderAvailablePlays();
+    const scriptIds = ids(currentFilteredPlayEntries.map((entry) => entry.play));
+    openCallSheetPlayPicker("2nd-medium", "left");
+    document.getElementById("callSheetPickerPersonnel").value = "JUMBO";
+    populateCallSheetPlayList();
+    const pickerIds = ids(_csPickerFiltered);
+    csPickerAddPlay(0);
+    return { down, defaultPackage, alternate, scriptPackage, pickerPackage, mixed, scriptIds, pickerIds,
+      added: callSheet["2nd-medium"].left.at(-1)?.personnelVariantId, original: plays[0].formation };
+  });
+  const hit = [variant.id];
+  expect(results).toEqual({
+    down: [Array(6).fill(hit), Array(6).fill(hit), Array(6).fill(hit), Array(6).fill([])],
+    defaultPackage: "base", alternate: [...Array(5).fill(hit), []],
+    scriptPackage: "filters-heavy", pickerPackage: "filters-heavy", mixed: [],
+    scriptIds: hit, pickerIds: hit, added: "filters-heavy", original: "Ace",
+  });
+});
+
+test("Call Sheet counts linked numbers and keeps their shifts and personnel separate", async ({ page }) => {
+  const result = await page.evaluate(() => {
+    const original = plays[0];
+    callSheetSettings.loadedWristbandPlays = ["", "Hag", "Zip"].map((cellPreShift, index) =>
+      copyPlayForCallSheet(original, { cellPreShift, wristbandNumber: index + 1, preferredDown: "1" }));
+    original.preferredDown = "3";
+    invalidateFilterCache();
+    document.querySelector('input[name="callSheetSource"][value="wristband"]').checked = true;
+    populateCallSheetPickerFilters();
+    const search = (value) => {
+      document.getElementById("callSheetPlaySearch").value = value;
+      populateCallSheetPlayList();
+      return _csPickerFiltered.map((play) => play.wristbandNumber);
+    };
+    return {
+      numbers: search("3rd down"),
+      gamePlan: document.getElementById("csPickerGamePlanCount").textContent.trim(),
+      jv: document.getElementById("csPickerJvCount").textContent.trim(),
+      shifted: search("Hag #2"),
+      count: document.getElementById("csPickerMatchCount").textContent,
+      absent: search("JUMBO"),
+      saved: callSheetSettings.loadedWristbandPlays.map((play) => play.preferredDown),
+    };
+  });
+  expect(result).toEqual({
+    numbers: [1, 2, 3], gamePlan: "(3)", jv: "(3)", shifted: [2],
+    count: "1 of 3 plays", absent: [], saved: ["1", "1", "1"],
+  });
+});

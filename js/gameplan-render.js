@@ -17,7 +17,7 @@ function _gpUniqueFilterValues(fields) {
   const sourceFields = Array.isArray(fields) ? fields : [fields];
   const values = new Map();
   if (typeof plays === "undefined" || !Array.isArray(plays)) return [];
-  plays.forEach((play) => {
+  plays.flatMap(playLibraryVariants).forEach((play) => {
     sourceFields.forEach((field) => {
       const options = /^constraint[123]$/.test(field)
         ? [playConceptLabel(play?.[field])]

@@ -286,6 +286,7 @@ function filterPlays(options = {}) {
   ).filter(([, value]) => value);
   const search =
     document.getElementById("searchPlay")?.value?.trim().toLowerCase() || "";
+  const query = search ? parsePlaySearch(search) : null;
   const tagSearch = search.startsWith("#") && !_isPlayerPlaybookViewer()
     ? search.slice(1).split(/\s+#/).map((part) =>
       playGroupName(part).replace(/([23])\s*[×x]\s*([12])/g, "$1x$2")) : null;
@@ -397,22 +398,14 @@ function filterPlays(options = {}) {
     const matchesVariantFilters = filterVariants.some((candidate) => {
       if (activeTypes.size > 0 && !activeTypes.has(candidate.type)) return false;
       if (activePersonnel.size > 0 && !activePersonnel.has(candidate.personnel)) return false;
-      if (formation && candidate.formation !== formation) return false;
+      if (formation && String(candidate.formation ?? "").trim() !== formation) return false;
       if (basePlay && playConceptKey(candidate.basePlay) !== playConceptKey(basePlay)) return false;
-      if (back && candidate.back !== back) return false;
-      if (motion && candidate.motion !== motion) return false;
-      if (protection && candidate.protection !== protection) return false;
-      if (tempo && candidate.tempo !== tempo) return false;
+      if (back && String(candidate.back ?? "").trim() !== back) return false;
+      if (motion && String(candidate.motion ?? "").trim() !== motion) return false;
+      if (protection && String(candidate.protection ?? "").trim() !== protection) return false;
+      if (tempo && String(candidate.tempo ?? "").trim() !== tempo) return false;
       if (preferences.some(([key, value]) => !playPreferenceMatches(candidate, key, [value]))) return false;
-      if (search && !tagSearch) {
-        const candidateSearchText = PLAYBOOK_RUNTIME_SEARCH_FIELDS
-          .map((field) => candidate[field])
-          .filter(Boolean)
-          .join(" ")
-          .toLowerCase();
-        if (!candidateSearchText.includes(search)) return false;
-      }
-      return true;
+      return !query || tagSearch || matchesPlaySearch(candidate, query);
     });
     if (!matchesVariantFilters) return false;
     if (

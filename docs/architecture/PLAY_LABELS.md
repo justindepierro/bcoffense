@@ -1,6 +1,12 @@
 # How BCOffense labels a play
 
-Updated for v2254. Use this guide when a call looks assigned somewhere unexpected.
+Updated for v2255. Use this guide when a call looks assigned somewhere unexpected.
+
+## Search for a call
+
+Search for `3rd down` to find plays marked for third down in the Play Editor. A play marked `2nd / 3rd` appears for either down. Typing `third & short` also requires Short. A mention in a note or bucket name cannot supply a missing down. Bare numbers remain available for text searches.
+
+Playbook, Game Plan, Script, Wristband and the Call Sheet Playbook picker count each source play once. Personnel and formation must match on the same approved version. Script favors the primary call on a tie. The Call Sheet picker adds the version it shows. When you switch to a linked Wristband, each numbered call counts separately and keeps its own personnel and Pre-Shift.
 
 ## Pre-Shift
 

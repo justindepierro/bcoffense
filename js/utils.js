@@ -1280,9 +1280,10 @@ function buildCheckboxFilterGroup(
     .map((value) => {
       const checked = selected.has(value);
       const escaped = escapeHtml(value);
+      const label = filterType === "down" ? escapeHtml(formatDownOrdinal(value)) : escaped;
       return `
         <label data-filter-type="${filterType}" data-filter-value="${escaped}"${checked ? ' class="checked"' : ""}>
-          <input type="checkbox" value="${escaped}" data-onchange="${changeFnName}" data-pass="event"${checked ? " checked" : ""}> ${escaped}
+          <input type="checkbox" value="${escaped}" data-onchange="${changeFnName}" data-pass="event"${checked ? " checked" : ""}> ${label}
         </label>
       `;
     })
@@ -2293,6 +2294,49 @@ const PLAYBOOK_RUNTIME_SEARCH_FIELDS = [
   "notes",
 ];
 
+// A bare number can be a package, coverage or wristband number. Only
+// explicit downs constrain the editor preferences, independent of free text.
+function parsePlaySearch(search) {
+  const downs = [];
+  const distances = [];
+  const text = String(search || "").toLowerCase().replace(
+    /\b(1st|2nd|3rd|4th|first|second|third|fourth)\b(\s+down\b)?(?:\s*(?:&|and\b|-)?\s*(short|medium|long)\b)?/g,
+    (match, down, label, distance) => {
+      if (!label && !distance && !/^\d/.test(down)) return match;
+      downs.push(down);
+      if (distance) distances.push(distance);
+      return " ";
+    },
+  ).trim();
+  const terms = text.split(/\s+/).filter((term) =>
+    term && (downs.length < 2 || !["/", "&", "and", "or", ","].includes(term)));
+  return { downs, distances, terms };
+}
+
+function matchesPlaySearchPreferences(play, query) {
+  return (!query.downs.length || playPreferenceMatches(play, "preferredDown", query.downs)) &&
+    (!query.distances.length || playPreferenceMatches(play, "preferredDistance", query.distances));
+}
+
+// Search one effective call at a time. Combining text from different
+// personnel versions would allow a package to match the wrong formation.
+function matchesPlaySearch(play, query, extra = "") {
+  if (!matchesPlaySearchPreferences(play, query)) return false;
+  if (!query.terms.length) return true;
+  const fields = PLAYBOOK_RUNTIME_SEARCH_FIELDS.map((key) => play[key]);
+  fields.push(extra, canonicalPlayType(play.type));
+  if (typeof playClassificationValues === "function") {
+    for (const { key } of PLAY_GROUP_FIELDS) fields.push(...playClassificationValues(play, key));
+    fields.push(...playClassificationValues(play, "basePlay"));
+  }
+  const text = fields.filter(Boolean).join(" ").toLowerCase();
+  return query.terms.every((term) => text.includes(term));
+}
+
+function playLibraryVariants(play) {
+  return getPlaybookRuntimeIndex().byPlay.get(play)?.filterVariants || getPlayFilterVariants(play);
+}
+
 function invalidatePlaybookRuntimeIndex() {
   _playbookRuntimeIndex = null;
   _playbookRuntimeIndexSource = null;
@@ -2317,14 +2361,7 @@ function getPlaybookRuntimeIndex() {
     const gpCompareKey = getPlayCompareKey(play, "gameplan");
     const tagCompareKey = getPlayCompareKey(play, "tag");
     const filterVariants = getPlayFilterVariants(play);
-    const searchText = filterVariants
-      .map((candidate) => PLAYBOOK_RUNTIME_SEARCH_FIELDS
-        .map((field) => candidate[field])
-        .filter(Boolean)
-        .join(" "))
-      .join(" ")
-      .toLowerCase();
-    const entry = { play, index, gpSig, tagSig, gpCompareKey, tagCompareKey, searchText, filterVariants };
+    const entry = { play, index, gpSig, tagSig, gpCompareKey, tagCompareKey, filterVariants };
     byPlay.set(play, entry);
     if (play.id) byId.set(String(play.id), entry);
     if (gpSig) byGamePlanSig.set(gpSig, byGamePlanSig.has(gpSig) ? null : entry);

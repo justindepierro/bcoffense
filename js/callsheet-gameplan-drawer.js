@@ -115,21 +115,10 @@ function _gpDrawerFilterAndSort(source, usageMap) {
   // Search across the same fields the picker uses
   const q = (_gpDrawerState.search || "").toLowerCase().trim();
   if (q) {
-    const terms = q.split(/\s+/).filter(Boolean);
-    out = out.filter((play) => {
-      const blob = [
-        play.type, play.personnel, play.formation, play.formTag1, play.formTag2,
-        play.cellPreShift, play.under, play.back, play.shift, play.motion, play.protection,
-        play.lineCall, play.play, play.playTag1, play.playTag2, play.basePlay,
-        play.oneWord, play.tempo, play.keyPlayerName1, play.keyPlayerName2,
-        play.keyPlayerName3, play.constraint1, play.constraint2, play.constraint3,
-        play.deadVs, play.notes, play.preferredSituation, play.preferredFieldPosition,
-      ]
-        .filter(Boolean)
-        .join(" ")
-        .toLowerCase();
-      return terms.every((t) => blob.includes(t));
-    });
+    const query = parsePlaySearch(q);
+    out = out.filter((play) => matchesPlaySearch(
+      withCurrentPlayPreferences(getCallSheetEffectivePlay(play)), query, play.cellPreShift,
+    ));
   }
 
   // Sort

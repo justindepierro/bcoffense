@@ -156,9 +156,9 @@ test("Game Plan tests each rendered advanced filter against exact calls from leg
   const personnel = filters.locator("#gpMultiFilter-personnel");
   await personnel.press("Enter");
   await filters.getByRole("checkbox", { name: "22", exact: true }).check({ timeout: 8000 });
-  await show(alpha);
+  await show([], "22 is approved only in Wing, not Trips");
   await filters.getByRole("checkbox", { name: "12", exact: true }).check();
-  await show([all[0], all[1]]);
+  await show([all[1]]);
   await page.keyboard.press("Escape");
 
   await filters.getByRole("checkbox", { name: "Only tagged for Audit Bears" }).check();

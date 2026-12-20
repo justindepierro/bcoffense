@@ -327,7 +327,7 @@ function buildScriptSearchHaystack(play) {
     base: normalizeScriptSearchText(play.basePlay),
     formation: normalizeScriptSearchText(play.formation),
     personnel: normalizeScriptSearchText(play.personnel),
-    type: normalizeScriptSearchText(play.type),
+    type: normalizeScriptSearchText([play.type, canonicalPlayType(play.type)].join(" ")),
     tags: normalizeScriptSearchText([play.playTag1, play.playTag2, play.oneWord].filter(Boolean).join(" ")),
     detail: normalizeScriptSearchText([play.protection, play.motion, play.shift, play.back].filter(Boolean).join(" ")),
   };
@@ -381,8 +381,9 @@ function parseScriptSearchQuery(search) {
       return field ? " " : match;
     },
   );
-  const phrase = normalizeScriptSearchText(remainder);
-  return { phrase, tokens: phrase.split(/\s+/).filter(Boolean), qualifiers };
+  const preferences = parsePlaySearch(remainder);
+  const phrase = normalizeScriptSearchText(preferences.terms.join(" "));
+  return { preferences, phrase, tokens: phrase.split(/\s+/).filter(Boolean), qualifiers };
 }
 
 function scriptSearchEditDistance(left, right, maxDistance) {
@@ -435,6 +436,7 @@ function scoreScriptSearchField(value, tokens, queryTokens) {
 }
 
 function scoreScriptPlaySearchQuery(play, query) {
+  if (!matchesPlaySearchPreferences(play, query.preferences)) return null;
   if (!query.phrase && !query.qualifiers.length) return 0;
   const haystack = buildScriptSearchHaystack(play);
   let score = 0;
@@ -544,10 +546,8 @@ function renderAvailablePlays() {
   const matchesFilter = (value, selectedArr) => {
     if (selectedArr.length === 0) return true;
     if (!value) return false;
-    const normalized =
-      value.trim().charAt(0).toUpperCase() +
-      value.trim().slice(1).toLowerCase();
-    return selectedArr.includes(normalized);
+    const normalized = String(value).trim().toLowerCase();
+    return selectedArr.some((choice) => String(choice).trim().toLowerCase() === normalized);
   };
 
   const filteredEntries = [];
@@ -565,19 +565,14 @@ function renderAvailablePlays() {
       (!scriptSelectedHash.length || playPreferenceMatches(candidate, "preferredHash", scriptSelectedHash)) &&
       (!scriptSelectedFieldPos.length || playPreferenceMatches(candidate, "preferredFieldPosition", scriptSelectedFieldPos)) &&
       matchesFilter(candidate.personnel, scriptSelectedPersonnel) &&
-      (!formation || candidate.formation === formation) &&
+      (!formation || String(candidate.formation ?? "").trim() === formation) &&
       (!basePlay || playConceptKey(candidate.basePlay) === playConceptKey(basePlay)) &&
       score !== null,
     );
     if (!matches.length) continue;
-    const bestMatch = [...matches].sort((left, right) => {
-      const leftIsVariant = String(left.candidate?.personnelVariantId || "base") !== "base";
-      const rightIsVariant = String(right.candidate?.personnelVariantId || "base") !== "base";
-      // Prefer the approved variant that made the row match. That makes the
-      // displayed result and every following add action agree.
-      return rightIsVariant - leftIsVariant || (Number(right.score) || 0) - (Number(left.score) || 0);
-    })[0];
-    const searchScore = Math.max(...matches.map(({ score }) => Number(score) || 0));
+    // Candidates are primary first. Switch only for a better match.
+    const searchScore = Math.max(...matches.map(({ score }) => score));
+    const bestMatch = matches.find(({ score }) => score === searchScore);
     if (onBoard && !onBoard(play)) continue;
     if (isJv && !isJv(play)) continue;
     filteredEntries.push({
