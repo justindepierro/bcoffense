@@ -272,3 +272,36 @@ test("saved period templates restore color, minutes, notes, settings, and the or
   await expect(header(page, legacy).getByRole("spinbutton", { name: `Minutes for ${legacy}` })).toHaveValue("5");
   await assertNoHorizontalOverflow(page);
 });
+
+test("Template previews preserve legacy records, source links and nested practice edits", async ({ page }) => {
+  const result = await page.evaluate(() => {
+    const source = { id: "legacy-play", type: "Option", formation: "Wing", play: "Power", preferredDown: "2, 3" };
+    plays = [source];
+    invalidatePlaybookRuntimeIndex();
+    const row = { ...source, type: "Pass", preferredDown: "1", reps: "3", playerAssignments: { qb: "original" } };
+    script = [{ isSeparator: true, id: "p1", label: "Team" }, row];
+    const legacy = { old: { name: "Old install", plays: safeDeepClone(script), extra: "keep" } };
+    storageManager.set(STORAGE_KEYS.SCRIPT_TEMPLATES, legacy);
+    const [day] = getScriptTemplates();
+    const dayPreview = scriptTemplateSummary(day.rows);
+    const period = { name: "Team", plays: [cloneScriptPeriodPlay(getPeriodPlays(0)[0], null)] };
+    periodTemplates = [period];
+    storageManager.set(STORAGE_KEYS.PERIOD_TEMPLATES, periodTemplates);
+    const lines = getTemplatePreviewLines(period);
+    doInsertTemplate(0);
+    script.at(-1).playerAssignments.qb = "changed";
+    const originalSet = storageManager.set;
+    storageManager.set = () => false;
+    let failed;
+    try { failed = commitPeriodTemplates([...periodTemplates, { name: "Failed" }]); }
+    finally { storageManager.set = originalSet; }
+    return {
+      dayPreview, lines, failed, source: script.at(-1).playbookId, draftType: getScriptPlanningPlay(script.at(-1)).type,
+      count: periodTemplates.length, quarterback: period.plays[0].playerAssignments.qb,
+      untouched: JSON.stringify(legacy) === JSON.stringify(storageManager.get(STORAGE_KEYS.SCRIPT_TEMPLATES)),
+    };
+  });
+  expect(result).toMatchObject({ dayPreview: "3 planned reps · 1R/0P by call", failed: false,
+    count: 1, source: "legacy-play", draftType: "Option", quarterback: "original", untouched: true });
+  expect(result.lines[0]).toContain("Option · 2nd / 3rd · 3 reps");
+});

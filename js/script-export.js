@@ -507,9 +507,10 @@ function getScriptPrintColumns(opts = {}) {
   return columns;
 }
 
-function buildScriptPlayRow(play, displayNum, opts = {}) {
+function buildScriptPlayRow(row, displayNum, opts = {}) {
+  const play = getScriptOutputPlay(row);
   const columns = getScriptPrintColumns(opts);
-  const visibleLineup = getScriptVisiblePlayerLineup(play, opts);
+  const visibleLineup = getScriptVisiblePlayerLineup(getScriptDisplayPlay(play), opts);
   const noteText = String(play.notes || "").trim();
 
   // Chrome can paint a scroll-gutter/backdrop through a transparent final
@@ -799,6 +800,7 @@ function exportScriptCSV() {
       return;
     }
     playOrder++;
+    item = getScriptDisplayPlay(getScriptOutputPlay(item));
     rows.push([
       currentPeriod,
       playOrder,
@@ -873,12 +875,13 @@ function exportScriptAsText() {
       lines.push("-".repeat(30));
     } else {
       playOrder++;
+      item = getScriptOutputPlay(item);
       const call = getScriptFullCallText(item, currentPeriodCallOptions);
       const type = item.type ? ` [${item.type}]` : "";
       const notes = item.notes ? ` — ${item.notes}` : "";
       const reps = (item.reps || 1) > 1 ? ` ×${item.reps}` : "";
       const players = getScriptVisiblePlayerSummary(
-        item,
+        getScriptDisplayPlay(item),
         getScriptDisplayOptions(),
       );
       const playerText = players ? ` — Players: ${players}` : "";
@@ -1561,11 +1564,12 @@ async function _saveScriptPacketSampleImage(selectedScripts, options) {
     let textY = imageBox.y + imageBox.height + pad + 15;
     context.fillStyle = "#111827";
     context.font = "800 16px system-ui, sans-serif";
-    textY = _scriptPacketCanvasText(context, entry.play.play || "Play", x + pad, textY, cardWidth - pad * 2, 18, 2);
+    const display = getScriptDisplayPlay(entry.play);
+    textY = _scriptPacketCanvasText(context, buildScriptCallTextLabel(entry.play, display.play || "Play"), x + pad, textY, cardWidth - pad * 2, 18, 2);
     context.fillStyle = "#475569";
     context.font = "600 12px system-ui, sans-serif";
-    if (options.showMeta) textY = _scriptPacketCanvasText(context, [entry.play.personnel, entry.play.formation, entry.play.type].filter(Boolean).join(" · "), x + pad, textY + 2, cardWidth - pad * 2, 14, 1);
-    if (options.showDefense) textY = _scriptPacketCanvasText(context, [entry.play.defFront && `Front ${entry.play.defFront}`, entry.play.defCoverage && `Cov ${entry.play.defCoverage}`, entry.play.defBlitz && `Blitz ${entry.play.defBlitz}`].filter(Boolean).join(" · "), x + pad, textY + 2, cardWidth - pad * 2, 14, 1);
+    if (options.showMeta) textY = _scriptPacketCanvasText(context, [display.personnel, display.formation, display.type].filter(Boolean).join(" · "), x + pad, textY + 2, cardWidth - pad * 2, 14, 1);
+    if (options.showDefense) textY = _scriptPacketCanvasText(context, _scriptPacketDefenseLabels(display).join(" · "), x + pad, textY + 2, cardWidth - pad * 2, 14, 1);
     if (options.showNotes) _scriptPacketCanvasText(context, entry.play.notes || "", x + pad, textY + 2, cardWidth - pad * 2, 14, 1);
   });
 
@@ -1777,7 +1781,7 @@ function _scriptPacketPlayEntries(scriptData) {
         ? getPlayImageUrl(item)
         : null;
     entries.push({
-      play: item,
+      play: getScriptOutputPlay(item),
       period: separator ? separator.label || "Period" : "Unassigned",
       separator,
       periodPlayNumber,
@@ -1814,17 +1818,21 @@ function _scriptPacketMetaMarkup(play) {
   ].join("");
 }
 
-function _scriptPacketDefenseMarkup(play) {
+function _scriptPacketDefenseLabels(play) {
   const front = play.defFront || play.practiceFront;
   const coverage = play.defCoverage || play.practiceCoverage;
   const stunt = play.defStunt || play.practiceStunt;
   const blitz = play.defBlitz || play.practiceBlitz;
-  return _scriptPacketDetailRow("Defense", [
+  return [
     front ? `Front ${front}` : "",
     coverage ? `Cov ${coverage}` : "",
     stunt ? `Stunt ${stunt}` : "",
     blitz ? `Blitz ${blitz}` : "",
-  ]);
+  ].filter(Boolean);
+}
+
+function _scriptPacketDefenseMarkup(play) {
+  return _scriptPacketDetailRow("Defense", _scriptPacketDefenseLabels(play));
 }
 
 function _scriptPacketCoachingMarkup(play) {
@@ -1836,7 +1844,7 @@ function _scriptPacketCoachingMarkup(play) {
   return [
     _scriptPacketDetailRow("Situation", [
       play.preferredSituation,
-      play.preferredDown ? `${play.preferredDown} Down` : "",
+      ...playPreferenceLabels("preferredDown", play.preferredDown).map((down) => `${formatDownOrdinal(down)} Down`),
       play.preferredDistance,
       play.preferredFieldPosition,
     ]),
@@ -1881,9 +1889,10 @@ function _scriptPacketDiagramCard(entry, options) {
   const imageHtml = entry.imageUrl
     ? `<img src="${escapeAttr(entry.imageUrl)}" alt="Play diagram for ${escapeAttr(play.play || "play")}" />`
     : `<div class="script-packet-diagram-missing">No attached diagram</div>`;
-  const metaHtml = options.showMeta ? _scriptPacketMetaMarkup(play) : "";
-  const defenseHtml = options.showDefense ? _scriptPacketDefenseMarkup(play) : "";
-  const coachingHtml = options.showCoaching ? _scriptPacketCoachingMarkup(play) : "";
+  const display = getScriptDisplayPlay(play);
+  const metaHtml = options.showMeta ? _scriptPacketMetaMarkup(display) : "";
+  const defenseHtml = options.showDefense ? _scriptPacketDefenseMarkup(display) : "";
+  const coachingHtml = options.showCoaching ? _scriptPacketCoachingMarkup(display) : "";
   const notes = String(play.notes || "").trim();
   const notesHtml =
     options.showNotes && notes

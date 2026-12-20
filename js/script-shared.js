@@ -627,9 +627,44 @@ function resolveScriptPracticeCall(row) {
   return { source, variant, play: personnel ? { ...source, personnel } : source };
 }
 
+function getScriptPlanningCall(row) {
+  if (!canAccessTab("playbook") || getCurrentAuthUser()?.role === "player") return null;
+  return resolveScriptPracticeCall(row);
+}
+
 function getScriptPlanningPlay(row) {
-  if (!canAccessTab("playbook") || getCurrentAuthUser()?.role === "player") return row;
-  return resolveScriptPracticeCall(row)?.play || row;
+  return getScriptPlanningCall(row)?.play || row;
+}
+
+// Keep the practice wording, assignment and media links. Read classifications
+// from the same approved version as Smart Script, including cleared fields.
+// Never store this presentation copy back into a practice or template.
+function getScriptOutputPlay(row, call = getScriptPlanningCall(row)) {
+  const output = { ...row, reps: getScriptRepCount(row) };
+  if (!call) return output;
+  const { source, variant, play } = call;
+  for (const field of [
+    "type", ...Object.keys(PLAY_PREFERENCES), "practiceFront", "practiceCoverage", "practiceStunt", "practiceBlitz",
+    "constraint1", "constraint2", "constraint3", "hitChart1", "hitChart2", "hitChart3", "deadVs",
+    "keyPlayer1", "keyPlayer2", "keyPlayer3", "keyPlayerName1", "keyPlayerName2", "keyPlayerName3",
+  ]) output[field] = play[field] ?? "";
+  output.personnel = source.personnel;
+  output.personnelVariants = source.personnelVariants;
+  output.scriptPersonnelVariantId = variant;
+  return output;
+}
+
+// A period copy needs a fresh row ID, but an older row can use its ID as
+// the only Playbook reference. Resolve it before changing the local ID.
+function cloneScriptPeriodPlay(row, id) {
+  const copy = safeDeepClone(row);
+  const source = getScriptPlanningCall(row)?.source;
+  const sourceId = source && getStablePlaySourceId(source);
+  if (sourceId && !copy.playbookId) copy.playbookId = sourceId;
+  // Do not promote an unmatched practice-only ID into a Playbook link.
+  // Keep it on the template so preview cannot fall back to a same-name call.
+  if (id != null || sourceId || copy.playbookId) copy.id = id;
+  return copy;
 }
 
 function scriptPlanningState() {

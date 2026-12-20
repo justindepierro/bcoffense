@@ -1,6 +1,6 @@
 # How BCOffense labels a play
 
-Updated for v2240. Use this guide when a call looks assigned somewhere unexpected.
+Updated for v2241. Use this guide when a call looks assigned somewhere unexpected.
 
 ## Review practice coverage
 
@@ -13,6 +13,14 @@ Updated for v2240. Use this guide when a call looks assigned somewhere unexpecte
 **Script → Reconcile with Game Plan** offers the same review across drafted buckets. Previous Script rows stay in place, including older calls removed from the board. The separate **Load Game Plan** and **Load JV** library actions include Holding. **Create Script** in Game Plan appends new periods for unscheduled calls in board order.
 
 All four paths resolve the current Playbook source and approved personnel version, retaining the season boundary. Board-only personnel labels stay local. A Script personnel override counts toward matching personnel only. Missing or ambiguous sources and removed variants stay at the source for review.
+
+## Check printed calls, exports and saved templates
+
+For staff with Playbook access, a linked Script row uses current Play Editor classifications and its approved personnel version. The practice keeps its wording, reps, notes, hash, manual defensive looks and assignments. An erased editor preference stays blank. If a source or version cannot be uniquely matched, output uses the saved Script fields. A template preview marks those rows **Script copy**. Matching a name alone never links a row.
+
+**CSV** keeps the existing column order and the editor’s original down field, including multiple values in one cell. **Coaching packets** list those downs separately. **Table print, text and copied periods** use the same play type. A manual defensive look takes precedence over practice preferences on packet cards.
+
+**Period and Day Templates** show planned reps, run/pass counts by call and up to five calls with their classifications. Opening a template does not update the stored library. Inserting a period gives each row a separate copy of its assignments. Loading a Day Template still starts a new draft.
 
 ## Read a Smart Script preview
 

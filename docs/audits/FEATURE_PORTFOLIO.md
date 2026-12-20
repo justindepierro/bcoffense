@@ -1,6 +1,6 @@
 # BCOffense feature audit and proposed roadmap
 
-19 December 2026 · Original inventory at v2223 · Updated through v2240
+19 December 2026 · Original inventory at v2223 · Updated through v2241
 
 ## Winter cleanup decisions
 
@@ -9,6 +9,12 @@
 - **Keep Installation and grading separate.** Plan Health already distinguishes teaching, scheduled reps and permission-limited logs. A missing or inaccessible checklist stays unchecked. Plan Health and Script can add selected components directly to Installation.
 - **Keep the existing constraint checks in their respective workflows.** Use the Playbook Classification Audit for declarations and the Call Sheet for actual placements. The [label guide](../architecture/PLAY_LABELS.md) describes current routing and review.
 - **Leave Identity and Vision unchanged.** The earlier proposals below are on hold. No navigation or permissions have been withdrawn. Scout recommendations now show opponent and sample evidence. See the [Scout guide](../architecture/PLAY_LABELS.md#trace-a-scout-recommendation).
+
+## Script output and template audit · v2241
+
+- Table print, packets, clipboard, CSV, text and template previews use one read-only view of linked classifications. Saved practice wording and manual coaching fields remain local.
+- Period reads keep original row identities. Duplication and template insertion make independent copies after resolving the source. Day Template browsing no longer writes normalized records on read.
+- Browser suites 112, 117 and 141 cover legacy links, independent edits, failed period saves, draft isolation, print and downloaded files.
 
 ## Smart Script audit · v2240
 

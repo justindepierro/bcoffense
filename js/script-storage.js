@@ -1207,12 +1207,13 @@ function normalizeScriptTemplateRecord(record, index = 0) {
   const periodCount = rows.filter((item) => item?.isSeparator).length;
   const playCount = rows.filter((item) => item && !item.isSeparator).length;
   return {
-    id: source.id ?? `script-template-${Date.now()}-${index}`,
+    ...source,
+    id: source.id ?? `legacy-script-template-${index}`,
     name: String(source.name || `Script Template ${index + 1}`),
     savedAt: source.savedAt || "",
-    includePlays: Boolean(source.includePlays),
-    periodCount: Number(source.periodCount || periodCount) || periodCount,
-    playCount: Number(source.playCount || playCount) || playCount,
+    includePlays: playCount > 0 || Boolean(source.includePlays),
+    periodCount,
+    playCount,
     rows,
     displayOptions:
       source.displayOptions && typeof source.displayOptions === "object"
@@ -1221,41 +1222,31 @@ function normalizeScriptTemplateRecord(record, index = 0) {
   };
 }
 
+// Reading or previewing an older library must never migrate the saved data.
 function getScriptTemplates() {
-  const stored = storageManager.get(STORAGE_KEYS.SCRIPT_TEMPLATES, []);
-  const rawTemplates = Array.isArray(stored)
-    ? stored
-    : stored && typeof stored === "object"
-      ? Object.values(stored)
-      : [];
-  const normalizedTemplates = rawTemplates.map((record, index) =>
-    normalizeScriptTemplateRecord(record, index),
-  );
-  const needsRepair =
-    !Array.isArray(stored) ||
-    rawTemplates.some((record, index) => {
-      const normalized = normalizedTemplates[index];
-      return (
-        normalized.id !== record?.id ||
-        normalized.name !== record?.name ||
-        normalized.savedAt !== (record?.savedAt || "") ||
-        normalized.includePlays !== Boolean(record?.includePlays) ||
-        normalized.periodCount !== (Number(record?.periodCount || normalized.periodCount) || normalized.periodCount) ||
-        normalized.playCount !== (Number(record?.playCount || normalized.playCount) || normalized.playCount) ||
-        normalized.rows !== record?.rows ||
-        normalized.displayOptions !== record?.displayOptions
-      );
-    });
-
-  if (needsRepair) {
-    storageManager.set(STORAGE_KEYS.SCRIPT_TEMPLATES, normalizedTemplates);
+  try {
+    const stored = storageManager.get(STORAGE_KEYS.SCRIPT_TEMPLATES, [], { throwOnError: true });
+    if (!stored || typeof stored !== "object") throw new Error("Invalid template library");
+    const records = Array.isArray(stored) ? stored : Object.values(stored);
+    const templates = records.map(normalizeScriptTemplateRecord);
+    if (new Set(templates.map((item) => String(item.id))).size !== templates.length ||
+        records.some((item) => !item || typeof item !== "object" || Array.isArray(item))) {
+      throw new Error("Invalid or ambiguous template records");
+    }
+    return templates;
+  } catch {
+    showToast("Could not read the template library. No changes made.", { type: "error" });
+    return null;
   }
-
-  return normalizedTemplates;
 }
 
 function _saveScriptTemplates(templates) {
-  return storageManager.set(STORAGE_KEYS.SCRIPT_TEMPLATES, templates);
+  if (!canEditUser() || !canAccessTab("script") || _storageArtifactHeldForReview("script", true)) return false;
+  try {
+    return storageManager.set(STORAGE_KEYS.SCRIPT_TEMPLATES, templates);
+  } catch {
+    return false;
+  }
 }
 
 function _cloneScriptTemplateRows(includePlays) {
@@ -1304,6 +1295,7 @@ function _scriptTemplateLabel(template) {
 
 async function saveScriptTemplate() {
   ensureFirstPeriod();
+  const editorState = scriptPlanningState();
   const playCount = script.filter((item) => item && !item.isSeparator).length;
   const periodCount = script.filter((item) => item?.isSeparator).length;
   const defaultName = document.getElementById("scriptName")?.value || "Practice Day";
@@ -1330,9 +1322,11 @@ async function saveScriptTemplate() {
   }
 
   const templates = getScriptTemplates();
+  if (!templates) return;
   const existingIdx = templates.findIndex(
     (template) => template.name.toLowerCase() === name.trim().toLowerCase(),
   );
+  const reviewedLibrary = JSON.stringify(templates);
   const nextTemplate = _buildScriptTemplate(name, includePlays);
   nextTemplate.periodCount = periodCount;
 
@@ -1347,12 +1341,20 @@ async function saveScriptTemplate() {
       },
     );
     if (!ok) return;
-    nextTemplate.id = templates[existingIdx].id || nextTemplate.id;
+    if (reviewedLibrary !== JSON.stringify(getScriptTemplates())) {
+      showToast("Templates changed. Review the latest library before replacing.", { type: "warning" });
+      return;
+    }
+    nextTemplate.id = templates[existingIdx].id ?? nextTemplate.id;
     templates.splice(existingIdx, 1, nextTemplate);
   } else {
     templates.unshift(nextTemplate);
   }
 
+  if (editorState !== scriptPlanningState()) {
+    showToast("Practice changed. Review the latest practice before saving.", { type: "warning" });
+    return;
+  }
   if (!_saveScriptTemplates(templates)) {
     showToast("Could not confirm the template save. Try again.", { type: "error" });
     return;
@@ -1362,6 +1364,7 @@ async function saveScriptTemplate() {
 
 async function openScriptTemplatesMenu() {
   const templates = getScriptTemplates();
+  if (!templates) return;
   if (templates.length === 0) {
     showToast("No script templates yet. Use Save Day Template first.", {
       type: "info",
@@ -1396,11 +1399,20 @@ async function openScriptTemplatesMenu() {
 
 async function _loadScriptTemplate(templateId) {
   const templates = getScriptTemplates();
+  if (!templates) return;
   const template = templates.find((item) => String(item.id) === String(templateId));
   if (!template) return;
-  const editorRevision = scriptEditorRevision;
+  const editorState = scriptPlanningState();
+  const preview = () => {
+    const calls = template.rows.filter((row) => row && !row.isSeparator);
+    if (!calls.length) return "";
+    const lines = calls.slice(0, 5).map((row) => escapeHtml(scriptTemplateCallLabel(row)));
+    if (calls.length > lines.length) lines.push(`+${calls.length - lines.length} more`);
+    return [scriptTemplateSummary(template.rows), ...lines].join("\n");
+  };
+  const reviewed = preview();
   const ok = await showConfirm(
-    `Load <strong>${escapeHtml(template.name)}</strong> as a new script draft? This replaces the current script workspace.`,
+    `Load <strong>${escapeHtml(template.name)}</strong> as a new script draft? This replaces the current script workspace.\n${reviewed}`,
     {
       title: "Load Template",
       icon: "📁",
@@ -1409,8 +1421,8 @@ async function _loadScriptTemplate(templateId) {
     },
   );
   if (!ok) return;
-  const latestTemplate = getScriptTemplates().find((item) => String(item.id) === String(templateId));
-  if (scriptEditorRevision !== editorRevision || JSON.stringify(latestTemplate) !== JSON.stringify(template)) {
+  const latestTemplate = getScriptTemplates()?.find((item) => String(item.id) === String(templateId));
+  if (editorState !== scriptPlanningState() || reviewed !== preview() || JSON.stringify(latestTemplate) !== JSON.stringify(template)) {
     showToast("The script or template changed while confirmation was open. Review it and try again.", { type: "warning" });
     return;
   }
@@ -1462,6 +1474,7 @@ function _cloneTemplateRowsForLoad(template) {
 
 async function _deleteScriptTemplate(templateId) {
   const templates = getScriptTemplates();
+  if (!templates) return;
   const template = templates.find((item) => String(item.id) === String(templateId));
   if (!template) return;
   const ok = await showConfirm(
@@ -1475,6 +1488,7 @@ async function _deleteScriptTemplate(templateId) {
   );
   if (!ok) return;
   const latest = getScriptTemplates();
+  if (!latest) return;
   const target = latest.find((item) => String(item.id) === String(templateId));
   if (JSON.stringify(target) !== JSON.stringify(template)) {
     showToast("This template changed while confirmation was open. Review it and try again.", { type: "warning" });

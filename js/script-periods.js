@@ -387,7 +387,8 @@ async function copyPeriodAsText(idx) {
   const header = separator.label || "Period";
   const callOptions = getPeriodCallDisplayOptions(separator);
   const lines = [header, "─".repeat(header.length)];
-  periodPlays.forEach((play, index) => {
+  periodPlays.forEach((row, index) => {
+    const play = getScriptOutputPlay(row);
     const call = getScriptFullCallText(play, callOptions);
     const meta = [play.type, play.hash, play.tempo].filter(Boolean).join(" | ");
     lines.push(`${index + 1}. ${call}${meta ? "  [" + meta + "]" : ""}`);
@@ -438,7 +439,7 @@ function getPeriodPlays(separatorIndex) {
   const plays = [];
   for (let index = separatorIndex + 1; index < script.length; index++) {
     if (script[index].isSeparator) break;
-    plays.push({ ...script[index], id: Date.now() + Math.random() + index });
+    plays.push(script[index]);
   }
   return plays;
 }
@@ -765,7 +766,8 @@ function duplicatePeriod(separatorIndex) {
     id: Date.now() + Math.random(),
   };
 
-  script.splice(endIndex, 0, newSeparator, ...plays);
+  const copies = plays.map((play, index) => cloneScriptPeriodPlay(play, Date.now() + index + Math.random()));
+  script.splice(endIndex, 0, newSeparator, ...copies);
   requestRenderScript();
 }
 
@@ -810,12 +812,17 @@ async function savePeriodAsTemplate(separatorIndex) {
 
   const separator = script[separatorIndex];
   const plays = getPeriodPlays(separatorIndex);
+  const state = scriptPlanningState();
 
   const name = await showPrompt("Template name:", separator.label, {
     title: "Save Template",
     icon: "💾",
   });
   if (!name) return;
+  if (state !== scriptPlanningState()) {
+    showToast("Practice changed. Review this period before saving.", { type: "warning" });
+    return;
+  }
 
   const template = {
     id: Date.now(),
@@ -824,14 +831,30 @@ async function savePeriodAsTemplate(separatorIndex) {
     notes: separator.notes || "",
     color: separator.color,
     hideProtection: Boolean(separator.hideProtection),
-    plays: plays.map((play) => ({ ...play, id: null })),
+    plays: plays.map((play) => cloneScriptPeriodPlay(play, null)),
   };
 
-  periodTemplates.push(template);
-  storageManager.set(STORAGE_KEYS.PERIOD_TEMPLATES, periodTemplates);
-  refreshPeriodTemplateQuickPick();
+  if (!commitPeriodTemplates([...periodTemplates, template])) return;
   showToast(`Template "${name}" saved!`);
   announceScriptA11y(`Saved ${name} as a period template`);
+}
+
+function commitPeriodTemplates(next) {
+  if (!canEditUser() || !canAccessTab("script") || _storageArtifactHeldForReview("script", true)) return false;
+  try {
+    const latest = storageManager.get(STORAGE_KEYS.PERIOD_TEMPLATES, [], { throwOnError: true });
+    if (JSON.stringify(latest) !== JSON.stringify(periodTemplates)) {
+      showToast("Period templates changed. Reload before saving.", { type: "warning" });
+      return false;
+    }
+    if (!storageManager.set(STORAGE_KEYS.PERIOD_TEMPLATES, next)) throw new Error("Save failed");
+  } catch {
+    showToast("Could not save period templates. Your list is unchanged.", { type: "error" });
+    return false;
+  }
+  periodTemplates = next;
+  refreshPeriodTemplateQuickPick();
+  return true;
 }
 
 function refreshPeriodTemplateQuickPick() {
@@ -861,9 +884,26 @@ function quickInsertPeriodTemplate(value) {
   doInsertTemplate(idx);
 }
 
+function scriptTemplateCallLabel(row) {
+  const call = getScriptPlanningCall(row);
+  const play = getScriptOutputPlay(row, call);
+  const display = getScriptDisplayPlay(play);
+  const downs = formatDownOrdinal(play.preferredDown);
+  const source = call ? "" : "Script copy";
+  return [getScriptPlaySummaryText(play), display.personnel, play.type, downs,
+    play.preferredDistance, play.preferredSituation, play.preferredFieldPosition,
+    play.reps + (play.reps === 1 ? " rep" : " reps"), source].filter(Boolean).join(" · ");
+}
+
+function scriptTemplateSummary(rows) {
+  const summary = buildScriptRenderSummary(rows);
+  if (!summary.playCount) return "";
+  return `${summary.totalReps} planned rep${summary.totalReps === 1 ? "" : "s"} · ${summary.runCount}R/${summary.passCount}P by call`;
+}
+
 function getTemplatePreviewLines(template) {
   if (!template || !Array.isArray(template.plays)) return [];
-  return template.plays.slice(0, 5).map((play) => getScriptPlaySummaryText(play));
+  return template.plays.slice(0, 5).map(scriptTemplateCallLabel);
 }
 
 function getFilteredPeriodTemplates() {
@@ -874,7 +914,7 @@ function getFilteredPeriodTemplates() {
       if (!search) return true;
       const haystack = [
         template.name,
-        ...template.plays.map((play) => getScriptPlaySummaryText(play)),
+        ...template.plays.map(scriptTemplateCallLabel),
       ]
         .join(" ")
         .toLowerCase();
@@ -951,10 +991,11 @@ function buildTemplatePreviewMarkup(template) {
         </div>
         <span class="template-preview-badge">${templateModalMode === "manage" ? "Manage" : "Ready"}</span>
       </div>
+      <div class="template-preview-meta">${escapeHtml(scriptTemplateSummary(template.plays))}</div>
       <div class="template-preview-list">
         ${previewLines.length
       ? previewLines
-        .map((line, idx) => `<div class="template-preview-line"><span class="template-preview-line-num">${idx + 1}</span><span>${line}</span></div>`)
+        .map((line, idx) => `<div class="template-preview-line"><span class="template-preview-line-num">${idx + 1}</span><span>${escapeHtml(line)}</span></div>`)
         .join("")
       : '<div class="template-empty-copy">This template is empty.</div>'}
       </div>
@@ -1112,10 +1153,8 @@ function doInsertTemplate(idx) {
     id: Date.now() + Math.random(),
   };
 
-  const newPlays = template.plays.map((play) => ({
-    ...play,
-    id: Date.now() + Math.random(),
-  }));
+  const newPlays = template.plays.map((play, index) =>
+    cloneScriptPeriodPlay(play, Date.now() + index + Math.random()));
 
   script.push(newSeparator, ...newPlays);
   markScriptDirty();
@@ -1138,17 +1177,17 @@ function manageTemplates() {
 }
 
 async function doDeleteTemplate(idx) {
-  const name = periodTemplates[idx].name;
-  const ok = await showConfirm(`Delete template "${name}"?`, {
+  const target = periodTemplates[idx];
+  if (!target) return;
+  const name = target.name;
+  const ok = await showConfirm(`Delete template "${escapeHtml(name)}"?`, {
     title: "Delete Template",
     icon: "🗑️",
     confirmText: "Delete",
     danger: true,
   });
   if (!ok) return;
-  periodTemplates.splice(idx, 1);
-  storageManager.set(STORAGE_KEYS.PERIOD_TEMPLATES, periodTemplates);
-  refreshPeriodTemplateQuickPick();
+  if (periodTemplates[idx] !== target || !commitPeriodTemplates(periodTemplates.filter((_, index) => index !== idx))) return;
   selectedPeriodTemplateIndex = Math.min(idx, periodTemplates.length - 1);
   if (periodTemplates.length > 0) {
     updatePeriodTemplateModalContent('[data-action="returnToTemplateInsert"]');

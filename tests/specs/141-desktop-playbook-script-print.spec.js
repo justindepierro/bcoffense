@@ -175,3 +175,57 @@ test("Advanced Practice Script Packet selects printable practices and combines e
   await expect(previewButton).toBeFocused();
   await expect(summary).toHaveText("2 scripts • 3 plays • 2 periods");
 });
+
+test("Script print, packet, CSV and text share editor labels without changing practice wording", async ({ page }) => {
+  await goToTab(page, "script");
+  const before = await page.evaluate(() => {
+    const source = { id: "source", play: "Editor name", personnel: "11", formation: "Trips",
+      type: "Option", preferredDown: "2, 3", preferredDistance: "Short", preferredSituation: "",
+      preferredFieldPosition: "Fringe", practiceFront: "Even", practiceCoverage: "Cover 3",
+      personnelVariants: [{ id: "heavy", personnel: "22", overrides: { formation: "Wing" } }] };
+    plays = [source, { ...source, id: "other", type: "Screen", preferredDown: "4" }];
+    invalidatePlaybookRuntimeIndex();
+    const row = { id: "practice", playbookId: source.id, formation: "Trips", personnel: "11", play: "Saved wording",
+      scriptPersonnelVariantId: "heavy", type: "Pass", preferredDown: "1", preferredDistance: "Long",
+      preferredSituation: "Shot Play", preferredFieldPosition: "Goal Line", hash: "L", reps: "3",
+      defCoverage: "Manual", notes: "Keep notes", scriptCallPrefix: "Alert" };
+    script = [{ id: "period", isSeparator: true, label: "Team" }, row,
+      { ...row, id: "removed", playbookId: "missing", play: "Historical", type: "Quick" }];
+    renderScript();
+    return JSON.stringify([plays, script]);
+  });
+  const output = await page.evaluate(() => {
+    const text = (html) => {
+      const node = document.createElement("template");
+      node.innerHTML = html;
+      return node.content.textContent.replace(/\s+/g, " ");
+    };
+    const [linked, stale] = _scriptPacketPlayEntries({ plays: script });
+    const opts = { showMeta: true, showCoaching: true, showDefense: true, showNotes: true };
+    return {
+      table: text(buildScriptPrintBodyMarkup(script)),
+      linked: text(_scriptPacketDiagramCard(linked, opts)),
+      stale: text(_scriptPacketDiagramCard(stale, opts)),
+    };
+  });
+  expect(output.table).toContain("Option");
+  expect(output.table).toContain("Saved wording");
+  for (const field of ["22", "Wing", "Option", "2nd Down", "3rd Down", "Short", "Fringe", "Even", "Manual", "Keep notes", "Alert"]) {
+    expect(output.linked).toContain(field);
+  }
+  expect(output.linked).not.toMatch(/Shot Play|1st Down|Goal Line|Editor name|Cover 3/);
+  expect(output.stale).toContain("1st Down");
+  expect(output.stale).toContain("Quick");
+  const download = async (action) => {
+    const ready = page.waitForEvent("download");
+    await page.evaluate((name) => window[name](), action);
+    return require("node:fs/promises").readFile(await (await ready).path(), "utf8");
+  };
+  const csv = (await download("exportScriptCSV")).split("\n");
+  expect(csv[1]).toContain('Team,1,Wing,,Saved wording,Option,,,,22,3,L,,"2, 3",Short,Fringe,,Manual');
+  expect(csv[2]).toContain("Historical,Quick");
+  const text = await download("exportScriptAsText");
+  expect(text).toContain("Saved wording [Option] ×3");
+  expect(text).toContain("Keep notes");
+  expect(await page.evaluate(() => JSON.stringify([plays, script]))).toBe(before);
+});
