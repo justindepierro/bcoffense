@@ -436,12 +436,6 @@ function _gpSmartNorm(value) {
   return String(value || "").trim().toLowerCase();
 }
 
-function _gpSmartConstraintValues(play) {
-  return [play?.constraint1, play?.constraint2, play?.constraint3]
-    .map((value) => String(value || "").trim())
-    .filter(Boolean);
-}
-
 function _gpSmartPlayLabel(play) {
   return [play?.type, play?.personnel, play?.formation, play?.play || play?.basePlay]
     .filter(Boolean)
@@ -645,16 +639,11 @@ const GP_SMART_PLAN_GROUPS = [
     description: "Complements and constraint calls that protect your best concepts.",
     limit: 8,
     evaluate(play, ctx) {
-      const constraints = _gpSmartConstraintValues(play);
-      let score = _gpSmartBaseScore(play, ctx) + constraints.length * 22;
+      const requested = ctx.constraintTargets.get(play);
+      if (!requested || !ctx.canAddAnswer(play)) return null;
+      const score = _gpSmartBaseScore(play, ctx) + 18;
       const tendency = _gpSmartTendencyBoost(play, ctx);
-      const referenced = ctx.constraintTargets.has(String(play?.play || "").trim())
-        || ctx.constraintTargets.has(String(play?.basePlay || "").trim());
-      if (referenced) score += 18;
-      if (constraints.length === 0 && !referenced) return null;
-      const reasons = [constraints.length
-        ? `links to ${constraints.slice(0, 2).join(" / ")}`
-        : "named as a complement"];
+      const reasons = [`answers ${_gpSmartPlayLabel(requested)}`];
       reasons.push(...tendency.reasons);
       return { score, reason: reasons.slice(0, 3).join(" / ") };
     },
@@ -723,23 +712,11 @@ function _gpSmartConceptLabel(play) {
   return playConceptLabel(play?.basePlay);
 }
 
-function _gpSmartConceptMatchesValue(value, target) {
-  const actual = _gpSmartConceptKey(value);
-  const wanted = _gpSmartConceptKey(target);
-  if (!actual || !wanted) return false;
-  if (actual === wanted) return true;
-  return actual.length >= 4 && wanted.length >= 4 && (actual.includes(wanted) || wanted.includes(actual));
-}
-
-function _gpSmartPlayMatchesConcept(play, target) {
-  return ["play", "basePlay", "oneWord"].some((field) => _gpSmartConceptMatchesValue(play?.[field], target));
-}
-
-function _gpSmartFindComplementCandidates(target, ctx) {
+function _gpSmartFindComplementCandidates(target, source, ctx) {
   const candidates = [];
   const seen = new Set();
-  (plays || []).forEach((play) => {
-    if (!_gpSmartPlayMatchesConcept(play, target)) return;
+  matchingConstraintAnswers(ctx.answers, source, target).forEach((play) => {
+    if (!ctx.canAddAnswer(play)) return;
     const sig = _gpPlaySignature(play);
     if (seen.has(sig)) return;
     seen.add(sig);
@@ -755,6 +732,7 @@ function _gpSmartFindComplementCandidates(target, ctx) {
 
 function _gpSmartBuildBalanceInsights(board, ctx) {
   const drafted = typeof _gpAllDraftedPlays === "function" ? _gpAllDraftedPlays(board) : [];
+  const draftedAnswers = constraintAnswerIndex(drafted);
   const missingMap = new Map();
   const conceptCounts = new Map();
 
@@ -766,16 +744,16 @@ function _gpSmartBuildBalanceInsights(board, ctx) {
       conceptCounts.get(key).count += 1;
     }
 
-    _gpSmartConstraintValues(play).forEach((target) => {
+    playConstraintTerms(play).forEach((target) => {
       const key = _gpSmartConceptKey(target);
       if (!key) return;
-      const isDrafted = drafted.some((draftedPlay) => _gpSmartPlayMatchesConcept(draftedPlay, target));
+      const isDrafted = matchingConstraintAnswers(draftedAnswers, play, target).length;
       if (isDrafted) return;
       if (!missingMap.has(key)) {
         missingMap.set(key, {
           target,
           sources: [],
-          candidates: _gpSmartFindComplementCandidates(target, ctx),
+          candidates: _gpSmartFindComplementCandidates(target, play, ctx),
         });
       }
       const source = _gpSmartPlayLabel(play);
@@ -818,18 +796,30 @@ function _gpBuildSmartPlanRecommendations() {
   const opponent = gw?.opponentName || "";
   const tendency = _gpSmartBuildTendencyContext(opponent);
   const baseCounts = new Map();
-  const constraintTargets = new Set();
+  const answers = constraintAnswerIndex(plays);
+  const constraintTargets = new Map();
+  // Smart Builder transfers by signature. Skip ambiguous rows rather than
+  // opening a different play that happens to share the displayed call.
+  const sigCounts = new Map();
+  const canAddAnswer = (play) => _gpPlayAllowedOnBoard(play, board) && sigCounts.get(_gpPlaySignature(play)) === 1;
   (plays || []).forEach((play) => {
     const concept = playConceptKey(play?.basePlay);
     if (concept) baseCounts.set(concept, (baseCounts.get(concept) || 0) + 1);
-    _gpSmartConstraintValues(play).forEach((value) => constraintTargets.add(value));
+    const sig = _gpPlaySignature(play);
+    sigCounts.set(sig, (sigCounts.get(sig) || 0) + 1);
+    if (!_gpPlayAllowedOnBoard(play, board)) return;
+    for (const term of playConstraintTerms(play)) {
+      for (const answer of matchingConstraintAnswers(answers, play, term)) {
+        if (!constraintTargets.has(answer)) constraintTargets.set(answer, play);
+      }
+    }
   });
   const ctx = {
     board,
     opponent,
     tendency,
     baseCounts,
-    constraintTargets,
+    constraintTargets, answers, canAddAnswer,
   };
   const groups = GP_SMART_PLAN_GROUPS.map((group) => {
     const candidates = [];
@@ -966,9 +956,9 @@ function _gpRenderSmartBalanceComplement(item) {
     ? item.candidates.map((candidate) => `
         <button class="btn btn-sm" type="button" data-action="addSmartGamePlanBalanceComplement"
           data-arg="${_gpSmartArg({ sig: candidate.sig, target: item.target })}">
-          Add ${escapeHtml(candidate.play?.play || candidate.play?.basePlay || item.target)}
+          Add ${escapeHtml(_gpSmartPlayLabel(candidate.play))}
         </button>`).join("")
-    : `<span class="gp-smart-builder-balance-empty">No matching playbook play yet.</span>`;
+    : `<span class="gp-smart-builder-balance-empty">No eligible, unambiguous match. Check the editor and board filters.</span>`;
   return `
     <div class="gp-smart-builder-balance-card">
       <span class="gp-smart-builder-balance-kicker">Missing complement</span>
@@ -1147,15 +1137,23 @@ function addSmartGamePlanRecommendation(arg) {
   if (!data?.groupId || !data?.sig) return;
   const recs = _gpBuildSmartPlanRecommendations();
   const group = recs.groups.find((item) => item.id === data.groupId);
-  if (!group) return;
+  if (!group?.candidates.some((candidate) => candidate.sig === data.sig)) {
+    showToast("Recommendations changed. Reopen Smart Builder to review.", { type: "warning" });
+    return;
+  }
   _gpAddSmartRecommendations(group, [data.sig]);
 }
 
 function addSmartGamePlanBalanceComplement(arg) {
   const data = safeJSONParse(arg, null);
   if (!data?.sig) return;
-  const group = GP_SMART_PLAN_GROUPS.find((item) => item.id === "constraints");
-  if (!group) return;
+  const recs = _gpBuildSmartPlanRecommendations();
+  const group = recs.groups.find((item) => item.id === "constraints");
+  const gap = recs.balance.missingComplements.find((item) => playConceptKey(item.target) === playConceptKey(data.target));
+  if (!group || !gap?.candidates.some((candidate) => candidate.sig === data.sig)) {
+    showToast("This match changed. Reopen Smart Builder to review.", { type: "warning" });
+    return;
+  }
   _gpAddSmartRecommendations(group, [data.sig]);
 }
 

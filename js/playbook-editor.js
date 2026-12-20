@@ -1273,6 +1273,10 @@ function _populateEditorForm(play, isNew, options = {}) {
     if (section.fields === PLAY_GROUP_FIELDS) {
       html += '<p class="pb-editor-hint">Base Play names the concept. Use Play Family for the broader group, Play Subfamily for a branch, and Series for calls you run together. Each tag matches independently. Tap an existing tag or type a name and press Add tag or Enter. Tap a selected tag to remove it. Use a broad Formation Type like Trips (3x1) or Doubles (2x2). Keep the call name in Formation.</p>';
     }
+    if (section.title === "Constraints & Hit Charts") {
+      html += `<p class="pb-editor-hint">Enter one answer per constraint. Use its exact Play Name, Base Play or One Word. Only another play can answer this call.</p>
+        <p class="pb-editor-hint" id="peConstraintMatches" aria-live="polite"></p>`;
+    }
     if (section.title === "Preferences") {
       html += `<p class="pb-editor-hint">Select every down that applies. Each matches separately. Leave blank for no preference. Short is 1–3 yards, Medium 4–6 and Long 7+. Short Yardage alone leaves the down open.</p>
         <p class="pb-editor-hint" id="pePreferenceMatches" aria-live="polite"></p>`;
@@ -3339,6 +3343,20 @@ function _playEditorRefreshLivePreview() {
   const preview = document.getElementById("playEditorPreview");
   if (!preview || !document.getElementById("playEditorBody")) return;
   const draft = _playEditorCollectRelationDraft();
+  const answers = document.getElementById("peConstraintMatches");
+  if (answers) {
+    const terms = playConstraintTerms(draft);
+    const runtime = terms.length ? getPlaybookRuntimeIndex() : null;
+    if (runtime && !runtime.constraintAnswers) runtime.constraintAnswers = constraintAnswerIndex(plays);
+    const index = runtime?.constraintAnswers;
+    const text = terms.map((term) => {
+      const rows = matchingConstraintAnswers(index, plays[_editingMasterIdx] || draft, term);
+      if (!rows.length) return term + " — no matching play";
+      const names = rows.slice(0, 3).map((p) => [p.personnel, p.formation, p.play || p.basePlay || p.oneWord].filter(Boolean).join(" "));
+      return `${term} — ${rows.length} match${rows.length === 1 ? "" : "es"} · ${names.join(", ")}${rows.length > 3 ? " …" : ""}`;
+    }).join(" • ");
+    if (answers.textContent !== text) answers.textContent = text;
+  }
   const matches = document.getElementById("pePreferenceMatches");
   if (matches) {
     const ids = new Set(findMatchingCategories(draft));

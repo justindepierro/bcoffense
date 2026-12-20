@@ -1,6 +1,15 @@
 # How BCOffense labels a play
 
-Updated for v2227. Use this guide when a call looks assigned somewhere unexpected.
+Updated for v2228. Use this guide when a call looks assigned somewhere unexpected.
+
+## Trace a constraint or complement
+
+Enter one answer in each of **Constraint 1–3**. A slot matches another call’s complete Play Name, Base Play or One Word, ignoring case and extra spaces. Repeated references count once per source. For example, Boot matches a call named Boot or a play with Base Play Boot. Boot Right alone does not match Boot. Notes, tags and shared families cannot establish the relationship.
+
+- The editor previews matching calls. The Playbook Constraint & Complement Map counts declarations in the selected scope and checks for answers across the full Playbook. Offense Builder lets you inspect matching call names.
+- Game Plan Smart Builder suggests the answer for the Constraints bucket. A drafted answer must be a different source outside Holding. Saved snapshots keep their own fields. The Add action checks that the gap and candidate still exist. Calls with ambiguous transfer signatures require manual review.
+- Script can prioritize a pair in either order. This does not write a reciprocal constraint. Call Sheet suggestion priority uses exact Core, Situation or Answer play tags.
+- Opposite, Same As and Can remain separate editor links by ID. Constraint matching neither creates those links nor follows them to other calls.
 
 ## Trace a concept or group
 

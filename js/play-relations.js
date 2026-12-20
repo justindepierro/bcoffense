@@ -9,6 +9,48 @@
 // are never copied onto script/wristband/game-plan copies, and are coach-only
 // (the player release strips unknown play fields).
 
+// Constraint slots are directional references by name. They never create ID
+// links, and an Opposite, Same As or Can link cannot satisfy a slot by itself.
+function playConstraintTerms(play) {
+  const terms = new Map();
+  for (const value of [play?.constraint1, play?.constraint2, play?.constraint3]) {
+    const key = playConceptKey(value);
+    if (key && !terms.has(key)) terms.set(key, playConceptLabel(value));
+  }
+  return [...terms.values()];
+}
+
+function constraintAnswerKeys(play) {
+  if (!play || play.isSeparator || play._blank || play._divider) return [];
+  return [...new Set([play.play, play.basePlay, play.oneWord].map(playConceptKey).filter(Boolean))];
+}
+
+function distinctConstraintCalls(source, answer) {
+  if (!source || !answer || source === answer) return false;
+  const a = getStablePlaySourceId(source);
+  const b = getStablePlaySourceId(answer);
+  if (!!source.seasonMediaIsolated !== !!answer.seasonMediaIsolated) return false;
+  if (a && b) return a !== b;
+  // Unlinked historical copies cannot prove a distinct call by a new row ID.
+  return getPlayIdentityKey(source, WORKFLOW_CALL_FIELDS, { normalizeCase: true }) !==
+    getPlayIdentityKey(answer, WORKFLOW_CALL_FIELDS, { normalizeCase: true });
+}
+
+function constraintAnswerIndex(list) {
+  const index = new Map();
+  for (const play of list) {
+    for (const key of constraintAnswerKeys(play)) {
+      if (!index.has(key)) index.set(key, []);
+      index.get(key).push(play);
+    }
+  }
+  return index;
+}
+
+function matchingConstraintAnswers(index, source, term) {
+  return (index.get(playConceptKey(term)) || []).filter((answer) => distinctConstraintCalls(source, answer));
+}
+
 // Edit this list to teach the app more mirror vocabulary. Matching is
 // case-insensitive and whole-word; capitalization style of the source word is
 // preserved (Rt -> Lt, RT -> LT, rip -> liz).

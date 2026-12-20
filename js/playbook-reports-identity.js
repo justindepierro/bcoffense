@@ -1,20 +1,12 @@
 // playbook-reports-identity.js — Constraint Map + Identity Alignment report engines
 // Extracted from playbook-reports.js
 
+// Identity Alignment retains its existing vocabulary and classification rules.
 function _pbConstraintTerms(play) {
   const terms = [play?.constraint1, play?.constraint2, play?.constraint3]
     .map(_pbSituationClean)
     .filter(Boolean);
   return [...new Set(terms)];
-}
-
-function _pbConstraintConcept(play) {
-  return (
-    _pbSituationClean(play?.basePlay) ||
-    _pbSituationClean(play?.play) ||
-    _pbSituationClean(play?.type) ||
-    "No Concept"
-  );
 }
 
 function _pbConstraintAddFamily(row, play) {
@@ -25,12 +17,20 @@ function _pbConstraintAddFamily(row, play) {
 function _pbConstraintAnalyze(source) {
   const conceptMap = new Map();
   const complementMap = new Map();
+  const answers = constraintAnswerIndex(plays);
+  const conceptLabels = new Map();
+  const termLabels = new Map();
+  const labelFor = (labels, name) => {
+    const key = playConceptKey(name);
+    if (!labels.has(key)) labels.set(key, name);
+    return labels.get(key);
+  };
   let taggedPlays = 0;
   let totalLinks = 0;
 
   source.forEach((play) => {
-    const concept = _pbConstraintConcept(play);
-    const terms = _pbConstraintTerms(play);
+    const concept = labelFor(conceptLabels, playConceptLabel(play.basePlay) || "No Base Play");
+    const terms = playConstraintTerms(play).map((term) => labelFor(termLabels, term));
     if (terms.length) taggedPlays += 1;
 
     if (!conceptMap.has(concept)) {
@@ -59,6 +59,7 @@ function _pbConstraintAnalyze(source) {
       if (!complementMap.has(term)) {
         complementMap.set(term, {
           name: term,
+          unresolved: 0,
           count: 0,
           concepts: new Map(),
           families: { Run: 0, Pass: 0, RPO: 0, Other: 0 },
@@ -66,6 +67,7 @@ function _pbConstraintAnalyze(source) {
       }
       const complementRow = complementMap.get(term);
       complementRow.count += 1;
+      if (!matchingConstraintAnswers(answers, play, term).length) complementRow.unresolved += 1;
       complementRow.concepts.set(
         concept,
         (complementRow.concepts.get(concept) || 0) + 1,
@@ -105,6 +107,10 @@ function _pbConstraintSignals(analysis) {
     return ["No constraint/complement tags found in this scope. Add Constraint 1/2/3 values to map answers."];
   }
 
+  const unresolved = analysis.complementRows.filter((row) => row.unresolved);
+  if (unresolved.length) {
+    signals.push("No matching answer in the playbook for " + unresolved.slice(0, 6).map((row) => row.name).join(", ") + (unresolved.length > 6 ? ` and ${unresolved.length - 6} more.` : "."));
+  }
   const missing = analysis.total - analysis.taggedPlays;
   if (missing > 0) {
     signals.push(`${missing} play${missing === 1 ? "" : "s"} have no constraint/complement tags.`);
@@ -178,7 +184,7 @@ function _pbConstraintRenderComplements(analysis) {
         <div class="pb-constraint-complement-row">
           <div class="pb-balance-row-main">
             <strong>${escapeHtml(row.name)}</strong>
-            <span>${row.count} link${row.count === 1 ? "" : "s"} • ${pct}%</span>
+            <span>${row.count} reference${row.count === 1 ? "" : "s"} • ${pct}% • ${row.unresolved ? row.unresolved + " unmatched" : "Matched in Playbook"}</span>
           </div>
           <div class="pb-balance-meter" style="--bar-width:${pct}%"><i></i></div>
           <div class="pb-constraint-chips">
@@ -249,7 +255,7 @@ function openPlaybookConstraintMap(options = {}) {
           </div>
           <div class="pb-balance-card">
             <strong>${conceptPct}%</strong>
-            <span>Concepts Covered</span>
+            <span>Concepts Tagged</span>
           </div>
           <div class="pb-balance-card">
             <strong>${analysis.complementRows.length}</strong>

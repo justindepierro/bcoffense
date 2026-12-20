@@ -118,7 +118,7 @@ test("Offense Builder keeps keyboard focus and persists successful rating change
   await expect(detail(page).getByRole("table").getByRole("row")).toHaveCount(3);
   await page.screenshot({ path: testInfo.outputPath("offense-builder-detail.png"), animations: "disabled", scale: "css" });
 
-  await detail(page).getByRole("button", { name: "Open concept Counter GT" }).press("Enter");
+  await detail(page).getByRole("button", { name: "Open answer Counter GT · Audit Counter GT" }).press("Enter");
   const counterTitle = detail(page).getByRole("heading", { name: counter });
   await expect(counterTitle).toBeFocused();
   await playButton(page, buck).click();
@@ -166,7 +166,7 @@ test("Offense Builder recommendations and CSV describe the current playbook", as
   await expect(page.locator("#obStatTotal")).toHaveText("6");
   await expect(page.locator("#obStatRated")).toHaveText("2");
   await expect(page.locator("#obStatGaps")).toHaveText("1");
-  await expect(recs.locator(".ob-rec-msg").first()).toHaveText('Constraint "missing trap" referenced but not found as a base concept');
+  await expect(recs.locator(".ob-rec-msg").first()).toHaveText('Constraint "Missing Trap" has no matching answer in the playbook');
   await expect(recs).toContainText('"Buck Family" is dead vs Odd Front');
   await expect(recs).toContainText('"Audit Buck Sweep" depends on one player at RB: Taylor');
   await expect(recs).not.toContainText("skew heavily");
@@ -221,4 +221,23 @@ test("Offense Builder keeps both work panes reachable on a short desktop", async
   await expect(builder(page).getByRole("combobox", { name: "Play type" })).toBeInViewport();
   await assertNoHorizontalOverflow(page);
   await page.screenshot({ path: testInfo.outputPath("offense-builder-short-desktop.png"), animations: "disabled", scale: "css" });
+});
+
+test("Offense Builder lists each exact named answer and flags self-only references", async ({ page }) => {
+  const result = await page.evaluate(() => {
+    plays = [
+      { id: "a", play: "Power", constraint1: "Power", constraint2: "Boot", constraint3: "  BOOT " },
+      { id: "b", play: "Boot Right", notes: "Boot" },
+      { id: "c", play: "Boot" },
+      { id: "d", play: "Flood", oneWord: "boot" },
+    ];
+    _obRebuildMaps();
+    const gaps = obAnalyzeGaps(_obPlayMap, _obConceptMap, { Power: 5 });
+    return gaps.filter((rec) => rec.type === "missing-constraint").map((rec) => rec.message);
+  });
+  expect(result).toEqual(['Constraint "Power" has no matching answer in the playbook']);
+  await page.evaluate(() => obSelectPlay("Power"));
+  await expect(detail(page).getByRole("button", { name: /^Open answer Boot · / })).toHaveCount(2);
+  await detail(page).getByRole("button", { name: "Open answer Boot · Flood" }).click();
+  await expect(detail(page).locator("h3")).toContainText("Flood");
 });

@@ -24,8 +24,8 @@ assert.match(
 );
 assert.match(
   source,
-  /function obRenderPlayList\(\)[\s\S]*?const conceptKeysLower = new Set\([\s\S]*?Array\.from\(_obConceptMap\.keys\(\), \(key\) => String\(key\)\.toLowerCase\(\)\)[\s\S]*?conceptKeysLower\.has\(c\.toLowerCase\(\)\)/,
-  "Offense Builder computes one normalized concept lookup for its gap badges",
+  /function _obRebuildMaps\(\)[\s\S]*?const index = constraintAnswerIndex\(plays\)[\s\S]*?matchingConstraintAnswers\(index, source, term\)[\s\S]*?const hasGap = entry\.answerGroups\.some/,
+  "Offense Builder shares indexed answers between gap badges and detail actions",
 );
 const playListSource = source.slice(
   source.indexOf("function obRenderPlayList"),
@@ -54,7 +54,7 @@ assert.match(
 );
 assert.match(
   source,
-  /<button type="button" class="[\s\S]*?ob-constraint-chip[\s\S]*?data-concept=[\s\S]*?<button type="button" class="ob-constraint-chip ob-constraint-found ob-related-chip" data-related-play=/,
+  /<button type="button" class="[\s\S]*?ob-constraint-chip[\s\S]*?data-related-play=[\s\S]*?<button type="button" class="ob-constraint-chip ob-constraint-found ob-related-chip" data-related-play=/,
   "detail concept and related-play actions are native buttons",
 );
 assert.match(

@@ -1319,3 +1319,27 @@ test("add multiple tags to one play one at a time and remove only one after reop
     playFamily: "Trash,Screen", playSubfamily: "Fast,Boundary", series: "Opener,Week 1",
   });
 });
+
+test("constraint preview shows distinct exact answers without editing saved links", async ({ page }) => {
+  test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Requires isolated local storage.");
+  await page.evaluate(async () => {
+    closePlayEditor();
+    plays = [
+      { id: "source", play: "Power", constraint1: "Power", oppositeId: "mirror" },
+      { id: "mirror", play: "Power Left", oppositeId: "source" },
+      { id: "answer", play: "Flood", basePlay: "Boot Right" },
+      { id: "second", play: "Sail", oneWord: "Boot Right" },
+    ];
+    await storageManager.setPlaybook(plays);
+    filteredPlays = plays.slice();
+    invalidatePlaybookRuntimeIndex();
+    openPlayEditor(0);
+  });
+  const preview = page.locator("#peConstraintMatches");
+  await expect(preview).toContainText("Power — no matching play");
+  await page.locator("#pe-constraint1").fill("boot  RIGHT");
+  await expect(preview).toContainText("2 matches · Flood, Sail");
+  expect(await page.evaluate(async () => (await storageManager.getPlaybook())[0])).toMatchObject({
+    constraint1: "Power", oppositeId: "mirror",
+  });
+});

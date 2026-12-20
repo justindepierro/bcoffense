@@ -3,7 +3,7 @@ const { dismissFirstUse, goToTab, login } = require("./helpers");
 
 const wide = { id: "report-wide", type: "Run", personnel: "11", formation: "Trips", play: "Audit Wide Zone", basePlay: "Power",
   preferredDown: "1, 3rd, 1st", preferredDistance: "Short | Long | 1-3", preferredFieldPosition: "Fringe / High Red Zone", tempo: "Fast",
-  constraint1: "Boot", constraint2: "Boot", keyPlayer1: "X", keyPlayerName2: "Audit Receiver", hitChart1: "Left" };
+  constraint1: "Boot", constraint2: "  BOOT  ", keyPlayer1: "X", keyPlayerName2: "Audit Receiver", hitChart1: "Left" };
 const tag = { ...wide, id: "report-tag", play: "Audit Power Pass", type: "Pass", preferredDown: "2nd", preferredDistance: "Medium",
   preferredFieldPosition: "Backed Up", keyPlayer1: "", keyPlayerName2: "", hitChart1: "", constraint1: "", constraint2: "" };
 const fixture = [
@@ -279,6 +279,7 @@ test("Reports show known full counts, multi-value situation coverage, Vision slo
 
   const complements = await openReport(page, ...surfaces[3]);
   await expect(summary(complements, "Complements").locator("strong")).toHaveText("1");
+  await expect(complements).toContainText("No matching answer in the playbook for Boot.");
   await expect(summary(complements, "Concept Gaps").locator("strong")).toHaveText("2");
   await expect(section(complements, "Gaps")).toContainText("Thin complement menu • 4 plays");
   await expect(section(complements, "Gaps")).toContainText("No complements • 2 plays");

@@ -165,19 +165,25 @@ function obAnalyzeGaps(playMap, conceptMap, ratings) {
   });
 
   // Constraint coverage
-  const neededConstraints = new Set();
-  const constraintSources = {};
-
+  const answers = constraintAnswerIndex(plays);
+  const missing = new Map();
+  const check = (play, label) => {
+    for (const term of playConstraintTerms(play)) {
+      if (matchingConstraintAnswers(answers, play, term).length) continue;
+      const key = playConceptKey(term);
+      if (!missing.has(key)) missing.set(key, { term, sources: new Set() });
+      missing.get(key).sources.add(label);
+    }
+  };
+  for (const name of ratedPlayNames) {
+    for (const play of playMap.get(name).rows) {
+      if (!playConceptKey(play.basePlay)) check(play, name);
+    }
+  }
   activeConcepts.forEach((conceptName) => {
     const concept = conceptMap.get(conceptName);
     if (!concept) return;
-
-    concept.constraints.forEach((c) => {
-      const cLow = c.toLowerCase();
-      neededConstraints.add(cLow);
-      if (!constraintSources[cLow]) constraintSources[cLow] = [];
-      constraintSources[cLow].push(conceptName);
-    });
+    concept.plays.forEach((play) => check(play, conceptName));
 
     concept.deadVs.forEach((dv) => {
       recs.push({
@@ -191,27 +197,14 @@ function obAnalyzeGaps(playMap, conceptMap, ratings) {
     });
   });
 
-  neededConstraints.forEach((cLow) => {
-    const found = Array.from(conceptMap.keys()).some(
-      (k) => k.toLowerCase() === cLow,
-    );
-    if (!found) {
-      recs.push({
-        type: "missing-constraint",
-        severity: "critical",
-        concept: constraintSources[cLow]
-          ? constraintSources[cLow].join(", ")
-          : "",
-        message:
-          'Constraint "' +
-          cLow +
-          '" referenced but not found as a base concept',
-        suggestion:
-          'Add plays that use "' +
-          cLow +
-          '" as the base play, or verify spelling',
-      });
-    }
+  missing.forEach(({ term, sources }) => {
+    recs.push({
+      type: "missing-constraint",
+      severity: "critical",
+      concept: [...sources].join(", "),
+      message: `Constraint "${term}" has no matching answer in the playbook`,
+      suggestion: "Check the answer’s Play Name, Base Play or One Word in the editor.",
+    });
   });
 
   // Per-play analysis for rated plays
@@ -305,6 +298,20 @@ function _obRebuildMaps() {
   const concepts = playNameVocabulary({ key: "basePlay" });
   _obPlayMap = obBuildPlayMap(concepts);
   _obConceptMap = obBuildConceptMap(concepts);
+  const index = constraintAnswerIndex(plays);
+  for (const entry of _obPlayMap.values()) {
+    const groups = new Map();
+    for (const source of entry.rows) {
+      for (const term of playConstraintTerms(source)) {
+        const key = playConceptKey(term);
+        if (!groups.has(key)) groups.set(key, { term, answers: new Set() });
+        for (const answer of matchingConstraintAnswers(index, source, term)) {
+          groups.get(key).answers.add(answer);
+        }
+      }
+    }
+    entry.answerGroups = [...groups.values()];
+  }
 }
 
 // ── Filtering ──────────────────────────────────────────────────────
@@ -476,10 +483,6 @@ function obRenderPlayList() {
 
   let entries = obGetFilteredPlays();
   const ratings = obLoadRatings();
-  const conceptKeysLower = new Set(
-    Array.from(_obConceptMap.keys(), (key) => String(key).toLowerCase()),
-  );
-
   if (entries.length === 0) {
     listEl.innerHTML =
       '<div class="empty-state"><p class="empty-state__text">No plays match your filters</p></div>';
@@ -495,11 +498,7 @@ function obRenderPlayList() {
     const formationCount = entry.formations.size;
     const rowCount = entry.rows.length;
     const basePlays = Array.from(entry.basePlays).join(", ");
-    const hasGap =
-      entry.constraints.size > 0 &&
-      Array.from(entry.constraints).some(function (c) {
-        return !conceptKeysLower.has(c.toLowerCase());
-      });
+    const hasGap = entry.answerGroups.some(({ answers }) => !answers.size);
 
     html +=
       '<article class="ob-card' +
@@ -529,10 +528,10 @@ function obRenderPlayList() {
     if (rowCount > 1)
       html +=
         '<span class="ob-meta-tag">\u{1F4CB} ' + rowCount + " rows</span>";
-    if (entry.constraints.size > 0)
+    if (entry.answerGroups.length)
       html +=
         '<span class="ob-meta-tag ob-meta-constraint">\u{1F517} ' +
-        entry.constraints.size +
+        entry.answerGroups.length +
         "</span>";
     if (hasGap)
       html += '<span class="ob-meta-tag ob-meta-gap">\u26A0\uFE0F Gap</span>';
@@ -777,35 +776,18 @@ function _obBuildDetailHtml() {
 
   // Constraints
   const constraintParts = [];
-  if (entry.constraints.size > 0) {
-    entry.constraints.forEach(function (c) {
-      const exists =
-        _obConceptMap &&
-        Array.from(_obConceptMap.keys()).some(function (k) {
-          return k.toLowerCase() === c.toLowerCase();
-        });
-      const chipClass =
-        "ob-constraint-chip " +
-        (exists ? "ob-constraint-found" : "ob-constraint-missing");
-      const chipText = escapeHtml(c) + " " + (exists ? "\u2705" : "\u26A0\uFE0F");
-      constraintParts.push(
-        exists
-          ? '<button type="button" class="' +
-            chipClass +
-            '" data-concept="' +
-            obEscapeAttr(c) +
-            '" title="Open related concept" aria-label="Open concept ' +
-            obEscapeAttr(c) +
-            '">' +
-            chipText +
-            "</button>"
-          : '<span class="' +
-            chipClass +
-            '" title="Not in playbook">' +
-            chipText +
-            "</span>",
-      );
-    });
+  for (const { term, answers } of entry.answerGroups) {
+    if (!answers.size) {
+      constraintParts.push(`<span class="ob-constraint-chip ob-constraint-missing" title="No matching answer">${escapeHtml(term)} ⚠️</span>`);
+      continue;
+    }
+    const names = new Set([...answers].map((play) => String(play.play || "").trim()));
+    for (const name of names) {
+      const label = name ? term + " · " + name : term;
+      constraintParts.push(name && name !== entry.name
+        ? `<button type="button" class="ob-constraint-chip ob-constraint-found" data-related-play="${obEscapeAttr(name)}" aria-label="Open answer ${obEscapeAttr(label)}">${escapeHtml(label)} ✅</button>`
+        : `<span class="ob-constraint-chip ob-constraint-found">${escapeHtml(label)} ✅</span>`);
+    }
   }
   const constraintHtml =
     constraintParts.length > 0
@@ -1069,30 +1051,6 @@ function _obBuildDetailHtml() {
 function _obAttachDetailHandlers() {
   const panel = document.getElementById("obDetailPanel");
   if (!panel) return;
-
-  // Constraint chip -> jump to a play under that concept
-  const conceptChips = panel.querySelectorAll(
-    ".ob-constraint-chip[data-concept]",
-  );
-  for (let i = 0; i < conceptChips.length; i++) {
-    conceptChips[i].addEventListener("click", function () {
-      const concept = this.dataset.concept;
-      if (!_obPlayMap) return;
-      for (const entry of _obPlayMap) {
-        const playName = entry[0];
-        const data = entry[1];
-        if (
-          Array.from(data.basePlays).some(function (bp) {
-            return bp.toLowerCase() === concept.toLowerCase();
-          })
-        ) {
-          obSelectPlay(playName);
-          focusLayerElement(document.querySelector("#obDetailPanel h3"));
-          return;
-        }
-      }
-    });
-  }
 
   // Related play chip -> jump to that play
   const relatedChips = panel.querySelectorAll("[data-related-play]");

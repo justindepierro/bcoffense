@@ -1123,7 +1123,7 @@ function _gpFilterAnyFieldMatches(play, fields, target) {
   const wanted = _gpFilterNorm(target);
   if (!wanted) return true;
   return fields.some((field) => {
-    if (field === "basePlay") return playConceptKey(play?.basePlay) === playConceptKey(wanted);
+    if (field === "basePlay" || /^constraint[123]$/.test(field)) return playConceptKey(play?.[field]) === playConceptKey(wanted);
     if (PLAY_GROUP_FIELDS.some(({ key }) => key === field)) {
       const name = playGroupName(wanted, field);
       return playClassificationValues(play, field).some((tag) => _gpFilterValueMatches(tag, name));

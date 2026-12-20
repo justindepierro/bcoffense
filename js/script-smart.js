@@ -124,30 +124,12 @@ function getSmartScriptConfig() {
 
 function areConstraintLinked(playA, playB) {
   if (!playA || !playB) return false;
-  const aConstraints = [playA.constraint1, playA.constraint2, playA.constraint3]
-    .filter(Boolean)
-    .map((constraint) => constraint.toLowerCase().trim());
-  const bConstraints = [playB.constraint1, playB.constraint2, playB.constraint3]
-    .filter(Boolean)
-    .map((constraint) => constraint.toLowerCase().trim());
-  const aPlay = (playA.play || "").toLowerCase().trim();
-  const bPlay = (playB.play || "").toLowerCase().trim();
-  const aBase = (playA.basePlay || "").toLowerCase().trim();
-  const bBase = (playB.basePlay || "").toLowerCase().trim();
-
-  if (
-    aConstraints.length > 0 &&
-    (aConstraints.includes(bPlay) || aConstraints.includes(bBase))
-  ) {
-    return true;
-  }
-  if (
-    bConstraints.length > 0 &&
-    (bConstraints.includes(aPlay) || bConstraints.includes(aBase))
-  ) {
-    return true;
-  }
-  return false;
+  if (!distinctConstraintCalls(playA, playB)) return false;
+  const names = (source, target) => {
+    const keys = constraintAnswerKeys(target);
+    return playConstraintTerms(source).some((term) => keys.includes(playConceptKey(term)));
+  };
+  return names(playA, playB) || names(playB, playA);
 }
 
 function scoreCandidate(candidate, pos, placed, config) {

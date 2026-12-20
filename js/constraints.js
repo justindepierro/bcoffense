@@ -1037,16 +1037,10 @@ function evaluateCallSheet(cs) {
  * @returns {number} sort order (lower = higher priority)
  */
 function _playRank(play) {
-  const tags = [
-    play.playTag1,
-    play.playTag2,
-    play.constraint1,
-    play.constraint2,
-    play.oneWord,
-  ].map((t) => _normalize(t || ""));
-  if (tags.some((t) => t.includes("core"))) return 0;
-  if (tags.some((t) => t.includes("situation"))) return 1;
-  if (tags.some((t) => t.includes("answer"))) return 2;
+  const tags = [play.playTag1, play.playTag2].map((tag) => _normalize(tag || ""));
+  if (tags.includes("core")) return 0;
+  if (tags.includes("situation")) return 1;
+  if (tags.includes("answer")) return 2;
   return 3;
 }
 

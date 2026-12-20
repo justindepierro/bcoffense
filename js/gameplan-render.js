@@ -19,7 +19,9 @@ function _gpUniqueFilterValues(fields) {
   if (typeof plays === "undefined" || !Array.isArray(plays)) return [];
   plays.forEach((play) => {
     sourceFields.forEach((field) => {
-      const options = field === "basePlay" || PLAY_GROUP_FIELDS.some(({ key }) => key === field)
+      const options = /^constraint[123]$/.test(field)
+        ? [playConceptLabel(play?.[field])]
+        : field === "basePlay" || PLAY_GROUP_FIELDS.some(({ key }) => key === field)
         ? playClassificationValues(play, field)
         : Object.hasOwn(PLAY_PREFERENCES, field)
         ? playPreferenceLabels(field, play?.[field])

@@ -429,3 +429,47 @@ test("Third-down preferences filter the library without adding calls to the draf
   await expect(page.locator("#gpLibraryList")).toContainText("Audit Fill Power");
   expect(await page.evaluate(() => _gpLoadBoards())).toEqual(before);
 });
+
+test("only exact distinct answers satisfy drafted constraints or earn Script pairing", async ({ page }) => {
+  const result = await page.evaluate(async () => {
+    const source = { id: "a", type: "Run", play: "Power", basePlay: "Power", constraint1: "  Boot  Right ", constraint2: "BOOT RIGHT", constraint3: "Power", oppositeId: "b", canPlayId: "b", sameAsIds: ["c"] };
+    const near = { id: "b", type: "Pass", play: "Boot Right Now", notes: "Boot Right", playFamily: "Boot Right" };
+    const word = { id: "c", type: "Movement", play: "Flood", oneWord: "boot right" };
+    const base = { id: "d", type: "Movement", play: "Sail", basePlay: "Boot Right" };
+    const name = { id: "e", type: "Movement", play: "Boot Right" };
+    plays = [source, near, word, base, name];
+    await storageManager.setPlaybook(plays);
+    invalidatePlaybookRuntimeIndex();
+    const board = _gpCreateEmptyBoard();
+    board.assignments.Run = [source];
+    board.assignments.Pass = [near];
+    board.assignments[GP_HOLDING_ID] = [name];
+    _gpSaveBoards({ [_gpActiveOpponentKey()]: board });
+    const snapshot = async () => JSON.stringify([plays, await storageManager.getPlaybook(), _gpLoadBoards()]);
+    const before = await snapshot();
+    const recs = _gpBuildSmartPlanRecommendations();
+    const group = recs.groups.find((item) => item.id === "constraints");
+    const gaps = recs.balance.missingComplements;
+    const ids = (item) => item.candidates.map(({ play }) => play.id).sort();
+    const checked = {
+      targets: ids(group),
+      missing: gaps.map((gap) => [gap.target, ids(gap)]),
+      linked: [near, word, base, name, { ...source }, { ...source, id: "draft", sourcePlayId: source.id }]
+        .map((p) => areConstraintLinked(p, source)),
+      rank: [_playRank({ constraint1: "Core", oneWord: "Answer" }), _playRank({ playTag1: "Score" }), _playRank({ playTag2: "CORE" })],
+      unchanged: before === await snapshot(),
+    };
+    board.assignments.Movement = [word];
+    _gpSaveBoards({ [_gpActiveOpponentKey()]: board });
+    const updated = await snapshot();
+    addSmartGamePlanBalanceComplement(JSON.stringify({ target: "Boot Right", sig: _gpPlaySignature(base) }));
+    checked.staleBlocked = updated === await snapshot();
+    checked.remaining = _gpBuildSmartPlanRecommendations().balance.missingComplements.map((gap) => gap.target);
+    return checked;
+  });
+  expect(result).toEqual({
+    targets: ["c", "d", "e"], missing: [["Boot Right", ["c", "d", "e"]], ["Power", []]],
+    linked: [false, true, true, true, false, false], rank: [3, 3, 0], unchanged: true,
+    staleBlocked: true, remaining: ["Power"],
+  });
+});
