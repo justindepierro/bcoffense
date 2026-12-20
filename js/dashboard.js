@@ -51,6 +51,14 @@ function focusMobileCoachNotes() {
   }
 }
 
+function focusDashSchedule() {
+  const section = document.getElementById("dashScheduleSection");
+  if (!section || section.hidden) return;
+  section.tabIndex = -1;
+  section.focus({ preventScroll: true });
+  section.scrollIntoView({ block: "start", behavior: "instant" });
+}
+
 function focusDashOpponentSelect() {
   if (typeof showTab === "function") showTab("dashboard");
   requestAnimationFrame(() => {
@@ -874,4 +882,271 @@ function continueToModule(tabName, trigger) {
   if (tabName !== "tendencies" || currentActiveTab !== "tendencies") return;
   const { index } = resolveGameWeekOpponent(tendenciesOpponents);
   if (index !== null) selectTendenciesOpponent(index);
+}
+
+// Coach-only, read-only inspection. Use raw records so scans never hydrate,
+// reconcile or save a library, and never create an empty opponent board.
+const DASH_INTEGRITY_KINDS = {
+  missing: ["Missing links", "link"],
+  ambiguous: ["Ambiguous matches", "arrows-exchange"],
+  stale: ["Changed copies", "clock"],
+  conflict: ["Conflicting labels", "tag"],
+};
+const DASH_INTEGRITY_MODULES = {
+  playbook: "Playbook", gameplan: "Game Plan", script: "Practice Script",
+  callsheet: "Call Sheet", wristband: "Wristband",
+};
+
+function canReviewDashIntegrity() {
+  const user = getCurrentAuthUser();
+  return (user?.role === "admin" || user?.role === "coach") && !user.managedCoach &&
+    canAccessTab("dashboard") && canAccessTab("playbook") && !getSelectedGameWeekArchive();
+}
+
+function buildDashIntegrityReport(includeSaved = false) {
+  if (!canReviewDashIntegrity()) return null;
+  const report = { rows: [], skipped: [], checked: 0, sources: plays.length };
+  const ids = new Map();
+  const calls = new Map();
+  const groups = buildCallClassificationIndex(plays);
+  const addKey = (map, key) => map.set(key, (map.get(key) || 0) + 1);
+  const idKey = (p) => JSON.stringify([p.seasonMediaIsolated === true, getStablePlaySourceId(p)]);
+  const name = (p) => [p.personnel, p.formation, p.formTag1, p.formTag2, p.back, p.shift, p.motion,
+    p.protection, p.play || p.oneWord, p.playTag1, p.playTag2].filter(Boolean).join(" ") || "Unnamed call";
+  const finding = (kind, module, location, play, detail) =>
+    report.rows.push({ kind, module, location, call: name(play), detail });
+  for (const play of plays) {
+    if (!play) continue;
+    if (getStablePlaySourceId(play)) addKey(ids, idKey(play));
+    if (!play.seasonMediaIsolated && play.play) addKey(calls, workflowCallKey(play));
+  }
+  plays.forEach((play, index) => {
+    if (!play) return;
+    const place = "Playbook row " + (index + 1);
+    if (ids.get(idKey(play)) > 1) {
+      finding("ambiguous", "playbook", place, play, "Multiple Playbook records share this source ID.");
+    }
+    const group = groups.get(play);
+    if (!group) return;
+    const differences = [];
+    if (group.types.size > 1) differences.push("Type · " + [...group.types.values()].join(" / "));
+    if (group.bases.size > 1) differences.push("Base play · " + [...group.bases.values()].join(" / "));
+    if (differences.length) finding("conflict", "playbook", place, play, differences.join(" • "));
+  });
+
+  const labels = {
+    type: "Type", basePlay: "Base play", preferredDown: "Down", preferredDistance: "Distance",
+    preferredSituation: "Situation", preferredFieldPosition: "Field position", preferredHash: "Hash",
+  };
+  function compare(field, value) {
+    if (field === "type") return playConceptKey(canonicalPlayType(value));
+    if (PLAY_PREFERENCES[field]) return JSON.stringify(playPreferenceValues(field, value).sort());
+    return playConceptKey(value);
+  }
+  function inspect(play, module, location, custom) {
+    if (!play || typeof play !== "object" || play.isSeparator || play.isBlank || play._blank || play._divider) return;
+    report.checked++;
+    const source = resolveWorkflowPlay(play);
+    const id = getStablePlaySourceId(play);
+    const candidates = id ? ids.get(idKey(play)) : !play.seasonMediaIsolated && calls.get(workflowCallKey(play));
+    if (candidates > 1) {
+      finding("ambiguous", module, location, play, candidates + (id ? " records share this source ID." : " Playbook calls match this copy without an ID."));
+      return;
+    }
+    if (!source) {
+      finding("missing", module, location, play, id ? "Source ID “" + id + "” is absent from this Playbook." :
+        "No unique Playbook link. This may be a manual call.");
+      return;
+    }
+    const variant = module === "wristband" ? getWristbandVariantId(play, custom)
+      : (module === "script" && play.scriptPersonnelVariantId) || play.personnelVariantId || "base";
+    if (variant !== "base" && !getPlayPersonnelVariant(source, variant)) {
+      finding("missing", module, location, play, "Personnel version “" + variant + "” is unavailable on " + name(source) + ".");
+      return;
+    }
+    if (source === play) return;
+    const effective = variant === "base" ? source : getEffectivePlayVariant(source, variant);
+    const changes = [];
+    for (const field of WORKFLOW_CALL_FIELDS) {
+      if (!Object.hasOwn(play, field)) continue;
+      const stored = compare(field, play[field]);
+      if (stored === compare(field, source[field]) || stored === compare(field, effective[field])) continue;
+      if (field === "personnel" && play.scriptPersonnelOverride) continue;
+      const label = labels[field] || field.replace(/([A-Z])/g, " $1").toLowerCase();
+      changes.push(label + " · " + (play[field] || "blank") + " → " + (effective[field] || "blank"));
+    }
+    for (const field of Object.keys(PLAY_PREFERENCES)) {
+      if (Object.hasOwn(play, field) && compare(field, play[field]) !== compare(field, source[field])) {
+        changes.push(labels[field] + " · " + (play[field] || "blank") + " → " + (source[field] || "blank"));
+      }
+    }
+    if (changes.length) finding("stale", module, location, play, changes.join("  •  "));
+  }
+  const read = (key, fallback) => storageManager.get(key, fallback, { throwOnError: true });
+  function scan(module, label, visit) {
+    if (!canAccessTab(module)) return;
+    try { visit(); } catch (error) {
+      report.skipped.push(label);
+      console.warn("Dashboard could not inspect " + label, error);
+    }
+  }
+  function plan(board, title) {
+    for (const [id, entries] of Object.entries(board?.assignments || {})) {
+      entries.forEach((p, i) => inspect(p, "gameplan", [title, _gpBoxLabel(id, board), i + 1].join(" · ")));
+    }
+  }
+  function practice(entries, title) {
+    let period = "";
+    entries.forEach((p, i) => {
+      if (p?.isSeparator) period = p.label;
+      else inspect(p, "script", [title, period, "Row " + (i + 1)].filter(Boolean).join(" · "));
+    });
+  }
+  function sheet(data, settings, title) {
+    const { nextFront, nextBack } = buildCallSheetCategoryLists(settings);
+    const names = new Map([...nextFront, ...nextBack].map((cat) => [cat.id, settings?.customNames?.[cat.id] || cat.name]));
+    for (const [id, bucket] of Object.entries(data)) {
+      for (const side of ["left", "right"]) {
+        bucket?.[side]?.forEach((p, i) => inspect(p, "callsheet",
+          [title, names.get(id) || id, side + " " + (i + 1)].join(" · ")));
+      }
+    }
+  }
+  function band(record, title) {
+    record.cards.forEach((card, index) => {
+      for (const { play, custom, cellIdx } of getWristbandRecordCells(record, index)) {
+        const number = getWristbandRecordCellNumber(record, index, cellIdx);
+        inspect(play, "wristband", [title, card.name || "Card " + (index + 1), "#" + number].join(" · "), custom);
+      }
+    });
+  }
+  scan("gameplan", "Game Plan", () => {
+    const boards = read(STORAGE_KEYS.GAME_PLAN_BOARDS, {});
+    const active = _gpActiveOpponentKey();
+    for (const [key, board] of Object.entries(boards)) {
+      if (key === active || includeSaved) plan(board, key === "__unassigned__" ? "Unassigned" : key);
+    }
+  });
+  scan("script", "Practice Script", () => practice(script, "Open practice"));
+  scan("callsheet", "Call Sheet", () => sheet(
+    callSheetNeedsInit ? _csReadWorkingRecord(STORAGE_KEYS.CALL_SHEET, {}) : callSheet,
+    callSheetNeedsInit ? _csReadWorkingRecord(STORAGE_KEYS.CALL_SHEET_SETTINGS, {}) : callSheetSettings, "Working sheet"));
+  scan("wristband", "Wristband", () => band({
+    cards: wristbandCards, cellStyles: cellCustomizations, numberStyle: wbNumberStyle,
+    wristbandColumns: wbClassicColumns, wristbandType: wbPlayerCardMode ? "player" : "classic",
+  }, "Open band"));
+  if (includeSaved) {
+    scan("gameplan", "Saved plans", () => {
+      for (const [key, snapshots] of Object.entries(read(STORAGE_KEYS.GAME_PLAN_SNAPSHOTS, {}))) {
+        snapshots.forEach((s) => plan(s.board, "Saved · " + key + " · " + s.name));
+      }
+    });
+    scan("script", "Saved practices", () => {
+      for (const s of Object.values(read(STORAGE_KEYS.SAVED_SCRIPTS, []))) {
+        if (!s.deletedAt) practice(s.plays, "Saved · " + s.name);
+      }
+    });
+    scan("callsheet", "Sheet snapshots", () => {
+      for (const s of read(STORAGE_KEYS.CALLSHEET_SNAPSHOTS, [])) sheet(s.data, s.settings || {}, "Snapshot · " + s.name);
+    });
+    scan("wristband", "Saved bands", () => {
+      for (const s of read(STORAGE_KEYS.SAVED_WRISTBANDS, [])) band(s, "Saved · " + s.title);
+    });
+  }
+  return report;
+}
+
+function closeDashIntegrity() {
+  const overlay = document.getElementById("dashIntegrityOverlay");
+  if (!overlay) return;
+  closeLayer(overlay);
+  overlay.remove();
+}
+
+function openDashIntegrity(kind = "") {
+  if (!canReviewDashIntegrity()) return;
+  closeDashIntegrity();
+  const overlay = document.createElement("div");
+  overlay.className = "custom-modal-overlay visible";
+  overlay.id = "dashIntegrityOverlay";
+  overlay.dataset.action = "closeDashIntegrityOverlay";
+  overlay.innerHTML = `<section class="custom-modal" role="dialog" aria-modal="true" aria-labelledby="dashIntegrityTitle">
+    <div class="custom-modal-header">
+      <h3 id="dashIntegrityTitle">${communicationIcon("shield-check")} Data integrity</h3>
+      <button class="modal-close" aria-label="Close" data-action="closeDashIntegrity">×</button>
+    </div>
+    <div class="custom-modal-body">
+      <p>Read-only review. Changes show the saved value → current Play Editor value. Manual adjustments and older snapshots may be intentional.</p>
+      <div class="di-tools">
+        <select id="diScope" data-auth-allow-input="true" aria-label="Work to inspect" data-onchange="refreshDashIntegrity">
+          <option value="open">Current work</option><option value="all">Current + saved work</option>
+        </select>
+        <select id="diKind" data-auth-allow-input="true" aria-label="Finding type" data-onchange="filterDashIntegrity">
+          <option value="">All findings</option>
+          ${Object.entries(DASH_INTEGRITY_KINDS).map(([key, [label]]) => `<option value="${key}">${label}</option>`).join("")}
+        </select>
+        <select id="diModule" data-auth-allow-input="true" aria-label="Workspace" data-onchange="filterDashIntegrity">
+          <option value="">All workspaces</option>
+          ${Object.entries(DASH_INTEGRITY_MODULES).filter(([key]) => canAccessTab(key)).map(([key, label]) => `<option value="${key}">${label}</option>`).join("")}
+        </select>
+        <input type="search" id="diSearch" aria-label="Search findings" placeholder="Find a play or location" data-oninput="filterDashIntegrity" data-auth-allow-input="true">
+      </div>
+      <p id="diScopeNote"></p>
+      <div id="diCount" role="status"></div>
+      <div id="diResults"></div>
+      <button class="btn btn-sm" data-action="showMoreDashIntegrity" hidden>Show more</button>
+    </div>
+    <div class="custom-modal-footer">
+      <button class="btn btn-sm" data-action="refreshDashIntegrity">${communicationIcon("refresh")} Check again</button>
+      <button class="btn btn-sm btn-primary" data-action="closeDashIntegrity">Done</button>
+    </div>
+  </section>`;
+  document.body.appendChild(overlay);
+  overlay.querySelector("#diKind").value = kind || "";
+  refreshDashIntegrity();
+  openLayer(overlay, {
+    blocking: true, initialFocus: overlay.querySelector("#diSearch"),
+    scrollElement: overlay.querySelector(".custom-modal-body"), onEscape: closeDashIntegrity,
+  });
+}
+
+function refreshDashIntegrity() {
+  const modal = document.getElementById("dashIntegrityOverlay");
+  if (!modal || !canReviewDashIntegrity()) return closeDashIntegrity();
+  const saved = modal.querySelector("#diScope").value === "all";
+  modal.querySelector("#diScopeNote").textContent = saved
+    ? "Includes other boards, named plans, saved practices, sheet snapshots and saved bands. Each placement is checked separately."
+    : "Playbook, active board, open practice, working sheet and visible wristband cells.";
+  modal.report = buildDashIntegrityReport(saved);
+  filterDashIntegrity();
+}
+
+function showMoreDashIntegrity() {
+  filterDashIntegrity(true);
+}
+
+function filterDashIntegrity(more = false) {
+  const modal = document.getElementById("dashIntegrityOverlay");
+  if (!modal || !canReviewDashIntegrity()) return closeDashIntegrity();
+  const { rows, skipped, checked, sources } = modal.report;
+  const kind = modal.querySelector("#diKind").value;
+  const module = modal.querySelector("#diModule").value;
+  const query = modal.querySelector("#diSearch").value.trim().toLowerCase();
+  const matches = rows.filter((r) => (!kind || kind === r.kind) && (!module || module === r.module) &&
+    (!query || [r.call, r.location, r.detail].join(" ").toLowerCase().includes(query)));
+  modal.limit = more === true ? modal.limit + 40 : 40;
+  modal.querySelector("#diCount").textContent = [
+    matches.length + " of " + rows.length + " findings", sources + " Playbook rows", checked + " copies checked",
+    skipped.length ? "Could not check " + skipped.join(", ") : "",
+  ].filter(Boolean).join(" · ");
+  const results = modal.querySelector("#diResults");
+  results.innerHTML = matches.slice(0, modal.limit).map((r) => `
+    <article class="di-result">
+      <div><strong>${escapeHtml(r.call)}</strong><span>${DASH_INTEGRITY_KINDS[r.kind][0]}</span></div>
+      <small>${DASH_INTEGRITY_MODULES[r.module]} · ${escapeHtml(r.location)}</small>
+      <p>${escapeHtml(r.detail)}</p>
+    </article>`).join("");
+  if (!matches.length) results.textContent = rows.length ? "No findings match these filters."
+    : !sources && !checked ? "No calls to check yet." : "No findings in the records checked.";
+  modal.querySelector('[data-action="showMoreDashIntegrity"]').hidden = modal.limit >= matches.length;
 }

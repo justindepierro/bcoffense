@@ -160,3 +160,86 @@ test("Dashboard switching honors Stay and follows the selected opponent after a 
   await expect(page.locator("#gwBarOpponent")).toHaveText("Audit Wolves");
   await expect(select.locator("option:checked")).toHaveText("Audit Wolves (0 plays)");
 });
+
+test("Data integrity distinguishes missing links, ambiguous calls, changed copies and label conflicts without writes", async ({ page }) => {
+  const card = page.locator("#dashIntegrityCard");
+  const report = page.getByRole("dialog", { name: "Data integrity" });
+  await page.evaluate(() => {
+    const option = { id: "keep", type: "Option", play: "Keep", formation: "Ace", preferredDown: "2,3" };
+    const twin = { type: "Run", play: "Power", formation: "Wing" };
+    plays = [option, { ...twin, id: "a" }, { ...twin, id: "b" }, { ...twin, type: "Pass", id: "c" }];
+    invalidatePlaybookRuntimeIndex();
+    setGameWeek(0, "Week 1");
+    const board = _gpCreateEmptyBoard();
+    board.assignments.Run = [twin, { ...option, preferredDown: "3rd / 2nd", type: "Run Option" }];
+    _gpSaveBoards({ "Audit Owls": board });
+    script = [{ isSeparator: true, label: "Team" }, { ...option, play: "Old keep", preferredDown: "1" }];
+    callSheetNeedsInit = true;
+    storageManager.set(STORAGE_KEYS.CALL_SHEET, { "3rd-long": {
+      left: [{ ...option, id: "removed" }, { _blank: true }], right: [{ _divider: true }],
+    } });
+    wristbandCards = [{ name: "Red", data: [option, { id: "covered", play: "Merged" }], merges: [0] }];
+    cellCustomizations = { "0-0": { personnelVariantId: "retired" } };
+    storageManager.set(STORAGE_KEYS.SAVED_SCRIPTS, [{ name: "Friday", plays: [{ ...option, play: "Old Friday" }] }]);
+    storageManager.set(STORAGE_KEYS.SAVED_WRISTBANDS, [{ title: "Blue", cards: [[{ ...option, seasonMediaIsolated: true, mediaId: "keep" }]] }]);
+    storageManager.set(STORAGE_KEYS.GAME_PLAN_SNAPSHOTS, { Owls: [{ name: "Backup", board }] });
+    storageManager.set(STORAGE_KEYS.CALLSHEET_SNAPSHOTS, [{ name: "Thursday", data: {
+      Run: { left: [{ ...option, play: "Snapshot keep" }] },
+    } }]);
+    renderDashboard();
+  });
+  const snapshot = () => page.evaluate(() => JSON.stringify([plays, script, wristbandCards, cellCustomizations,
+    ...["SAVED_SCRIPTS", "SAVED_WRISTBANDS", "GAME_PLAN_BOARDS", "GAME_PLAN_SNAPSHOTS", "CALL_SHEET", "CALLSHEET_SNAPSHOTS"]
+      .map((key) => storageManager.get(STORAGE_KEYS[key]))]));
+  const before = await snapshot();
+  await expect(card).toContainText("4 Playbook rows · 5 working copies checked");
+  await expect(card).toContainText("7 to review");
+  await expect(page.locator(".dash-week-score")).toContainText("7 of 8 checks");
+  await expect(page.locator(".dash-command-metrics")).toContainText("1 Sheet Calls", { useInnerText: true });
+  const missing = card.getByRole("button", { name: /Missing links/ });
+  await missing.press("Enter");
+  await expect(report).toBeVisible();
+  await expect(report.locator(".di-result")).toHaveCount(2);
+  await expect(report).toContainText("retired");
+  await expect(report).toContainText("removed");
+  await expect(report).not.toContainText("Merged");
+  await report.getByLabel("Finding type").selectOption("stale");
+  await expect(report.locator(".di-result")).toHaveCount(1);
+  await expect(report).toContainText("Down · 1 → 2,3");
+  await report.getByLabel("Work to inspect").selectOption("all");
+  await expect(report.locator(".di-result")).toHaveCount(3);
+  await report.getByLabel("Workspace").selectOption("script");
+  await report.getByLabel("Search findings").fill("friday");
+  await expect(report.locator(".di-result")).toHaveCount(1);
+  await expect(report).toContainText("Old Friday");
+  await report.getByRole("button", { name: "Check again" }).click();
+  await expect(report).toContainText("Old Friday");
+  await page.keyboard.press("Escape");
+  await expect(report).toHaveCount(0);
+  await expect(missing).toBeFocused();
+  expect(await snapshot()).toBe(before);
+});
+
+test("Coach Home handles inaccessible saved records and long findings on a narrow screen", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.evaluate(() => {
+    script = Array.from({ length: 45 }, (_, id) => ({ id: "gone-" + id, play: "Long<call>" + "x".repeat(85) }));
+    const get = storageManager.get.bind(storageManager);
+    storageManager.get = (key, ...args) => {
+      if (key === STORAGE_KEYS.CALLSHEET_SNAPSHOTS) throw new Error("Unavailable fixture");
+      return get(key, ...args);
+    };
+    renderDashboard();
+  });
+  await page.locator("#coachDailyHome").getByRole("button", { name: "Data integrity" }).click();
+  const report = page.getByRole("dialog", { name: "Data integrity" });
+  await report.getByLabel("Work to inspect").selectOption("all");
+  await expect(report).toContainText("Could not check Sheet snapshots");
+  await expect(report).toContainText("Long<call>");
+  await expect(report.locator(".di-result")).toHaveCount(40);
+  await report.getByRole("button", { name: "Show more" }).click();
+  await expect(report.locator(".di-result")).toHaveCount(45);
+  expect(await report.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+  await report.getByRole("button", { name: "Done" }).click();
+  await expect(report).toHaveCount(0);
+});

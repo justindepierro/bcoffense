@@ -103,15 +103,24 @@ function _dashFindGameWeekOpponent(gw, opponents) {
   return resolveGameWeekOpponent(opponents, gw).opponent;
 }
 
+function _dashSheetStats() {
+  try {
+    const sheet = callSheetNeedsInit ? _csReadWorkingRecord(STORAGE_KEYS.CALL_SHEET, {}) : callSheet;
+    const counts = Object.values(sheet).map(_dashSheetCount);
+    return { count: counts.reduce((sum, value) => sum + value, 0), filled: counts.filter(Boolean).length };
+  } catch (error) {
+    console.warn("Dashboard Call Sheet count unavailable", error);
+    return { count: 0, filled: 0 };
+  }
+}
+
 function _dashCountCallSheetPlays() {
-  if (typeof callSheet === "undefined" || !callSheet) return 0;
-  return Object.values(callSheet).reduce(
-    (sum, data) =>
-      sum +
-      (Array.isArray(data?.left) ? data.left.length : 0) +
-      (Array.isArray(data?.right) ? data.right.length : 0),
-    0,
-  );
+  return _dashSheetStats().count;
+}
+
+function _dashSheetCount(bucket) {
+  return ["left", "right"].reduce((sum, side) => sum + (Array.isArray(bucket?.[side])
+    ? bucket[side].filter((p) => p && !p._blank && !p._divider).length : 0), 0);
 }
 
 function _dashGetBoardGamePlanCount() {
@@ -120,7 +129,7 @@ function _dashGetBoardGamePlanCount() {
 
 function _dashGetScriptPlayCount() {
   return Array.isArray(script)
-    ? script.filter((play) => play && !play.isSeparator).length
+    ? script.filter((play) => play && !play.isSeparator && !play.isBlank).length
     : 0;
 }
 
@@ -130,14 +139,10 @@ function _dashGetPlaybookCount() {
 
 function _dashGetWristbandPlayCount() {
   if (!Array.isArray(wristbandCards)) return 0;
-  return wristbandCards.reduce((sum, card) => {
-    const cells = Array.isArray(card?.data)
-      ? card.data
-      : Array.isArray(card)
-        ? card
-        : [];
-    return sum + cells.filter((play) => play !== null && play !== undefined).length;
-  }, 0);
+  return countWristbandRecordPlays({
+    cards: wristbandCards, wristbandColumns: wbClassicColumns,
+    wristbandType: wbPlayerCardMode ? "player" : "classic",
+  });
 }
 
 function _dashGetTimestamp(value) {
@@ -812,18 +817,12 @@ function _dashBuildGameWeekMetrics(gw, opponents) {
   const wristbandCount = _dashGetWristbandPlayCount();
   const callSheetCount = _dashCountCallSheetPlays();
   const notesReady = Boolean(String(gw.notes || "").trim());
-  const readinessChecks = [
-    playbookCount > 0,
-    Boolean(gw.opponentName),
-    scoutCount > 0,
-    boardPlanCount > 0,
-    scriptCount > 0,
-    wristbandCount > 0,
-    callSheetCount > 0,
-    notesReady,
-  ];
-  const readyCount = readinessChecks.filter(Boolean).length;
-  const readiness = Math.round((readyCount / readinessChecks.length) * 100);
+  const checklist = _dashBuildPrepChecklist({
+    playbookCount, scoutCount, taggedPlanCount, boardPlanCount, scriptCount,
+    wristbandCount, callSheetCount, notesReady,
+  }, gw);
+  const readyCount = checklist.filter((item) => item.done).length;
+  const readiness = Math.round((readyCount / checklist.length) * 100);
   let status = "Needs setup";
   if (readiness >= 85) status = "Ready";
   else if (readiness >= 50) status = "In progress";
@@ -839,6 +838,7 @@ function _dashBuildGameWeekMetrics(gw, opponents) {
     wristbandCount,
     callSheetCount,
     notesReady,
+    checklist,
     readiness,
     status,
   };
@@ -923,7 +923,8 @@ function _dashBuildPrepChecklist(metrics, gw) {
 function _dashBuildPrepChecklistItem(item) {
   const action = _dashBuildActionAttrs(item.action, item.arg);
   return `<button class="dash-prep-item ${item.done ? "is-done" : "is-open"}" type="button"${action}>
-    <span class="dash-prep-status" aria-hidden="true">${item.done ? "✓" : "!"}</span>
+    <span class="sr-only">${item.done ? "Complete" : "Open"}</span>
+    <span class="dash-prep-status" aria-hidden="true">${item.done ? communicationIcon("check") : ""}</span>
     <span class="dash-prep-copy">
       <span class="dash-prep-label">${escapeHtml(item.label)}</span>
       <span class="dash-prep-detail">${escapeHtml(item.detail)}</span>
@@ -931,30 +932,26 @@ function _dashBuildPrepChecklistItem(item) {
   </button>`;
 }
 
-function _dashBuildReadinessGapRows(gaps) {
-  if (!Array.isArray(gaps) || gaps.length === 0) {
-    return `<button class="dash-readiness-gap is-clean" type="button" data-action="showTab" data-arg="gameplan">
-      <span class="dash-readiness-gap-marker" aria-hidden="true">✓</span>
-      <span class="dash-readiness-gap-copy">
-        <span class="dash-readiness-gap-label">Core prep complete</span>
-        <span class="dash-readiness-gap-detail">Review the game plan or print staff materials.</span>
-      </span>
-    </button>`;
-  }
-  return gaps
-    .slice(0, 4)
-    .map((gap, idx) => {
-      const action = _dashBuildActionAttrs(gap.action, gap.arg);
-      return `<button class="dash-readiness-gap" type="button"${action}>
-        <span class="dash-readiness-gap-marker" aria-hidden="true">${idx + 1}</span>
-        <span class="dash-readiness-gap-copy">
-          <span class="dash-readiness-gap-label">${escapeHtml(gap.label)}</span>
-          <span class="dash-readiness-gap-detail">${escapeHtml(gap.detail)}</span>
-        </span>
-      </button>`;
-    })
-    .join("");
+function _dashIntegrityCard(report) {
+  if (!report) return "";
+  const counts = new Map();
+  for (const row of report.rows) counts.set(row.kind, (counts.get(row.kind) || 0) + 1);
+  const total = report.rows.length;
+  const status = report.skipped.length ? "Incomplete" : total ? total + " to review"
+    : report.checked || report.sources ? "All clear" : "No calls";
+  return `<section id="dashIntegrityCard" class="dash-review-card" aria-labelledby="dashIntegrityHeading">
+    <div class="dash-review-head"><h4 id="dashIntegrityHeading">${communicationIcon("shield-check")} Data integrity</h4>
+      <span class="dash-review-state${total || report.skipped.length ? " has-issues" : ""}">${status}</span></div>
+    <p>${report.sources} Playbook rows · ${report.checked} working copies checked</p>
+    ${Object.entries(DASH_INTEGRITY_KINDS).map(([key, [label, icon]]) => `
+      <button class="dash-issue-row" data-action="openDashIntegrity" data-arg="${key}">
+        ${communicationIcon(icon)}<span>${label}</span><b class="${counts.has(key) ? "has-issues" : ""}">${counts.get(key) || 0}</b>
+        ${communicationIcon("chevron-right")}
+      </button>`).join("")}
+    <button class="dash-review-link" data-action="openDashIntegrity">View full report ${communicationIcon("arrow-right")}</button>
+  </section>`;
 }
+
 
 function _dashBuildActionQueue(metrics, gw) {
   const items = [];
@@ -1468,6 +1465,8 @@ const _dashHomeMarkup = new WeakMap();
 let _dashPlayerHeroObserver = null;
 
 window.addEventListener("bc-auth-context-changed", () => {
+  closeDashIntegrity();
+  document.getElementById("dashIntegrityCard")?.remove();
   _dashPlayerHeroObserver?.disconnect();
   _dashPlayerHeroObserver = null;
   for (const id of ["playerDashboardIntro", "playerDashboardStudy"]) {
@@ -2074,24 +2073,20 @@ function openArchivedGameWeekArtifact(archive, tab, trigger) {
 function renderGameWeekCommandCenter(gw, opponents, archive = getSelectedGameWeekArchive()) {
   const section = document.getElementById("dashCommandCenter");
   if (!section) return;
+  section.classList.toggle("is-live-week", !archive);
   if (archive) {
+    closeDashIntegrity();
     _dashRenderArchivedGameWeek(section, archive);
     return;
   }
   const metrics = _dashBuildGameWeekMetrics(gw, opponents);
   const ts = _dashGetModuleTimestamps();
   const statusClass = _dashStatusClass(metrics.readiness);
-  const checklist = _dashBuildPrepChecklist(metrics, gw);
+  const checklist = metrics.checklist;
   const openItems = checklist.filter((item) => !item.done).length;
   const checklistHtml = checklist.map(_dashBuildPrepChecklistItem).join("");
-  const readinessGaps = checklist.filter((item) => !item.done);
-  const readinessGapHtml = _dashBuildReadinessGapRows(readinessGaps);
+  const integrity = buildDashIntegrityReport();
   const readinessDoneCount = checklist.length - openItems;
-  const readinessPct = Math.max(0, Math.min(100, metrics.readiness));
-  const readinessGapLabel =
-    openItems === 0
-      ? "No gaps open"
-      : `${openItems} gap${openItems === 1 ? "" : "s"} open`;
   const queue = _dashBuildActionQueue(metrics, gw);
   const queueHtml = queue.map(_dashBuildActionQueueItem).join("");
   const activeQueueCount = queue.filter((item) => item.level !== "clean").length;
@@ -2112,97 +2107,77 @@ function renderGameWeekCommandCenter(gw, opponents, archive = getSelectedGameWee
 
   section.innerHTML = `
     <div class="dash-command-main">
+      <svg class="dash-play-art" viewBox="0 0 380 168" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true">
+        <path d="M12 119H367" stroke-dasharray="6 7" opacity=".6"/>
+        <g stroke-linejoin="round" stroke-linecap="round">
+          <path d="M45 124V65L89 21m-14 1 14-1-1 14M127 124V74l65-45m-13-2 13 2-3 13M271 124V70l-48-33m3 13-3-13 13-2M329 124V22m-9 9 9-9 9 9"/>
+          <path d="M179 151Q94 146 94 87V54m-9 9 9-9 9 9" stroke="#f3c879"/>
+          <circle cx="179" cy="132" r="6"/><circle cx="45" cy="132" r="6"/><circle cx="127" cy="132" r="6"/><circle cx="271" cy="132" r="6"/><circle cx="329" cy="132" r="6"/>
+          <path d="M150 127h10v10h-10zM198 127h10v10h-10zM222 127h10v10h-10zM246 127h10v10h-10z"/>
+        </g>
+      </svg>
       <div class="dash-command-title-group">
-        <span class="dash-command-eyebrow">Game Week Command Center</span>
+        <span class="dash-command-eyebrow">${communicationIcon("ball-american-football")} ${escapeHtml(weekLabel)}</span>
         <h3>${escapeHtml(opponentLabel)}</h3>
-        <div class="dash-command-meta">
-          <span>${escapeHtml(weekLabel)}</span>
-          <span>${escapeHtml(scheduleMeta)}</span>
+        <div class="dash-command-meta">${communicationIcon("calendar")} ${escapeHtml(scheduleMeta)}</div>
+        <div class="dash-command-actions">
+          ${primaryAction}
+          <button class="btn btn-sm" data-action="continueToModule" data-arg="tendencies">Scouting</button>
+          <button class="btn btn-sm" data-action="showTab" data-arg="callsheet">Call Sheet</button>
+          <button class="btn btn-sm" data-action="printFullGamePlan">${communicationIcon("printer")} Print Packet</button>
         </div>
       </div>
-      <div class="dash-command-readiness ${statusClass}">
-        <strong>${metrics.readiness}%</strong>
-        <span>${escapeHtml(metrics.status)}</span>
-      </div>
-    </div>
-    <div class="dash-readiness-panel" aria-label="Readiness score with actionable gaps">
-      <div class="dash-readiness-score">
-        <span class="dash-command-eyebrow">Readiness Score</span>
-        <div class="dash-readiness-score-row">
-          <strong>${metrics.readiness}%</strong>
-          <span>${readinessDoneCount}/${checklist.length} checks</span>
-        </div>
-        <div class="dash-readiness-track" aria-hidden="true">
-          <span style="--dash-readiness-pct:${readinessPct}%"></span>
-        </div>
-        <p>${openItems === 0 ? "All weekly readiness checks are complete." : "Close the next gaps to move this week toward game-ready."}</p>
-      </div>
-      <div class="dash-readiness-gaps">
-        <div class="dash-readiness-gaps-head">
-          <span class="dash-focus-title">Actionable Gaps</span>
-          <span class="dash-readiness-gap-count">${escapeHtml(readinessGapLabel)}</span>
-        </div>
-        <div class="dash-readiness-gap-list">
-          ${readinessGapHtml}
-        </div>
+      <div class="dash-week-score ${statusClass}">
+        <strong style="--readiness:${metrics.readiness}%">${metrics.readiness}%</strong>
+        <div><span>Week readiness</span><b>${readinessDoneCount} of ${checklist.length} checks</b></div>
       </div>
     </div>
     <div class="dash-command-metrics" aria-label="Game week status metrics">
       <button class="dash-command-metric ${_dashMetricStatus(metrics.scoutCount)}" type="button" data-action="continueToModule" data-arg="tendencies">
-        <strong>${metrics.scoutCount}</strong>
+        ${communicationIcon("eye")}<strong>${metrics.scoutCount}</strong>
         <span>Scout Plays</span>
         ${ts.tendencies ? `<span class="dash-metric-time">${escapeHtml(ts.tendencies)}</span>` : ""}
       </button>
       <button class="dash-command-metric ${_dashMetricStatus(metrics.taggedPlanCount)}" type="button" data-action="continueToModule" data-arg="gameplan">
-        <strong>${metrics.taggedPlanCount}</strong>
+        ${communicationIcon("tag")}<strong>${metrics.taggedPlanCount}</strong>
         <span>Tagged Calls</span>
       </button>
       <button class="dash-command-metric ${_dashMetricStatus(metrics.boardPlanCount)}" type="button" data-action="continueToModule" data-arg="gameplan">
-        <strong>${metrics.boardPlanCount}</strong>
+        ${communicationIcon("layout-grid")}<strong>${metrics.boardPlanCount}</strong>
         <span>Board Calls</span>
       </button>
       <button class="dash-command-metric ${_dashMetricStatus(metrics.scriptCount)}" type="button" data-action="continueToModule" data-arg="script">
-        <strong>${metrics.scriptCount}</strong>
+        ${communicationIcon("clipboard-list")}<strong>${metrics.scriptCount}</strong>
         <span>Script Calls</span>
         ${ts.script ? `<span class="dash-metric-time">${escapeHtml(ts.script)}</span>` : ""}
       </button>
       <button class="dash-command-metric ${_dashMetricStatus(metrics.wristbandCount)}" type="button" data-action="continueToModule" data-arg="wristband">
-        <strong>${metrics.wristbandCount}</strong>
+        ${communicationIcon("cards")}<strong>${metrics.wristbandCount}</strong>
         <span>Wristband</span>
         ${ts.wristband ? `<span class="dash-metric-time">${escapeHtml(ts.wristband)}</span>` : ""}
       </button>
       <button class="dash-command-metric ${_dashMetricStatus(metrics.callSheetCount)}" type="button" data-action="continueToModule" data-arg="callsheet">
-        <strong>${metrics.callSheetCount}</strong>
+        ${communicationIcon("columns-2")}<strong>${metrics.callSheetCount}</strong>
         <span>Sheet Calls</span>
         ${ts.callsheet ? `<span class="dash-metric-time">${escapeHtml(ts.callsheet)}</span>` : ""}
       </button>
       <button class="dash-command-metric ${metrics.notesReady ? "is-good" : "is-empty"}" type="button" data-action="focusMobileCoachNotes">
-        <strong>${metrics.notesReady ? "Yes" : "No"}</strong>
+        ${communicationIcon("file-pencil")}<strong>${metrics.notesReady ? "Yes" : "No"}</strong>
         <span>Notes</span>
       </button>
     </div>
-    <div class="dash-command-actions">
-      ${primaryAction}
-      <button class="btn btn-sm" data-action="continueToModule" data-arg="tendencies">Scouting</button>
-      <button class="btn btn-sm" data-action="showTab" data-arg="callsheet">Call Sheet</button>
-      <button class="btn btn-sm" data-action="printFullGamePlan">Print Packet</button>
+    <div class="dash-review-grid">
+      <section class="dash-review-card" aria-label="Game week prep checklist">
+        <div class="dash-review-head"><h4>${communicationIcon("clipboard-list")} Prep checklist</h4>
+          <span class="dash-review-state${openItems ? " has-issues" : ""}">${openItems ? openItems + " left" : "Complete"}</span></div>
+        <div class="dash-prep-grid">${checklistHtml}</div>
+      </section>
+      ${_dashIntegrityCard(integrity)}
     </div>
     <div class="dash-week-actions">
       <button class="btn btn-sm btn-secondary" data-action="startNewGameWeek">${communicationIcon("calendar")} Start New Week</button>
       ${gw.opponentName ? `<button class="btn btn-sm" data-action="resumeCurrentWeek">${communicationIcon("arrow-back-up")} Resume Week</button>` : ""}
     </div>
-    <details class="dash-prep-checklist dash-command-disclosure" aria-label="Game week prep checklist"${openItems ? " open" : ""}>
-      <summary class="dash-prep-header">
-        <div>
-          <span class="dash-command-eyebrow">Prep Checklist</span>
-          <h4>${openItems === 0 ? "All core prep is covered" : `${openItems} prep gap${openItems === 1 ? "" : "s"} open`}</h4>
-        </div>
-        <span class="dash-prep-count">${checklist.length - openItems}/${checklist.length}</span>
-      </summary>
-      <div class="dash-prep-grid">
-        ${checklistHtml}
-      </div>
-    </details>
     <details class="dash-action-queue dash-command-disclosure" aria-label="Unfinished work and stale saved artifacts"${activeQueueCount ? " open" : ""}>
       <summary class="dash-action-header">
         <div>
@@ -2444,17 +2419,7 @@ function renderDashboard() {
         [],
       );
 
-      let csPlayCount = 0;
-      let csCatsFilled = 0;
-      if (typeof callSheet !== "undefined") {
-        Object.values(callSheet).forEach((data) => {
-          const count = (data.left || []).length + (data.right || []).length;
-          if (count > 0) {
-            csPlayCount += count;
-            csCatsFilled++;
-          }
-        });
-      }
+      const { count: csPlayCount, filled: csCatsFilled } = _dashSheetStats();
 
       const oppPlays = activeOpponent.opponent?.plays?.length || 0;
 

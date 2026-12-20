@@ -452,6 +452,25 @@ function playConceptKey(value) {
   return playConceptLabel(value).toLowerCase();
 }
 
+// Both the full Classification Audit and Coach Home compare the same
+// football call, excluding its labels and tempo from the grouping key.
+function buildCallClassificationIndex(list) {
+  const fields = WORKFLOW_CALL_FIELDS.filter((key) => !["type", "basePlay", "tempo"].includes(key));
+  const calls = new Map();
+  const byPlay = new Map();
+  for (const play of list) {
+    if (!playConceptLabel(play?.play)) continue;
+    const key = JSON.stringify(fields.map((field) => playConceptKey(play[field])));
+    if (!calls.has(key)) calls.set(key, { types: new Map(), bases: new Map() });
+    const group = calls.get(key);
+    const type = canonicalPlayType(play.type);
+    if (type) group.types.set(type.toLowerCase(), type);
+    if (playConceptKey(play.basePlay)) group.bases.set(playConceptKey(play.basePlay), playConceptLabel(play.basePlay));
+    byPlay.set(play, group);
+  }
+  return byPlay;
+}
+
 function playClassificationValues(play, key) {
   if (key === "basePlay") {
     const concept = playConceptLabel(play?.basePlay);

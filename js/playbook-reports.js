@@ -1040,21 +1040,12 @@ function _pbClassificationAudit(list, { categories, sheet, settings }, board) {
   }
   const answers = constraintAnswerIndex(list);
   const ids = new Map();
-  const calls = new Map();
+  const calls = buildCallClassificationIndex(list);
   const placements = new Map();
-  const fields = WORKFLOW_CALL_FIELDS.filter((key) => !["type", "basePlay", "tempo"].includes(key));
-  const callKey = (p) => JSON.stringify(fields.map((field) => playConceptKey(p[field])));
   for (const play of list) {
     if (!play) continue;
     const id = _pbRelId(play);
     if (id) ids.set(id, ids.has(id) ? null : play);
-    if (!playConceptLabel(play.play)) continue;
-    const key = callKey(play);
-    if (!calls.has(key)) calls.set(key, { types: new Map(), bases: new Map() });
-    const { types, bases } = calls.get(key);
-    const type = canonicalPlayType(play.type);
-    if (type) types.set(type.toLowerCase(), type);
-    if (playConceptKey(play.basePlay)) bases.set(playConceptKey(play.basePlay), playConceptLabel(play.basePlay));
   }
 
   for (const cat of categories) {
@@ -1091,7 +1082,7 @@ function _pbClassificationAudit(list, { categories, sheet, settings }, board) {
     else if (!PLAY_TYPE_LOOKUP.has(playTypeLookupKey(type)) && type.toLowerCase() !== "opener") {
       add("Labels", "Custom type “" + type + "” has no built-in run/pass rule.");
     }
-    const call = calls.get(callKey(play));
+    const call = calls.get(play);
     if (call) {
       for (const [label, values] of [["Play Type", call.types], ["Base Play", call.bases]]) {
         if (values.size > 1) add("Labels", label + " differs on the same call · " + [...values.values()].join(" / "));

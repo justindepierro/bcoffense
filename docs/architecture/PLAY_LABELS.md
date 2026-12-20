@@ -1,6 +1,17 @@
 # How BCOffense labels a play
 
-Updated for v2243. Use this guide when a call looks assigned somewhere unexpected.
+Updated for v2244. Use this guide when a call looks assigned somewhere unexpected.
+
+## Review the current week
+
+From **Dashboard → Data integrity**, choose a finding or **View full report**. On a phone, use **Data integrity** beside Coach Home. Full-access coaches and admins can search by call or location and filter by workspace. The review checks the Playbook, active board, open practice, working Call Sheet and visible Wristband cells. **Current + saved work** adds other opponents’ boards, named plans, saved practices, sheet snapshots and saved bands.
+
+- **Missing links** include missing source IDs, unmatched older calls and unavailable personnel versions.
+- **Ambiguous matches** flag duplicate source IDs or multiple possible sources for an older copy.
+- **Changed copies** show the stored value → current editor value. Compare the named placement before changing anything. Manual adjustments and snapshots can intentionally differ.
+- **Conflicting labels** use the Classification Audit’s full-call grouping for type and base play.
+
+Each placement is checked separately. The report never edits records or infers a declaration from a box. If a workspace could not be checked, the report names it.
 
 ## When two calls look alike
 
