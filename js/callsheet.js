@@ -37,8 +37,8 @@ function getHiddenCallSheetCategoryIds(settings = callSheetSettings) {
   );
 }
 
-function rebuildCallSheetCategoryRegistry() {
-  const customCategories = getCustomCallSheetCategoriesFromSettings();
+function buildCallSheetCategoryLists(settings) {
+  const customCategories = getCustomCallSheetCategoriesFromSettings(settings);
   const nextFront = [
     ...BASE_CALLSHEET_FRONT.map((cat) => ({ ...cat })),
     ...customCategories.front.map((cat) => ({
@@ -56,6 +56,11 @@ function rebuildCallSheetCategoryRegistry() {
     })),
   ];
 
+  return { nextFront, nextBack };
+}
+
+function rebuildCallSheetCategoryRegistry() {
+  const { nextFront, nextBack } = buildCallSheetCategoryLists(callSheetSettings);
   CALLSHEET_FRONT.splice(0, CALLSHEET_FRONT.length, ...nextFront);
   CALLSHEET_BACK.splice(0, CALLSHEET_BACK.length, ...nextBack);
   CALLSHEET_CATEGORIES.splice(

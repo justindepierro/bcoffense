@@ -7451,6 +7451,7 @@ body.shell-tablet #playbook .pb-card-actions {
   body.shell-tablet.is-mobile-screen.is-staff-mobile-shell:not([data-auth-role="player"])
     :is(
       #playbookCatCleanupOverlay,
+      #playbookClassificationOverlay,
       #playbookConstraintOverlay,
       #playbookIdentityOverlay
     ).app-layer-active {
@@ -7464,6 +7465,7 @@ body.shell-tablet #playbook .pb-card-actions {
   body.shell-tablet.is-mobile-screen.is-staff-mobile-shell:not([data-auth-role="player"])
     :is(
       #playbookCatCleanupOverlay,
+      #playbookClassificationOverlay,
       #playbookConstraintOverlay,
       #playbookIdentityOverlay
     ).app-layer-safe-area {
@@ -7476,6 +7478,7 @@ body.shell-tablet #playbook .pb-card-actions {
   body.shell-tablet.is-mobile-screen.is-staff-mobile-shell:not([data-auth-role="player"])
     :is(
       #playbookCatCleanupOverlay,
+      #playbookClassificationOverlay,
       #playbookConstraintOverlay,
       #playbookIdentityOverlay
     )
@@ -7487,6 +7490,7 @@ body.shell-tablet #playbook .pb-card-actions {
   body.shell-tablet.is-mobile-screen.is-staff-mobile-shell:not([data-auth-role="player"])
     :is(
       #playbookCatCleanupOverlay,
+      #playbookClassificationOverlay,
       #playbookConstraintOverlay,
       #playbookIdentityOverlay
     )
@@ -7509,6 +7513,7 @@ body.shell-tablet #playbook .pb-card-actions {
   body.shell-tablet.is-mobile-screen.is-staff-mobile-shell:not([data-auth-role="player"])
     :is(
       #playbookCatCleanupOverlay,
+      #playbookClassificationOverlay,
       #playbookConstraintOverlay,
       #playbookIdentityOverlay
     )
@@ -7526,6 +7531,7 @@ body.shell-tablet #playbook .pb-card-actions {
   body.shell-tablet.is-mobile-screen.is-staff-mobile-shell:not([data-auth-role="player"])
     :is(
       #playbookCatCleanupOverlay,
+      #playbookClassificationOverlay,
       #playbookConstraintOverlay,
       #playbookIdentityOverlay
     )
@@ -9654,4 +9660,50 @@ body.shell-phone:has(#playbook.pb-filter-open) :is(.quick-tools, .mobile-primary
       }
     }
   }
+}
+
+/* Classification Audit uses the shared report scroll container. */
+#pbAuditTitle { margin-right: auto; }
+#playbookClassificationOverlay .modal-close {
+  min-width: var(--tap-min);
+  min-height: var(--tap-min);
+  border-radius: var(--radius-md);
+}
+.pb-audit-row:focus { outline: 2px solid var(--color-text-secondary); }
+.pb-audit-tools {
+  display: grid;
+  grid-template-columns: 1fr 2fr 1.2fr;
+  gap: var(--space-sm);
+}
+.pb-audit-tools > * {
+  min-width: 0;
+  width: 100%;
+  min-height: var(--tap-min);
+}
+.pb-audit-summary { font-weight: 600; }
+.pb-audit-rows { display: grid; gap: var(--space-sm); min-width: 0; }
+.pb-audit-row {
+  padding: var(--space-md);
+  border: 1px solid var(--color-border-light);
+  border-radius: var(--radius-md);
+  background: var(--color-bg-light);
+  overflow-wrap: anywhere;
+}
+.pb-audit-note {
+  font-size: var(--font-size-sm);
+  color: var(--color-text-secondary);
+  margin-right: auto;
+}
+.pb-audit-finding {
+  display: grid;
+  grid-template-columns: 7em minmax(0, 1fr);
+  gap: var(--space-sm);
+  margin-top: var(--space-sm);
+  padding-top: var(--space-sm);
+  border-top: 1px solid var(--color-border-light);
+}
+#playbookClassificationOverlay [hidden] { display: none; }
+@media (max-width: 680px) {
+  .pb-audit-tools, .pb-audit-finding { grid-template-columns: minmax(0, 1fr); }
+  #playbookClassificationOverlay .custom-modal-actions .pb-audit-note { flex: 1; min-width: 0; }
 }

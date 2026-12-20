@@ -978,3 +978,232 @@ const PB_IDENTITY_STAPLES = [
     description: "Double, tunnel, influence, middle, or named weekly screens.",
   },
 ];
+
+// Read only. Build the reference indexes from the full Playbook even when
+// the report is narrowed to a view. Never hydrate or save a sheet here.
+function _pbAuditSheet() {
+  if (!callSheetNeedsInit || _csHasPendingAuthoredWrites()) {
+    return { sheet: callSheet, categories: CALLSHEET_CATEGORIES, settings: callSheetSettings, label: "Loaded Call Sheet" };
+  }
+  try {
+    const sheet = _csReadWorkingRecord(STORAGE_KEYS.CALL_SHEET, null);
+    const settings = _csReadWorkingRecord(STORAGE_KEYS.CALL_SHEET_SETTINGS, null) || {};
+    const { nextFront, nextBack } = buildCallSheetCategoryLists(settings);
+    return { sheet: sheet || {}, categories: [...nextFront, ...nextBack], settings, label: sheet ? "Saved Call Sheet" : "No saved Call Sheet" };
+  } catch {
+    return { sheet: {}, categories: [], settings: {}, label: "Call Sheet unavailable · placements skipped" };
+  }
+}
+
+function _pbClassificationAudit(list, { categories, sheet, settings }) {
+  const answers = constraintAnswerIndex(list);
+  const ids = new Map();
+  const calls = new Map();
+  const placements = new Map();
+  const fields = WORKFLOW_CALL_FIELDS.filter((key) => !["type", "basePlay", "tempo"].includes(key));
+  const callKey = (p) => JSON.stringify(fields.map((field) => playConceptKey(p[field])));
+  for (const play of list) {
+    if (!play) continue;
+    const id = _pbRelId(play);
+    if (id) ids.set(id, ids.has(id) ? null : play);
+    if (!playConceptLabel(play.play)) continue;
+    const key = callKey(play);
+    if (!calls.has(key)) calls.set(key, { types: new Map(), bases: new Map() });
+    const { types, bases } = calls.get(key);
+    const type = canonicalPlayType(play.type);
+    if (type) types.set(type.toLowerCase(), type);
+    if (playConceptKey(play.basePlay)) bases.set(playConceptKey(play.basePlay), playConceptLabel(play.basePlay));
+  }
+
+  for (const cat of categories) {
+    if (cat.manual) continue;
+    const rule = cat.criteria || {
+      down: cat.down ? [cat.down] : [],
+      distance: cat.distance ? [cat.distance] : [],
+    };
+    const criteria = {
+      down: Array.isArray(rule.down) ? rule.down : [],
+      distance: Array.isArray(rule.distance) ? rule.distance : [],
+    };
+    if (!criteria.down.length && !criteria.distance.length) continue;
+    for (const side of ["left", "right"]) {
+      const entries = sheet[cat.id]?.[side];
+      if (!Array.isArray(entries)) continue;
+      for (const copy of entries) {
+        const source = resolveWorkflowPlay(copy);
+        if (!source) continue;
+        if (matchPlayPreferenceCriteria(source, criteria) !== false) continue;
+        if (!placements.has(source)) placements.set(source, new Set());
+        const expected = [criteria.down.join("/"), criteria.distance.join("/")].filter(Boolean).join(" · ");
+        placements.get(source).add((settings.customNames?.[cat.id] || cat.name) + " (" + expected + ")");
+      }
+    }
+  }
+
+  return list.map((play, index) => {
+    if (!play) return null;
+    const findings = [];
+    const add = (group, message) => findings.push({ group, message });
+    const type = playConceptLabel(play.type);
+    if (!type) add("Labels", "Play Type is blank.");
+    else if (!PLAY_TYPE_LOOKUP.has(playTypeLookupKey(type)) && type.toLowerCase() !== "opener") {
+      add("Labels", "Custom type “" + type + "” has no built-in run/pass rule.");
+    }
+    const call = calls.get(callKey(play));
+    if (call) {
+      for (const [label, values] of [["Play Type", call.types], ["Base Play", call.bases]]) {
+        if (values.size > 1) add("Labels", label + " differs on the same call · " + [...values.values()].join(" / "));
+      }
+    }
+    if (playGroupNames(play.playSubfamily, "playSubfamily").length && !playGroupNames(play.playFamily, "playFamily").length) {
+      add("Labels", "Subfamily “" + play.playSubfamily + "” has no Play Family.");
+    }
+    const downs = playPreferenceLabels("preferredDown", play.preferredDown);
+    const distances = playPreferenceLabels("preferredDistance", play.preferredDistance);
+    const other = downs.filter((down) => !PLAY_PREFERENCES.preferredDown.includes(down));
+    if (other.length) add("Labels", "Down filter cannot read “" + other.join(", ") + "” as individual downs.");
+    for (const situation of playPreferenceLabels("preferredSituation", play.preferredSituation)) {
+      const match = situation.match(/^(first|second|third|fourth|1st|2nd|3rd|4th)\s+down$/i);
+      if (!match) continue;
+      const down = playPreferenceLabel("preferredDown", match[1]);
+      if (!downs.includes(down)) {
+        add("Labels", `Situation “${situation}” is separate from Down. Editor down · ${downs.join("/") || "unset"}.`);
+      }
+    }
+    for (const name of placements.get(play) || []) {
+      add("Call Sheet", name + " · Editor down " + (downs.join("/") || "unset") + ", distance " + (distances.join("/") || "unset") + ". This placement may be intentional.");
+    }
+
+    for (const term of playConstraintTerms(play)) {
+      if (matchingConstraintAnswers(answers, play, term).length) continue;
+      const self = constraintAnswerKeys(play).includes(playConceptKey(term));
+      add("Constraints", "“" + term + "” " + (self ? "matches only this call." : "has no matching Play Name, Base Play or One Word."));
+    }
+
+    const id = _pbRelId(play);
+    if (id && !ids.get(id)) add("Links", "Multiple plays use ID “" + id + "”.");
+    const same = new Set(_pbRelIdList(play));
+    const opposite = String(play.oppositeId ?? "").trim();
+    if (opposite && same.has(opposite)) add("Links", "The same target is marked Opposite and Same As.");
+    for (const [label, raw] of [["Opposite", opposite], ["Can", play.canPlayId], ...[...same].map((target) => ["Same As", target])]) {
+      const target = String(raw ?? "").trim();
+      if (!target) continue;
+      const linked = ids.get(target);
+      if (id === target) add("Links", label + " points back to this play.");
+      else if (!linked) add("Links", label + " target “" + target + "” is " + (ids.has(target) ? "ambiguous." : "missing."));
+      else if (label === "Opposite" && String(linked.oppositeId ?? "").trim() !== id) {
+        add("Links", "Opposite “" + (linked.play || target) + "” does not point back.");
+      } else if (label === "Same As" && !_pbRelIdList(linked).includes(id)) {
+        add("Links", "Same As “" + (linked.play || target) + "” does not point back.");
+      }
+    }
+    return { play, index, findings };
+  }).filter(Boolean);
+}
+
+function openPlaybookClassificationAudit(options = {}) {
+  if (!isActionAllowedForRole("openPlaybookClassificationAudit")) return;
+  const scope = _pbBalanceScope();
+  const current = new Set(scope.plays);
+  const sheet = _pbAuditSheet();
+  const rows = _pbClassificationAudit(plays, sheet);
+  _pbDiscardReportOverlay("playbookClassificationOverlay", "playbook-classification-report");
+  const overlay = document.createElement("div");
+  overlay.id = "playbookClassificationOverlay";
+  overlay.className = "custom-modal-overlay visible";
+  overlay.dataset.action = "closePlaybookClassificationAuditOverlay";
+  overlay.innerHTML = `
+    <div class="custom-modal pb-balance-modal" role="dialog" aria-modal="true" aria-labelledby="pbAuditTitle">
+      <div class="custom-modal-header">
+        <h3 id="pbAuditTitle">Classification Audit</h3>
+        <button type="button" class="modal-close" aria-label="Close" data-action="closePlaybookClassificationAudit">×</button>
+      </div>
+      <div class="custom-modal-body pb-balance-body">
+        <div class="pb-audit-tools">
+          <select aria-label="Audit scope" data-auth-allow-input="true" id="pbAuditScope" data-onchange="filterPlaybookClassificationAudit">
+            ${scope.hasFilters ? '<option value="current">Current View</option>' : ""}
+            <option value="all">Full Playbook</option>
+          </select>
+          <input type="search" aria-label="Search audit" placeholder="Search plays or findings" data-auth-allow-input="true" id="pbAuditSearch" data-oninput="filterPlaybookClassificationAudit">
+          <select aria-label="Finding category" data-auth-allow-input="true" id="pbAuditCategory" data-onchange="filterPlaybookClassificationAudit"></select>
+        </div>
+        <div class="pb-audit-summary" role="status"></div>
+        <div class="pb-audit-note">${sheet.label} · Checks down and distance on linked calls. Manual categories are skipped.</div>
+        <div class="pb-audit-rows"></div>
+        <button type="button" class="btn btn-sm" data-action="showMoreClassificationFindings">Show more plays</button>
+      </div>
+      <div class="custom-modal-actions">
+        <span class="pb-audit-note">Read only · No changes to plays or placements</span>
+        <button type="button" class="btn btn-sm" data-action="closePlaybookClassificationAudit">Done</button>
+      </div>
+    </div>`;
+  const category = overlay.querySelector("#pbAuditCategory");
+  const body = overlay.querySelector(".pb-balance-body");
+  const more = overlay.querySelector('[data-action="showMoreClassificationFindings"]');
+  const results = overlay.querySelector(".pb-audit-rows");
+  let limit = 30;
+  overlay.renderAudit = (expand) => {
+    limit = expand ? limit + 30 : 30;
+    const selected = category.value;
+    const query = playConceptKey(overlay.querySelector("#pbAuditSearch").value);
+    const full = overlay.querySelector("#pbAuditScope").value === "all";
+    const scoped = full ? rows : rows.filter(({ play }) => current.has(play));
+    const flagged = scoped.filter(({ findings }) => findings.length);
+    const counts = ["", "Labels", "Constraints", "Links", "Call Sheet"].map((group) => {
+      const count = group ? flagged.filter(({ findings }) => findings.some((item) => item.group === group)).length : flagged.length;
+      return new Option((group || "All findings") + " (" + count + ")", group, false, group === selected);
+    });
+    category.replaceChildren(...counts);
+    const matches = [];
+    for (const { index, play, findings } of flagged) {
+      const visible = selected ? findings.filter((item) => item.group === selected) : findings;
+      if (!visible.length) continue;
+      const title = [play.personnel, play.formation, play.play || play.basePlay || "Unnamed play"].filter(Boolean).join(" · ");
+      const detail = [play.type, play.basePlay, play.oneWord, play.playTag1, play.playTag2].filter(Boolean).join(" · ");
+      const text = [title, detail, play.id, play.playFamily, play.playSubfamily, play.series, ...visible.map((item) => item.group + " " + item.message)];
+      if (query && !playConceptKey(text.join(" ")).includes(query)) continue;
+      matches.push({ index, title, detail, visible });
+    }
+    overlay.querySelector(".pb-audit-summary").textContent =
+      `${scoped.length} plays checked · ${flagged.length} to review · Showing ${Math.min(limit, matches.length)} of ${matches.length} results`;
+    const start = expand ? limit - 30 : 0;
+    const html = matches.slice(start, limit).map(({ index, title, detail, visible }) => `
+      <article class="pb-audit-row" tabindex="-1">
+        <strong>${escapeHtml(title)}</strong>
+        <div class="pb-audit-note">Playbook #${index + 1}${detail ? " · " + escapeHtml(detail) : ""}</div>
+        ${visible.map(({ group, message }) => `<div class="pb-audit-finding"><b>${group}</b><span>${escapeHtml(message)}</span></div>`).join("")}
+      </article>`).join("");
+    if (expand) {
+      results.insertAdjacentHTML("beforeend", html);
+      results.children[start]?.focus();
+    } else {
+      const empty = !rows.length ? "Import plays to run the audit." : !scoped.length ? "No plays in this view." :
+        !flagged.length ? "No findings for the checks in this view." : "No findings match your search or category.";
+      results.innerHTML = html || `<div class="pb-balance-empty">${empty}</div>`;
+      body.scrollTop = 0;
+    }
+    more.hidden = limit >= matches.length;
+  };
+  overlay.renderAudit(false);
+  document.body.appendChild(overlay);
+  _pbOpenReportLayer(overlay, {
+    layerId: "playbook-classification-report",
+    scrollElement: body,
+    initialFocus: overlay.querySelector(".modal-close"),
+    onEscape: () => closePlaybookClassificationAudit(),
+    returnFocus: options.returnFocus,
+  });
+}
+
+function filterPlaybookClassificationAudit() {
+  document.getElementById("playbookClassificationOverlay")?.renderAudit(false);
+}
+
+function showMoreClassificationFindings() {
+  document.getElementById("playbookClassificationOverlay")?.renderAudit(true);
+}
+
+function closePlaybookClassificationAudit(options = {}) {
+  const overlay = document.getElementById("playbookClassificationOverlay");
+  if (overlay) _pbCloseReportLayer(overlay, "playbook-classification-report", options);
+}

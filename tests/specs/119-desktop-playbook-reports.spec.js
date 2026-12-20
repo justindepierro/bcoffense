@@ -334,3 +334,77 @@ test("An empty Playbook gives import guidance for each Analytics report", async 
     await toast.evaluate((element) => element.remove());
   }
 });
+
+test("Classification Audit compares editor declarations, links and loaded placements without changing saved data", async ({ page }, info) => {
+  await page.evaluate(async () => {
+    const primary = { id: "audit-primary", play: "Audit Sweep", formation: "Ace", type: "Run", basePlay: "Sweep",
+      preferredDown: "2", preferredSituation: "3rd Down", preferredDistance: "Short", constraint1: "Boot", constraint2: "Wrap", constraint3: "Sweep", oppositeId: "missing", playSubfamily: "Wide" };
+    const good = { id: "audit-ok", play: "Audit Both", type: "Play Pass", preferredDown: "2,3", preferredDistance: "Short,Medium", playFamily: "One,Two" };
+    plays = [primary, good, { id: "answer", type: "Pass", play: "Outside call", oneWord: "BOOT" },
+      { id: "other", play: "Audit Sweep", formation: "Ace", type: "Pass", basePlay: "Sail" },
+      { id: "manual", type: "Option", play: "Manual only" },
+      ...Array.from({ length: 32 }, (_, i) => ({ id: "custom-" + i, play: "Legacy " + i, type: "Custom <b>type</b>" }))];
+    await storageManager.setPlaybook(plays);
+    invalidatePlaybookRuntimeIndex();
+    invalidateFilterCache();
+    populateFilters();
+    filterPlays();
+    storageManager.set(STORAGE_KEYS.CALL_SHEET, {
+      "3rd-short-1-3": { left: [{ ...primary, preferredDown: "3" }, good, { ...plays[4], id: "retired" }] },
+      "3rd-short-2down": { right: [plays[4]] },
+    });
+    callSheetNeedsInit = true;
+  });
+  await search(page).fill("Audit Sweep");
+  await expect(rows(page)).toHaveCount(2);
+  const snapshot = () => page.evaluate(async () => JSON.stringify([
+    plays, await storageManager.getPlaybook(), filteredPlays, callSheet, storageManager.get(STORAGE_KEYS.CALL_SHEET),
+    _gpLoadBoards(), script, wristbandCards,
+  ]));
+  const before = await snapshot();
+  const audit = await openReport(page, "openPlaybookClassificationAudit", "Classification Audit");
+  const entries = audit.locator(".pb-audit-row");
+  await expect(entries).toHaveCount(2);
+  await expect(entries.first()).toContainText("Play Type differs");
+  await expect(entries.first()).toContainText("Situation “3rd Down” is separate from Down");
+  await expect(entries.first()).toContainText("Base Play differs");
+  await expect(entries.first()).toContainText("no Play Family");
+  await expect(entries.first()).toContainText("matches only this call");
+  await expect(entries.first()).toContainText("Wrap");
+  await expect(entries.first()).not.toContainText("Boot");
+  await expect(entries.first()).toContainText("target “missing”");
+  await page.screenshot({ path: info.outputPath("classification.png"), animations: "disabled", scale: "css" });
+  await audit.getByLabel("Audit scope").selectOption("all");
+  await expect(entries).toHaveCount(30);
+  await audit.getByRole("button", { name: "Show more plays" }).click();
+  await expect(entries).toHaveCount(34);
+  await expect(entries.last()).toContainText("Custom <b>type</b>");
+  await audit.getByLabel("Finding category").selectOption("Call Sheet");
+  await expect(entries).toHaveCount(1);
+  await expect(entries).toContainText("Editor down 2, distance Short");
+  await expect(entries).toContainText("3rd and Short");
+  await audit.getByLabel("Search audit").fill("absent");
+  await expect(entries).toHaveCount(0);
+  await closeReport(page, audit);
+  await expect(search(page)).toHaveValue("Audit Sweep");
+  expect(await snapshot()).toBe(before);
+});
+
+test("Classification Audit respects a loaded sheet, aliases and legitimate multiple labels", async ({ page }) => {
+  await page.evaluate(() => {
+    const play = { id: "multi", type: "Drop", formation: "Ace", play: "Flood", basePlay: "Sail",
+      preferredDown: "2nd, 3rd", preferredSituation: "Third Down", preferredDistance: "Short, Long",
+      playFamily: "Boot, Move", playSubfamily: "Outside", series: "One, Two", canPlayId: "answer" };
+    plays = [play, { ...play, id: "answer", type: "Pass", canPlayId: "" }];
+    invalidatePlaybookRuntimeIndex();
+    filteredPlays = plays.slice();
+    callSheetNeedsInit = false;
+    callSheet["3rd-long"] = { left: [play] };
+    callSheet["3rd-short-1-3"] = { right: [play] };
+    callSheet["3rd-short-2down"] = { left: [play] };
+  });
+  const audit = await openReport(page, "openPlaybookClassificationAudit", "Classification Audit");
+  await expect(audit).toContainText("Loaded Call Sheet");
+  await expect(audit).toContainText("2 plays checked · 0 to review");
+  await closeReport(page, audit);
+});

@@ -459,6 +459,7 @@ test("phone analytics reports keep their close controls reachable", async ({ pag
     ["openPlaybookBalanceReport", "playbookBalanceOverlay"],
     ["openPlaybookSituationCoverage", "playbookSituationOverlay"],
     ["openPlaybookTouchReport", "playbookTouchOverlay"],
+    ["openPlaybookClassificationAudit", "playbookClassificationOverlay"],
     ["openPlaybookConstraintMap", "playbookConstraintOverlay"],
     ["openPlaybookIdentityAlignment", "playbookIdentityOverlay"],
   ];

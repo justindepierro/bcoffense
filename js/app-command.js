@@ -203,6 +203,17 @@ function _buildCommandBaseItems() {
     });
   }
 
+  if (_canShowCommandAction("openPlaybookClassificationAudit", "playbook") && typeof openPlaybookClassificationAudit === "function") {
+    items.push({
+      kind: "Action",
+      title: "Playbook Classification Audit",
+      subtitle: "Review labels, unanswered constraints and Call Sheet differences",
+      keywords: "playbook audit conflicts classifications editor third down links read only",
+      priority: 34.85,
+      run: () => _runCommandTabAction("playbook", "openPlaybookClassificationAudit", openPlaybookClassificationAudit),
+    });
+  }
+
   if (_canShowCommandAction("openPlaybookConstraintMap", "playbook") && typeof openPlaybookConstraintMap === "function") {
     items.push({
       kind: "Action",

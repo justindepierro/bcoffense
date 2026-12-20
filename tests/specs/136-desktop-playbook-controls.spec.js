@@ -11,8 +11,8 @@ const columnLabels = {
   protection: "Protection", lineCall: "Line Call", preferredSituation: "Situation", preferredDown: "Down", preferredDistance: "Distance",
   preferredHash: "Hash", preferredFieldPosition: "Field Position", tempo: "Tempo",
 };
-const analyticsLabels = ["Data Health", "Media Inventory", "Balance", "Situations", "Touches", "Complements", "Identity"];
-const analyticsCommands = ["Playbook Data Health", "Playbook Balance", "Playbook Situation Coverage", "Playbook Player Touches", "Playbook Complements", "Playbook Identity Alignment"];
+const analyticsLabels = ["Data Health", "Media Inventory", "Balance", "Situations", "Touches", "Complements", "Classification Audit", "Identity"];
+const analyticsCommands = ["Playbook Data Health", "Playbook Balance", "Playbook Situation Coverage", "Playbook Player Touches", "Playbook Complements", "Playbook Classification Audit", "Playbook Identity Alignment"];
 const report = (page, name) => page.getByRole("dialog", { name, exact: true });
 const toolbar = (page) => page.locator("#playbook .pb-utility-group");
 const columns = (page) => toolbar(page).getByRole("button", { name: "Columns", exact: true });
@@ -27,9 +27,7 @@ test.beforeEach(async ({ page }, info) => {
   await page.route(/^https?:\/\/(?!127\.0\.0\.1:)/, (route) => route.abort());
 });
 
-async function openStaffPlaybook(page, role) {
-  await login(page, { role, username: role });
-  await dismissFirstUse(page);
+async function seedControlsPlaybook(page) {
   await page.evaluate(async (fixture) => {
     plays = fixture;
     if (!await storageManager.setPlaybook(plays, { skipCloudAutoPush: true })) throw new Error("Could not seed Playbook controls fixture.");
@@ -37,6 +35,12 @@ async function openStaffPlaybook(page, role) {
     populateFilters();
     filterPlays();
   }, playsFixture);
+}
+
+async function openStaffPlaybook(page, role) {
+  await login(page, { role, username: role });
+  await dismissFirstUse(page);
+  await seedControlsPlaybook(page);
   await goToTab(page, "playbook");
   await expect(page.locator("#playbookTable tbody .play-cell strong")).toHaveText(playsFixture.map((play) => play.play));
 }
@@ -202,6 +206,7 @@ for (const role of ["managed coach", "player"]) {
     await expect(page.locator("body")).toHaveClass(/\bapp-ready\b/);
     await expect(page.locator("body")).toHaveAttribute("data-auth-study-portal", "true");
     await dismissFirstUse(page);
+    if (managed) await seedControlsPlaybook(page);
     await goToTab(page, "playbook");
     await expect(page.locator("#tab-playbook")).toHaveAttribute("aria-selected", "true");
     await expect(page.getByTestId("search-input")).toBeVisible();

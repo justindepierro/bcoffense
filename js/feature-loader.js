@@ -281,6 +281,7 @@ registerDeferredBundle(
     "openPlaybookSituationCoverage",
     "openPlaybookTouchReport",
     "openPlaybookConstraintMap",
+    "openPlaybookClassificationAudit",
     "openPlaybookIdentityAlignment",
     "openPlaybookDataHealth",
     "openPlaybookSanitize",

@@ -38,6 +38,14 @@ const SURFACES = [
     closeAction: "closePlaybookCategoryCleanup",
   },
   {
+    name: "Classification Audit",
+    action: "openPlaybookClassificationAudit",
+    overlayId: "playbookClassificationOverlay",
+    layerId: "playbook-classification-report",
+    bodySelector: ".pb-balance-body",
+    closeAction: "closePlaybookClassificationAudit",
+  },
+  {
     name: "Constraint Map",
     action: "openPlaybookConstraintMap",
     overlayId: "playbookConstraintOverlay",
@@ -152,7 +160,7 @@ function expectTouchTarget(rect, label) {
 }
 
 test.describe("deferred Playbook blocking layers", () => {
-  test("Category Cleanup, Constraint Map, and Identity Alignment fit the iPad visual viewport", async ({ page }, testInfo) => {
+  test("Category Cleanup, Classification Audit, Constraint Map, and Identity Alignment fit the iPad visual viewport", async ({ page }, testInfo) => {
     test.skip(
       !["ipad-portrait", "ipad-landscape"].includes(testInfo.project.name),
       "This contract requires the touch-enabled iPad projects.",

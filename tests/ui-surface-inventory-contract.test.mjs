@@ -88,6 +88,7 @@ const UI_SURFACES = Object.freeze({
   recoveryCenterOverlay: { owner: "js/app-session.js", pattern: "blocking-layer", scrollOwner: "layer" },
   playbookBalanceOverlay: { owner: "js/playbook-reports.js", pattern: "blocking-layer", scrollOwner: "layer" },
   playbookCatCleanupOverlay: { owner: "js/playbook-identity.js", pattern: "blocking-layer", scrollOwner: "layer" },
+  playbookClassificationOverlay: { owner: "js/playbook-reports.js", pattern: "blocking-layer", scrollOwner: "layer" },
   playbookConstraintOverlay: { owner: "js/playbook-reports-identity.js", pattern: "blocking-layer", scrollOwner: "layer" },
   playbookDataHealthOverlay: { owner: "js/playbook-analytics-render.js", pattern: "blocking-layer", scrollOwner: "layer" },
   playbookIdentityOverlay: { owner: "js/playbook-reports-identity.js", pattern: "blocking-layer", scrollOwner: "layer" },

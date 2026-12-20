@@ -1,6 +1,17 @@
 # How BCOffense labels a play
 
-Updated for v2228. Use this guide when a call looks assigned somewhere unexpected.
+Updated for v2229. Use this guide when a call looks assigned somewhere unexpected.
+
+## Run the read-only Classification Audit
+
+Open **Playbook → Analytics → Classification Audit**. Use Current View or Full Playbook without changing Playbook filters. Each category counts plays, so one play may count in several categories. Search the findings by call, label, ID or message. The report checks the records available when opened. Reopen after editing.
+
+- **Labels** flags blank or unrecognized types, conflicting types or base concepts for the same call, unsupported down values, down labels stored only in Situation, and subfamilies without a family. Custom terms and deliberately reused calls can be valid.
+- **Constraints** looks for a different answer across the full Playbook, even when the report shows a filtered view.
+- **Links** checks for missing, ambiguous or self-referencing targets, conflicting Opposite and Same As targets, and missing reciprocal links. Can is directional.
+- **Call Sheet** compares linked placements with current editor downs and distances. The report uses the loaded working sheet or reads its saved copy before the tab is initialized. It skips manual-only categories, dividers and calls without an unambiguous Playbook source. A difference can reflect a deliberate coaching choice. It cannot identify who made a placement or why.
+
+The audit does not open a draft, repair a link, move a play or change a stored value.
 
 ## Trace a constraint or complement
 
