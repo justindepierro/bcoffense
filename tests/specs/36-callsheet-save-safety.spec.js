@@ -3628,11 +3628,13 @@ test("structural rows are excluded from play-use and duplicate indexes", async (
       locations: getCallSheetPlayLocations({}),
       realOnSheet: isPlayOnCallSheet({ play: "Real call" }, "2nd-medium"),
       realLocations: getCallSheetPlayLocations({ play: "Real call" }).length,
+      differentMotion: getCallSheetPlayLocations({ play: "Real call", motion: "Jet" }).length,
+      missingSource: getCallSheetPlayLocations({ id: "deleted", play: "Real call" }).length,
     };
   });
   expect(result).toEqual({
     used: false, duplicate: 0, pickerLocations: false, onSheet: false,
-    locations: [], realOnSheet: true, realLocations: 1,
+    locations: [], realOnSheet: true, realLocations: 1, differentMotion: 0, missingSource: 0,
   });
 });
 

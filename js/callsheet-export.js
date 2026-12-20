@@ -7,17 +7,25 @@
 // Loaded after callsheet.js.
 // ============================================================
 
+// Two manual sheet entries can share a location without a Playbook link.
+// Never use this fallback to associate a local call with a durable source.
+function sameCallSheetReference(entry, play) {
+  if (getStablePlaySourceId(entry) || getStablePlaySourceId(play)) return samePlayRef(entry, play);
+  if (!String(play?.play || "").trim() || entry?.seasonMediaIsolated || play.seasonMediaIsolated) return false;
+  return workflowCallKey(entry) === workflowCallKey(play);
+}
+
 /**
  * Check if a play is already in a category on the call sheet
  */
 function isPlayOnCallSheet(play, categoryId) {
   const data = callSheet[categoryId];
   if (!data) return false;
-  const checkArr = (arr) => arr.some((p) => p && !p._blank && !p._divider && samePlayRef(p, play));
+  const checkArr = (arr) => arr.some((p) => p && !p._blank && !p._divider && sameCallSheetReference(p, play));
   return checkArr(data.left || []) || checkArr(data.right || []);
 }
 
-function getCallSheetPlayLocations(play, matches = samePlayRef) {
+function getCallSheetPlayLocations(play, matches = sameCallSheetReference) {
   const locations = [];
 
   CALLSHEET_CATEGORIES.forEach((cat) => {
