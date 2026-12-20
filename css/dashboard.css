@@ -4794,5 +4794,13 @@ body.is-mobile-screen[data-auth-role="player"] #dashboard .player-sticky-bar {
   .is-live-week .dash-command-main { padding: 16px; }
   .dash-review-grid { grid-template-columns: minmax(0, 1fr); }
   .is-live-week .dash-review-card { border-radius: 12px; }
-  .dash-issue-row, .dash-review-link { min-height: 44px; }
+}
+@media screen and (pointer: coarse), screen and (max-width: 1024px) {
+  #dashboard .is-live-week .dash-command-actions .btn,
+  .dash-issue-row,
+  .dash-review-link,
+  #dashIntegrityOverlay :is(.btn, .modal-close, input, select) {
+    min-height: 44px;
+    min-width: 44px;
+  }
 }
