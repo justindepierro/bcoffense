@@ -19,6 +19,8 @@ function buildCallSheetWristbandPlays(record, { cardIndex } = {}) {
     getWristbandRecordCells(record, cardIdx).forEach(({ play, custom, cellIdx }) => {
       if (!play.formation && !play.play && !play.oneWord) return;
       const call = getWristbandOutputPlay(play, custom);
+      if (custom?.playPreShift) call.cellPreShift = custom.playPreShift;
+      else delete call.cellPreShift;
       const wristbandNumber = getWristbandRecordCellNumber(record, cardIdx, cellIdx, cellsPerCard);
       plays.push(typeof copyPlayWithSourceIdentity === "function"
         ? copyPlayWithSourceIdentity(call, { wristbandNumber })
@@ -56,6 +58,7 @@ function getWristbandNumberForPlay(play, wristbandPlays) {
   const variantId = String(play?.personnelVariantId || "base");
   const candidates = wristbandPlays.filter((item) =>
     item && String(item.personnelVariantId || "base") === variantId &&
+    preShiftPrefix(item.cellPreShift) === preShiftPrefix(play?.cellPreShift) &&
     (item.seasonMediaIsolated === true) === (play?.seasonMediaIsolated === true));
   // Keep the explicitly selected cell when a play appears on multiple cards.
   const selectedCell = play?.wristbandNumber == null

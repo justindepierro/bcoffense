@@ -259,7 +259,14 @@ function projectScript(record, index, resolveMediaId, resolveSourcePlay, release
   const source = asObject(record, {});
   if (!isPlayerVisible(source.playerVisible)) return null;
   const plays = asArray(source.plays)
-    .map((play) => projectPlayerSourceEntry(play, resolveMediaId, resolveSourcePlay, releasedMediaIds))
+    .map((play) => {
+      const entry = projectPlayerSourceEntry(play, resolveMediaId, resolveSourcePlay, releasedMediaIds);
+      // Share only this rep's call, never the coach's menu of alternatives.
+      if (entry && !entry.isSeparator && typeof play.scriptPreShift === "string" && play.scriptPreShift.trim()) {
+        entry.scriptPreShift = cleanString(play.scriptPreShift, MAX_PLAY_FIELD_CHARS);
+      }
+      return entry;
+    })
     .filter(Boolean);
   if (!plays.some((play) => !play.isSeparator)) return null;
   return {

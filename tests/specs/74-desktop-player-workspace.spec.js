@@ -38,7 +38,7 @@ function buildRelease(revision = "r1") {
     scripts: [
       { id: "today-practice", name: revision === "r1" ? "Today's Walkthrough" : "Revised Walkthrough", date: today,
         playerVisible: true, savedAt: updatedAt, playerPublishedAt: updatedAt, updatedAt,
-        plays: [{ ...counter, reps: 3 }, { ...power, reps: 2 }] },
+        plays: [{ ...counter, scriptPreShift: "Hag", reps: 3 }, { ...power, reps: 2 }] },
       { id: "archive-practice", name: "Previous Morning Practice", date: "2026-12-08",
         playerVisible: true, savedAt: "2026-12-08T12:00:00Z", plays: [{ ...toss, reps: 3 }] },
       { id: "unpublished", name: "Unpublished Staff Practice", date: today,
@@ -157,6 +157,7 @@ test("Home checks and retries the release before opening the exact published pra
   await expect(practice.getByRole("button", { name: "Add play" })).toHaveCount(0);
   await expect(page.locator("#playerScriptLauncherList")).not.toContainText("Unpublished Staff Practice");
   await practice.getByRole("button", { name: "Open Swipe View", exact: true }).press("Enter");
+  await expect(presentation(page).locator("#playPresentationTitle")).toContainText("HAG →");
   await expect(presentation(page).locator("#playPresentationTitle")).toContainText("Audit Counter");
   await expect(presentation(page).locator("#playPresentationCounter")).toHaveText("1 / 2");
   await presentation(page).getByRole("button", { name: /close presentation/i }).click();
@@ -332,6 +333,7 @@ test("Player Playbook keeps combined results, pressed states, and filter focus",
   await expect(group("study").getByRole("button", { name: "Has Diagram" })).toHaveAttribute("aria-pressed", "true");
   await page.screenshot({ path: testInfo.outputPath("player-playbook-filters.png"), animations: "disabled", scale: "css" });
   await filter.getByRole("button", { name: "Show 1 play" }).press("Enter");
+  await expect(presentation(page).locator("#playPresentationTitle")).not.toContainText("HAG →");
   await expect(presentation(page).locator("#playPresentationTitle")).toContainText("Audit Counter");
   await presentation(page).getByRole("button", { name: /close presentation/i }).click();
   await expect(mainFilter).toBeFocused();

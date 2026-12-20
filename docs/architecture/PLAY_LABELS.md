@@ -1,6 +1,14 @@
 # How BCOffense labels a play
 
-Updated for v2246. Use this guide when a call looks assigned somewhere unexpected.
+Updated for v2248. Use this guide when a call looks assigned somewhere unexpected.
+
+## Pre-Shift
+
+In **Play Editor → Blocking & Motion → Pre-Shift**, enter starting shifts such as `Hag, Zip`. Press Enter to add another. Select a chip again to remove it. The base call remains **Rex Odell Glitch**. The ordinary Shift and Motion fields still describe what happens once the offense gets there.
+
+Choose **Pre-Shift** from the Script row’s **Aa** button, the Call Sheet play menu, or the Wristband cell editor. Choosing Hag gives **HAG → Rex Odell Glitch**, spoken “Hag to Rex Odell Glitch.” Choose **Base call** to clear it on that rep or cell. Existing manual Wristband tags retain their parentheses.
+
+Each placement stores its choice. Removing an option from the Playbook leaves it marked **(saved)** on existing calls. A published practice includes the chosen shift, while the alternatives stay with coaches. Number matching distinguishes shifted calls, and the Playbook, Game Plan and grading still track a single source play.
 
 ## Follow a play
 

@@ -73,6 +73,9 @@ function exportCallSheetCSV() {
     return;
   }
 
+  const includeShift = CALLSHEET_CATEGORIES.some(({ id }) =>
+    ["left", "right"].some((side) => callSheet[id]?.[side]?.some((play) => play?.cellPreShift)),
+  );
   const esc = _csvEscape;
   const headers = [
     "Category",
@@ -88,6 +91,7 @@ function exportCallSheetCSV() {
     "OneWord",
     "Tempo",
     "Notes",
+    ...(includeShift ? ["PreShift"] : []),
   ];
   const rows = [headers.join(",")];
 
@@ -113,6 +117,7 @@ function exportCallSheetCSV() {
             esc(p.oneWord),
             esc(p.tempo),
             esc(p.notes),
+            ...(includeShift ? [esc(p.cellPreShift)] : []),
           ].join(","),
         );
       });

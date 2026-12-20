@@ -852,6 +852,7 @@ body[data-auth-role="player"]
   text-transform: none;
 }
 
+.script-call-override-field select,
 .script-call-override-field input {
   width: 100%;
 }

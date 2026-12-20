@@ -42,6 +42,7 @@ function play(overrides = {}) {
 }
 
 const visiblePlay = play();
+visiblePlay.preShifts = "Hag, Zip";
 visiblePlay.personnelVariants = [
   {
     id: "pv-play-1-gold",
@@ -83,7 +84,7 @@ const backup = {
       workspace: { coachOnly: true },
       plays: [
         { isSeparator: true, label: "Team", minutes: 10, color: "#123456", private: "no" },
-        { ...visiblePlay, scriptPersonnelVariantId: "pv-play-1-gold" },
+        { ...visiblePlay, scriptPreShift: "Hag", scriptPersonnelVariantId: "pv-play-1-gold" },
         scriptOnlyPlay,
         hiddenSibling,
       ],
@@ -189,6 +190,7 @@ assert(release.scripts.length === 1 && release.scripts[0].id === "script-visible
 assert(release.scripts[0].workspace === undefined, "does not carry script workspace state");
 assert(release.scripts[0].plays.length === 2, "keeps the separator and current playbook play, excluding removed plays");
 const releasedVariant = release.scripts[0].plays.find((entry) => entry.id === "play-1");
+assert(releasedVariant?.scriptPreShift === "Hag" && !releasedVariant.preShifts, "publishes only the selected pre-shift");
 assert(releasedVariant?.personnel === "Gold", "publishes the Script-selected personnel variant, not the base personnel");
 assert(releasedVariant?.formation === "Gold Rip" && releasedVariant?.respQ === "Gold QB rule", "publishes allowed variant fields and player rules");
 assert(releasedVariant?.personnelVariantId === "pv-play-1-gold", "makes the selected variant explicit in the player payload");

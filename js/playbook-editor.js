@@ -421,6 +421,10 @@ const PLAY_GROUP_FIELDS = [
   { key: "series", label: "Series" },
 ];
 
+// Pre-shifts use the editor's tag input but never classify or identify a play.
+const PRE_SHIFT_FIELD = { key: "preShifts", label: "Pre-Shift", wide: true };
+const PLAY_EDITOR_TAG_FIELDS = [...PLAY_GROUP_FIELDS, PRE_SHIFT_FIELD];
+
 // Keep the original storage key for saved playbooks. Only whole type aliases
 // are equivalent. A formation call like "Trips Right" has its own identity.
 function playGroupName(value, key) {
@@ -564,7 +568,7 @@ function choosePlayNameSuggestion(arg) {
   const input = document.getElementById(id);
   if (!input || input.disabled) return;
   const name = arg.slice(id.length + 1);
-  const field = PLAY_GROUP_FIELDS.find(({ key }) => id === "pe-add-" + key);
+  const field = PLAY_EDITOR_TAG_FIELDS.find(({ key }) => id === "pe-add-" + key);
   if (field) {
     const prefix = input.value.slice(0, input.value.lastIndexOf(",") + 1);
     input.value = playGroupNames(prefix + name, field.key).join(", ");
@@ -579,10 +583,11 @@ function choosePlayNameSuggestion(arg) {
 
 function _playGroupChip(field, name, active, editing) {
   const action = editing ? "togglePlayEditorGroup" : "togglePlaybookGroupFilter";
-  const label = `${field.label} #${name}`;
+  const text = field === PRE_SHIFT_FIELD ? preShiftPrefix(name) : "#" + name;
+  const label = `${field.label} ${text}`;
   return `<button type="button" class="pb-group-chip" data-group-key="${field.key}"
     data-action="${action}" data-arg="${escapeAttr(field.key + ":" + name)}"
-    aria-pressed="${active}" aria-label="${escapeAttr(label)}" title="${escapeAttr(label)}">#${escapeHtml(name)}</button>`;
+    aria-pressed="${active}" aria-label="${escapeAttr(label)}" title="${escapeAttr(label)}">${escapeHtml(text)}</button>`;
 }
 
 const _playEditorTagControls = new WeakMap();
@@ -598,7 +603,7 @@ function togglePlayEditorGroup(button) {
 function _wirePlayEditorGroups(body) {
   wirePlayNameSuggestions(body.querySelector("#pe-basePlay"), playNameVocabulary({ key: "basePlay" }));
   wirePlayNameSuggestions(body.querySelector("#pe-formation"), playNameVocabulary({ key: "formation" }));
-  for (const field of PLAY_GROUP_FIELDS) {
+  for (const field of PLAY_EDITOR_TAG_FIELDS) {
     const value = body.querySelector(`#pe-${field.key}`);
     const input = body.querySelector(`#pe-add-${field.key}`);
     if (!value || !input) continue;
@@ -690,6 +695,7 @@ const _EDITOR_SECTIONS = [
     fields: [
       { key: "under", label: "Under" },
       { key: "back", label: "Back" },
+      PRE_SHIFT_FIELD,
       { key: "shift", label: "Shift" },
       { key: "motion", label: "Motion" },
       { key: "protection", label: "Protection" },
@@ -1322,14 +1328,16 @@ function _populateEditorForm(play, isNew, options = {}) {
           </div></div>`;
         return;
       }
-      html += `<label for="pe-${section.fields === PLAY_GROUP_FIELDS && !readOnly ? "add-" : ""}${field.key}">${escapeHtml(personnelVariantField ? "Variant Personnel" : field.key === "personnel" ? "Primary Personnel" : field.label)}${inherited ? ' <span class="pb-editor-inherited">Inherited</span>' : ""}</label>`;
+      html += `<label for="pe-${PLAY_EDITOR_TAG_FIELDS.includes(field) && !readOnly ? "add-" : ""}${field.key}">${escapeHtml(personnelVariantField ? "Variant Personnel" : field.key === "personnel" ? "Primary Personnel" : field.label)}${inherited ? ' <span class="pb-editor-inherited">Inherited</span>' : ""}</label>`;
 
-      if (section.fields === PLAY_GROUP_FIELDS && !readOnly) {
+      if (PLAY_EDITOR_TAG_FIELDS.includes(field) && !readOnly) {
+        const preShift = field === PRE_SHIFT_FIELD;
+        if (preShift) html += `<p class="pb-editor-hint">Enter starting shifts separated by commas. Choose one per call in Script (Aa), Call Sheet or Wristband. Read HAG → as “Hag to”.</p>`;
         html += `<input type="hidden" data-field="${field.key}" id="pe-${field.key}" value="${escapeAttr(val)}">
           <div class="pb-group-chips pb-group-selected" role="group" aria-label="Selected ${field.label} tags"></div>
           <div class="pb-group-entry">
-            <input type="text" id="pe-add-${field.key}" placeholder="New tag" autocomplete="off" enterkeyhint="done">
-            <button type="button" class="btn btn-secondary" data-action="addPlayEditorGroup" aria-label="Add ${field.label} tag" disabled>Add tag</button>
+            <input type="text" id="pe-add-${field.key}" placeholder="${preShift ? "Hag, Jet" : "New tag"}" autocomplete="off" enterkeyhint="done">
+            <button type="button" class="btn btn-secondary" data-action="addPlayEditorGroup" aria-label="Add ${field.label} tag" disabled>${preShift ? "Add pre-shift" : "Add tag"}</button>
           </div>
           <div class="pb-group-chips pb-group-choices" role="group" aria-label="Available ${field.label} tags"></div>`;
       } else if (field.type === "roster") {
@@ -1660,7 +1668,7 @@ async function _savePlayEditor(opts = {}) {
     const name = data.formation.replace(/\s+/g, " ");
     data.formation = playNameVocabulary({ key: "formation" }).get(name.toLowerCase()) || name;
   }
-  for (const field of PLAY_GROUP_FIELDS) {
+  for (const field of PLAY_EDITOR_TAG_FIELDS) {
     const { key } = field;
     if (key in data && (wasNew || data[key] !== (plays[_editingMasterIdx]?.[key] || ""))) {
       data[key] = playGroupNames(data[key], key, playNameVocabulary(field)).join(",");

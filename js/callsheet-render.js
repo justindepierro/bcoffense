@@ -1083,7 +1083,7 @@ function getCallSheetEffectivePlay(play) {
     "wristbandNumber", "highlighted", "highlightColor", "borderColor",
     "cellBg", "cellTextColor", "cellBold", "cellItalic", "cellUnderline",
     "cellStrikethrough", "cellFontSize", "cellNote", "cellFormationTags",
-    "cellBackTags", "personnelVariantId", "personnelDisplayVariantIds",
+    "cellPreShift", "cellBackTags", "personnelVariantId", "personnelDisplayVariantIds",
     ...CALLSHEET_CELL_DISPLAY_OVERRIDE_PROPS,
   ];
   const local = localFields.reduce((result, field) => {
@@ -1888,6 +1888,7 @@ function buildCallSheetPlayParts(play, options) {
     const fullPlayName = options.showPlayName ? formatTagText(play.play) : "";
     return [
       play.cellForceUnderCenter ? "🍑" : "",
+      play.cellPreShift ? escapeHtml(preShiftPrefix(play.cellPreShift)) : "",
       `<span class="cs-one-word-call">${oneWordCall}</span>`,
       fullPlayName ? `<span class="cs-one-word-full-call">(${fullPlayName})</span>` : "",
     ].filter(Boolean);
@@ -1918,6 +1919,7 @@ function buildCallSheetPlayParts(play, options) {
     playParts.push("🍑");
   }
 
+  if (play.cellPreShift) playParts.push(escapeHtml(preShiftPrefix(play.cellPreShift)));
   if (options.showFormation && play.formation) {
     playParts.push(formatTagText(play.formation));
   }

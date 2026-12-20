@@ -65,7 +65,7 @@ async function dropCsv(page, file) {
 }
 
 test("The Playbook download round-trips quotes, multiline notes and line endings through the chooser", async ({ page }, info) => {
-  await seedPlaybook(page, [power, counter]);
+  await seedPlaybook(page, [{ ...power, preShifts: "Hag,Zip" }, counter]);
   await page.getByRole("button", { name: "Open data management menu", exact: true }).press("Enter");
   const downloadEvent = page.waitForEvent("download");
   await page.getByRole("menuitem", { name: "Export CSV", exact: true }).press("Enter");
@@ -90,7 +90,7 @@ test("The Playbook download round-trips quotes, multiline notes and line endings
   await expect(settings(page)).toBeHidden();
   const restored = await stored(page);
   expect(restored).toHaveLength(2);
-  expect(restored[0]).toMatchObject({ play: power.play, formation: power.formation, notes: power.notes, playerNotes: power.playerNotes });
+  expect(restored[0]).toMatchObject({ play: power.play, formation: power.formation, preShifts: "Hag,Zip", notes: power.notes, playerNotes: power.playerNotes });
   expect(restored[1]).toMatchObject({ play: counter.play, notes: counter.notes });
 });
 

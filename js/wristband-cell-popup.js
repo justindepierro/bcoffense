@@ -10,6 +10,13 @@ let pendingExtraPersonnel = [];
 let pendingPersonnelVariantId = "";
 let pendingPersonnelDisplayVariantIds = [];
 let pendingPreShift = [];
+let pendingPlayPreShift = "";
+
+function setWbPlayPreShift(value) {
+  pendingPlayPreShift = value;
+  refreshWbCellPopupPreview();
+}
+
 let pendingFormationTags = [];
 let pendingBackTags = [];
 let pendingComponentOrder = [];
@@ -28,7 +35,7 @@ function renderPendingPreShiftList() {
     "cellPreShiftList",
     pendingPreShift,
     "removeWbPendingPreShift",
-    "No pre-shifts added",
+    "No manual tags added",
   );
 }
 
@@ -249,6 +256,7 @@ function resetWristbandCellPopupPendingState() {
   pendingPersonnelVariantId = "";
   pendingPersonnelDisplayVariantIds = [];
   pendingPreShift = [];
+  pendingPlayPreShift = "";
   pendingFormationTags = [];
   pendingBackTags = [];
   pendingComponentOrder = [];
@@ -277,6 +285,7 @@ function setWristbandCellPopupPendingState(currentPlay, existing = {}) {
     ? [...new Set(existing.personnelDisplayVariantIds.map((id) => String(id || "").trim()).filter(Boolean))]
     : [];
   pendingPreShift = getCustomPreShiftValues(existing);
+  pendingPlayPreShift = existing.playPreShift || "";
   pendingFormationTags = getCustomFormationTagEntries(existing);
   pendingBackTags = getCustomBackTagEntries(existing);
   pendingComponentOrder = Array.isArray(existing.componentOrder)
@@ -311,6 +320,7 @@ function getWristbandPendingCellCustomization() {
       extraPersonnel: pendingExtraPersonnel.join("; "),
       personnelVariantId: pendingPersonnelVariantId,
       personnelDisplayVariantIds: pendingPersonnelDisplayVariantIds,
+      playPreShift: pendingPlayPreShift,
       preShift: pendingPreShift.join("; "),
       formationTags: pendingFormationTags,
       backTags: pendingBackTags,
@@ -483,6 +493,9 @@ function syncCellPopupForSelection(cardIdx, cellIdx, play) {
   const pasteButton = document.getElementById("cellPopupPasteBtn");
   if (pasteButton) pasteButton.disabled = !copiedCell;
 
+  const shiftOptions = preShiftOptionsHtml(play, pendingPlayPreShift);
+  document.getElementById("cellPlayPreShiftRow").classList.toggle("hidden", !shiftOptions);
+  document.getElementById("cellPreShift").innerHTML = shiftOptions;
   renderWbPersonnelVariantControls(play);
   refreshWbCellPopupPreview();
   renderWbComponentVowelControls();
@@ -652,6 +665,7 @@ function selectPlayForCell(playIndex) {
   const play = plays[playIndex];
   if (!play) return;
   if (!samePlayRef(pendingPlaySelection, play)) {
+    pendingPlayPreShift = "";
     pendingPersonnelVariantId = "";
     pendingPersonnelDisplayVariantIds = [];
     pendingWordRules = [];
@@ -857,6 +871,7 @@ function openWbComponentReorder() {
     markers: pendingMarkers,
     markerPlacement: pendingMarkerPlacement,
     extraPersonnel: pendingExtraPersonnel.join("; "),
+    playPreShift: pendingPlayPreShift,
     preShift: pendingPreShift.join("; "),
     formationTags: pendingFormationTags,
     backTags: pendingBackTags,
@@ -969,6 +984,7 @@ async function applyWbComponentOrderToAll() {
           personnelDisplayVariantIds: Array.isArray(existing.personnelDisplayVariantIds)
             ? [...existing.personnelDisplayVariantIds]
             : [],
+          playPreShift: existing.playPreShift || "",
           preShift: existing.preShift || "",
           formationTags: Array.isArray(existing.formationTags) ? [...existing.formationTags] : [],
           backTags: Array.isArray(existing.backTags) ? [...existing.backTags] : [],
@@ -1033,6 +1049,7 @@ function applyCellStyle() {
       extraPersonnel,
       personnelVariantId: pendingPersonnelVariantId,
       personnelDisplayVariantIds: pendingPersonnelDisplayVariantIds,
+      playPreShift: pendingPlayPreShift,
       preShift,
       formationTags,
       backTags,

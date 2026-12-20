@@ -46,6 +46,7 @@ const _CSV_HEADERS = [
   "PlayFamily",
   "PlaySubfamily",
   "Series",
+  "PreShift",
 ];
 
 const _CSV_KEYS = [
@@ -96,6 +97,7 @@ const _CSV_KEYS = [
   "playFamily",
   "playSubfamily",
   "series",
+  "preShifts",
 ];
 
 function _csvEscape(val) {

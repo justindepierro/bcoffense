@@ -58,7 +58,7 @@ test("Create from Script keeps the approved call and reconciles with the origina
     storageManager.set(STORAGE_KEYS.SAVED_SCRIPTS, [
       { id: practiceId, name: practiceA, date: "2026-12-08", plays: [
         { id: "source-script-period", isSeparator: true, label: "Team" },
-        { ...tracked, id: "source-script-heavy", playbookId: tracked.id, scriptPersonnelVariantId: "audit-heavy" },
+        { ...tracked, id: "source-script-heavy", scriptPreShift: "Hag", playbookId: tracked.id, scriptPersonnelVariantId: "audit-heavy" },
         { ...stale, id: "source-script-stale", playbookId: stale.id },
       ] },
       { id: "other:practice", name: practiceB, date: "2026-12-09", plays: [decoy] },
@@ -74,7 +74,7 @@ test("Create from Script keeps the approved call and reconciles with the origina
   const create = page.getByRole("dialog", { name: "Create Card from Script" });
   await expect(create.getByRole("textbox")).toHaveValue(practiceA);
   await create.getByRole("button", { name: "OK" }).press("Enter");
-  await expect(grid(page).getByRole("gridcell", { name: /^Wristband number B11, 21 Heavy Wing Audit Counter Heavy Bob/ })).toBeVisible();
+  await expect(grid(page).getByRole("gridcell", { name: /^Wristband number B11, 21 Hag to Heavy Wing Audit Counter Heavy Bob/ })).toBeVisible();
   await expect(page.locator("#wbSourceBadge")).toContainText(practiceA);
   const title = "Named Audit Wristband";
   await runAction(page, "Save As");
@@ -127,6 +127,7 @@ test("Create from Script keeps the approved call and reconciles with the origina
   await library.getByRole("button", { name: "Load", exact: true }).press("Enter");
   await expect(page.locator("#wbSourceBadge")).toContainText(practiceA);
   await expect(grid(page)).toContainText(replacement.play);
+  await expect(grid(page)).toContainText("HAG →");
   await expect.poll(readSavedCard).toMatchObject({ source: practiceId });
 });
 

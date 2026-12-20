@@ -744,6 +744,13 @@ function showPlayContextMenu(event, categoryId, hash, index, replacingMenu = nul
     menuHtml += `</div></div>`;
   }
 
+  const shiftOptions = preShiftOptionsHtml(play, play.cellPreShift);
+  if (shiftOptions) {
+    menuHtml += `<div class="cs-ctx-section">
+      <label class="cs-ctx-label" for="csPreShift">Pre-Shift</label>
+      <select id="csPreShift" class="cs-ctx-select">${shiftOptions}</select>
+    </div>`;
+  }
   const variantSource = typeof getCallSheetVariantSource === "function"
     ? getCallSheetVariantSource(play)
     : play;
@@ -1074,6 +1081,21 @@ function showPlayContextMenu(event, categoryId, hash, index, replacingMenu = nul
     });
     noteInput.addEventListener("click", (e) => e.stopPropagation());
   }
+
+  menu.querySelector("#csPreShift")?.addEventListener("change", (event) => {
+    if (menuGeneration !== _csAuthGeneration || callSheet[categoryId]?.[hash]?.[index] !== play) {
+      menu.remove();
+      showToast("The call changed. Reopen its menu before editing.", { type: "warning" });
+      return;
+    }
+    const value = event.target.value;
+    if (value) play.cellPreShift = value;
+    else delete play.cellPreShift;
+    play.wristbandNumber = getWristbandNumberForPlay(play);
+    renderCallSheet();
+    saveCallSheet();
+    reopenMenu();
+  });
 
   const personnelVariantSelect = menu.querySelector("#csPersonnelVariant");
   if (personnelVariantSelect) {
@@ -1577,7 +1599,7 @@ function refreshCallSheetFromPlaybook() {
       "playType", "wristbandNumber", "highlighted", "highlightColor",
       "borderColor", "cellBg", "cellTextColor", "cellBold", "cellItalic",
       "cellUnderline", "cellStrikethrough", "cellFontSize", "cellNote",
-      "cellFormationTags", "cellBackTags", "personnelVariantId",
+      "cellPreShift", "cellFormationTags", "cellBackTags", "personnelVariantId",
       "personnelDisplayVariantIds",
       ...CALLSHEET_CELL_DISPLAY_OVERRIDE_PROPS,
     ];

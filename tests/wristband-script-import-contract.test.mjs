@@ -11,8 +11,13 @@ const source = await readFile(
 const core = await readFile(new URL("js/wristband.js", `file://${root}/`), "utf8");
 assert.match(
   source,
-  /getWristbandRecordCells\(wristband, cardIndex\).*forEach[\s\S]*?getWristbandOutputPlay\(cell.play, cell.custom\)/,
+  /getWristbandRecordCells\(wristband, cardIndex\).*forEach[\s\S]*?getWristbandScriptCall\(cell.play, cell.custom\)/,
   "script import honors the saved wristband's active cell count",
+);
+assert.match(
+  core,
+  /function getWristbandScriptCall[\s\S]*?getWristbandOutputPlay\(play, custom\)[\s\S]*?call.scriptPreShift = custom.playPreShift/,
+  "script import combines the effective call and selected pre-shift",
 );
 assert.match(
   core,
@@ -35,4 +40,4 @@ assert.match(
   "script state is captured before imported plays mutate the script",
 );
 
-console.log("wristband script import contract: 5 assertions passed");
+console.log("wristband script import contract: 6 assertions passed");

@@ -7,7 +7,7 @@ function _csPickerBuildRefreshContext({ gamePlanOnly = false, jvOnly = false } =
   const wristbandNumbers = new Map();
   (callSheetSettings.loadedWristbandPlays || []).forEach((play) => {
     const key = callSheetVariantKey(play);
-    if (key && play?.wristbandNumber && !wristbandNumbers.has(key)) {
+    if (key && !play.cellPreShift && play?.wristbandNumber && !wristbandNumbers.has(key)) {
       wristbandNumbers.set(key, play.wristbandNumber);
     }
   });
@@ -342,6 +342,7 @@ function populateCallSheetPlayList() {
     filtered = filtered.filter((play) => {
       const blob = [
         play.wristbandNumber == null ? "" : `#${play.wristbandNumber}`,
+        play.cellPreShift,
         play.type,
         play.personnel,
         play.formation,
@@ -463,7 +464,7 @@ function populateCallSheetPlayList() {
       <button type="button" class="picker-play cs-picker-row app-library-row" data-action="csPickerAddPlay" data-idx="${index}">
         ${wristbandNum}
         ${personnelMarkup}
-        <span class="cs-picker-play-text">${escapeHtml(play.formation || "")} ${escapeHtml(play.protection || "")} <strong>${escapeHtml(play.play || "")}</strong></span>
+        <span class="cs-picker-play-text">${play.cellPreShift ? escapeHtml(preShiftPrefix(play.cellPreShift)) + " " : ""}${escapeHtml(play.formation || "")} ${escapeHtml(play.protection || "")} <strong>${escapeHtml(play.play || "")}</strong></span>
         ${chipHtml}
       </button>
     `;

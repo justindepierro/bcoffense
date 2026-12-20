@@ -762,7 +762,7 @@ async function reviewArchivedSeasonPlays() {
       const fields = [
         ["Type", "type"], ["Personnel", "personnel"], ["Formation", "formation"],
         ["Formation tags", "formTag1", "formTag2"], ["Back", "back"],
-        ["Shift", "shift"], ["Motion", "motion"], ["Protection", "protection"],
+        ["Pre-Shift", "preShifts"], ["Shift", "shift"], ["Motion", "motion"], ["Protection", "protection"],
         ["Line call", "lineCall"], ["Play", "play"], ["Play tags", "playTag1", "playTag2"],
         ["Base play", "basePlay"], ["One-word call", "oneWord"],
         ["Key positions", "keyPlayer1", "keyPlayer2", "keyPlayer3"],
@@ -1067,6 +1067,8 @@ const _CSV_COLUMN_MAP = {
   formtag2: "formTag2",
   under: "under",
   back: "back",
+  preshift: "preShifts",
+  preshifts: "preShifts",
   shift: "shift",
   motion: "motion",
   protection: "protection",
@@ -1173,6 +1175,7 @@ const _CSV_POS_KEYS = [
   "playFamily",
   "playSubfamily",
   "series",
+  "preShifts",
 ];
 
 function* _pbCsvRecords(text) {
@@ -1244,7 +1247,7 @@ function parseCSV(text) {
   const plays = [];
   const skippedRows = [];
   const presentFields = [];
-  const groupNames = new Map(PLAY_GROUP_FIELDS.map(({ key }) => [key, new Map()]));
+  const groupNames = new Map(PLAY_EDITOR_TAG_FIELDS.map(({ key }) => [key, new Map()]));
 
   function readPlay({ values, line, reason }) {
     const requiredColumns = useHeaders ? Math.min(headers.length, 3) : 10;
@@ -1344,6 +1347,7 @@ const _MERGE_FIELDS = [
   "playFamily",
   "playSubfamily",
   "series",
+  "preShifts",
 ];
 
 const _MERGE_KEEP = new Set([
@@ -1964,6 +1968,7 @@ function showCSVTemplateModal() {
     ["FormTag2", "Formation tag 2", ""],
     ["Under", "Under center / Shotgun / Pistol", ""],
     ["Back", "Backfield set (e.g. Strong, Weak)", ""],
+    ["PreShift", "Optional starting shifts, separated by commas", ""],
     ["Shift", "Pre-snap shift", ""],
     ["Motion", "Motion call", ""],
     ["Protection", "Protection scheme", ""],
@@ -2152,6 +2157,7 @@ function downloadCSVTemplate(type) {
         "Opponent",
         "Notes",
         "PlayerNotes",
+        "PreShift",
       ];
       filename = "offensive_playbook_template.csv";
     } else {

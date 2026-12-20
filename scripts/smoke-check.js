@@ -1150,7 +1150,7 @@ function checkScriptCallMarkerOrderContract() {
     !/const sourceCallOptions = \{ \.\.\.options, includeLeadMarkers: false \}/.test(shared) ||
     !/if \(includeLeadMarkers && showEmoji && play\.personnel\)/.test(utils) ||
     !/if \(includeLeadMarkers && underEmoji && hasUnder\)/.test(utils) ||
-    !/return \[leadMarkers, prefix, callHtml, suffix\]\.filter\(Boolean\)\.join\(" "\)/.test(shared)
+    !/return \[leadMarkers, prefix, preShift, callHtml, suffix\]\.filter\(Boolean\)\.join\(" "\)/.test(shared)
   ) {
     fail("script call overrides no longer keep personnel markers ahead of prefixes");
   }

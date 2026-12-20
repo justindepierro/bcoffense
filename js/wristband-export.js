@@ -262,6 +262,7 @@ function _executeClassicWristbandPrint(cardIndexes, layoutMode = "sheet", profil
 }
 
 function exportWristbandCSV() {
+  const includeShift = Object.values(cellCustomizations).some((custom) => custom?.playPreShift);
   const rows = [
     [
       "Card",
@@ -274,6 +275,7 @@ function exportWristbandCSV() {
       "BgColor",
       "Markers",
       "Marker Placement",
+      ...(includeShift ? ["PreShift"] : []),
     ],
   ];
 
@@ -301,6 +303,7 @@ function exportWristbandCSV() {
         getCellMarkerValues(custom).length > 0
           ? getCellMarkerPlacement(custom, getWristbandDisplayOptions())
           : "",
+        ...(includeShift ? [custom.playPreShift || ""] : []),
       ]);
     });
   });

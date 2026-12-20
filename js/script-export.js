@@ -86,8 +86,9 @@ function _getScriptWristbandRepairCells(wristband) {
   const cellsPerCard = getWristbandRecordCellCount(wristband);
   const cells = [];
   wristband.cards.forEach((card, cardIdx) => {
-    getWristbandRecordCells(wristband, cardIdx).forEach(({ play, cellIdx }) => {
+    getWristbandRecordCells(wristband, cardIdx).forEach(({ play, custom, cellIdx }) => {
       cells.push({
+        preShift: custom?.playPreShift,
         number: getWristbandRecordCellNumber(wristband, cardIdx, cellIdx, cellsPerCard),
         play,
       });
@@ -97,7 +98,7 @@ function _getScriptWristbandRepairCells(wristband) {
 }
 
 function _scriptWristbandRepairLabel(play) {
-  return [play?.formation, play?.play, play?.lineCall && `[${play.lineCall}]`]
+  return [preShiftPrefix(play?.scriptPreShift), play?.formation, play?.play, play?.lineCall && `[${play.lineCall}]`]
     .filter(Boolean)
     .join(" ") || "Unnamed play";
 }
@@ -114,7 +115,10 @@ function openScriptWristbandLinkRepairModal() {
     showToast("Every Script play already has a wristband number.", { type: "success" });
     return;
   }
-  const cellOptions = _getScriptWristbandRepairCells(scriptWristband).map(({ number, play }) =>
+  const cells = _getScriptWristbandRepairCells(scriptWristband);
+  const cellOptions = (row) => cells.filter((cell) =>
+    preShiftPrefix(cell.preShift) === preShiftPrefix(row.scriptPreShift),
+  ).map(({ number, play }) =>
     `<option value="${number}">#${number} — ${escapeHtml(_scriptWristbandRepairLabel(play))}</option>`,
   ).join("");
   closeScriptWristbandNumbersModal();
@@ -127,7 +131,7 @@ function openScriptWristbandLinkRepairModal() {
   overlay.innerHTML = `<div class="modal-content modal-content-lg" role="dialog" aria-modal="true" aria-labelledby="scriptWristbandLinkRepairTitle">
     <div class="modal-header-row"><h3 class="modal-title" id="scriptWristbandLinkRepairTitle">🔗 Repair missing wristband links</h3><button class="modal-close-btn" data-action="closeScriptWristbandLinkRepairModal" aria-label="Close">✕</button></div>
     <p class="modal-helper-text">Choose the exact wristband number once for each unresolved Script play. This saves a durable link on both records; it does not change the play call.</p>
-    <div class="script-wristband-repair-list">${unresolved.map(({ play, scriptIndex }) => `<label class="modal-field-label">${escapeHtml(_scriptWristbandRepairLabel(play))}<select class="modal-field-input" data-script-wristband-repair="${scriptIndex}"><option value="">No link yet</option>${cellOptions}</select></label>`).join("")}</div>
+    <div class="script-wristband-repair-list">${unresolved.map(({ play, scriptIndex }) => `<label class="modal-field-label">${escapeHtml(_scriptWristbandRepairLabel(play))}<select class="modal-field-input" data-script-wristband-repair="${scriptIndex}"><option value="">No link yet</option>${cellOptions(play)}</select></label>`).join("")}</div>
     <div class="modal-action-row mt-md"><button class="btn btn-primary" data-action="saveScriptWristbandLinkRepairs">Save links</button><button class="btn" data-action="closeScriptWristbandLinkRepairModal">Cancel</button></div>
   </div>`;
   document.body.appendChild(overlay);
@@ -315,7 +319,7 @@ function executeLoadWbToScript() {
       return;
     }
     getWristbandRecordCells(wristband, cardIndex).forEach((cell) => {
-      const play = getWristbandOutputPlay(cell.play, cell.custom);
+      const play = getWristbandScriptCall(cell.play, cell.custom);
       playsToAdd.push(
         typeof copyPlayWithSourceIdentity === "function"
           ? copyPlayWithSourceIdentity(play, { id: Date.now() + Math.random() })
@@ -732,6 +736,7 @@ function renderScriptPrintTable(opts = {}, bodyMarkup = "") {
 
 function exportScriptCSV() {
   const playsToExport = script.filter((item) => !item.isSeparator);
+  const includeShift = playsToExport.some((play) => play.scriptPreShift);
   if (playsToExport.length === 0) {
     showToast("No plays in script to export.");
     return;
@@ -760,6 +765,7 @@ function exportScriptCSV() {
     "Def Blitz",
     "Players",
     "Notes",
+    ...(includeShift ? ["PreShift"] : []),
   ];
 
   let currentPeriod = "";
@@ -796,6 +802,7 @@ function exportScriptCSV() {
       item.defBlitz,
       getScriptVisiblePlayerSummary(item, getScriptDisplayOptions()),
       item.notes,
+      ...(includeShift ? [item.scriptPreShift] : []),
     ].map(_csvEscape));
   });
 

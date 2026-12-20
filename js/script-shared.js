@@ -756,6 +756,7 @@ const SCRIPT_PLAYBOOK_REFRESH_LOCAL_FIELDS = new Set([
   "scriptHidePersonnel",
   "scriptPersonnelVariantId",
   "scriptPersonnelOverride",
+  "scriptPreShift",
   "scriptCallPrefix",
   "scriptCallPrefixColor",
   "scriptCallOverride",
@@ -1080,6 +1081,7 @@ function normalizeScriptCallText(value) {
 
 function getScriptCallTextOverrides(play) {
   return {
+    preShift: String(play?.scriptPreShift || "").trim(),
     prefix: normalizeScriptCallText(play?.scriptCallPrefix),
     call: normalizeScriptCallText(play?.scriptCallOverride),
     suffix: normalizeScriptCallText(play?.scriptCallSuffix),
@@ -1090,12 +1092,12 @@ function getScriptCallTextOverrides(play) {
 
 function hasScriptCallTextOverrides(play) {
   const overrides = getScriptCallTextOverrides(play);
-  return Boolean(overrides.prefix || overrides.call || overrides.suffix);
+  return Boolean(overrides.preShift || overrides.prefix || overrides.call || overrides.suffix);
 }
 
 function buildScriptCallTextLabel(play, sourceText) {
   const overrides = getScriptCallTextOverrides(play);
-  return [overrides.prefix, overrides.call || sourceText, overrides.suffix]
+  return [overrides.prefix, preShiftPrefix(overrides.preShift), overrides.call || sourceText, overrides.suffix]
     .filter(Boolean)
     .join(" ");
 }
@@ -1108,7 +1110,8 @@ function wrapScriptCallTextOverrides(callHtml, overrides, options = {}) {
   const suffix = overrides.suffix
     ? `<span class="script-call-suffix"${getScriptCallTextColorStyle(overrides.suffixColor)}>${escapeHtml(formatPlayCallText(overrides.suffix, options))}</span>`
     : "";
-  return [leadMarkers, prefix, callHtml, suffix].filter(Boolean).join(" ");
+  const preShift = escapeHtml(preShiftPrefix(overrides.preShift));
+  return [leadMarkers, prefix, preShift, callHtml, suffix].filter(Boolean).join(" ");
 }
 
 function normalizeScriptCallTextColor(value) {
@@ -1132,8 +1135,8 @@ function renderScriptCallTextColorChoices(part, selectedColor) {
 function renderScriptCallOverrideButton(play, index, playLabel) {
   const isCustomized = hasScriptCallTextOverrides(play);
   const title = isCustomized
-    ? "Customize script call wording (prefix, call, suffix)"
-    : "Add script-only call wording (prefix, call, suffix)";
+    ? "Customize script call wording (pre-shift, prefix, call, suffix)"
+    : "Add script-only call wording (pre-shift, prefix, call, suffix)";
   return `<button type="button" class="script-call-override-btn${isCustomized ? " is-customized" : ""}" data-action="openScriptCallOverrideModal" data-idx="${index}" title="${title}" aria-label="${title} for ${escapeHtml(playLabel)}">Aa</button>`;
 }
 
@@ -1149,9 +1152,11 @@ function openScriptCallOverrideModal(index) {
   closeScriptCallOverrideModal();
 
   const overrides = getScriptCallTextOverrides(play);
+  const shiftOptions = preShiftOptionsHtml(play, overrides.preShift);
   const lineupVisible = !Boolean(play.scriptHidePersonnel);
   const sourceCall = getScriptPlaySummaryText({
     ...play,
+    scriptPreShift: "",
     scriptCallPrefix: "",
     scriptCallOverride: "",
     scriptCallSuffix: "",
@@ -1165,8 +1170,9 @@ function openScriptCallOverrideModal(index) {
         <h3 class="modal-title" id="scriptCallOverrideTitle">Script-only call wording</h3>
         <button type="button" class="modal-close-btn" aria-label="Close">✕</button>
       </div>
-      <p class="script-call-override-copy">Use this for practice-specific language. It changes this script only; the Playbook call remains untouched.</p>
+      <p class="script-call-override-copy">Changes apply to this rep only.${shiftOptions ? " Players see the selected pre-shift when you publish this practice." : ""}</p>
       <p class="script-call-override-source"><strong>Playbook:</strong> ${escapeHtml(sourceCall || "Untitled play")}</p>
+      ${shiftOptions ? `<label class="script-call-override-field"><span>Pre-Shift</span><select name="preShift">${shiftOptions}</select></label>` : ""}
       <label class="script-call-override-field"><span>Prefix</span><input type="text" name="prefix" value="${escapeHtml(overrides.prefix)}" placeholder="Example: Alert"></label>
       <div class="script-call-color-row"><span>Prefix color</span>${renderScriptCallTextColorChoices("prefix", overrides.prefixColor)}</div>
       <label class="script-call-override-field"><span>Custom call <em>optional</em></span><input type="text" name="call" value="${escapeHtml(overrides.call)}" placeholder="Leave blank to use the Playbook call"></label>
@@ -1181,6 +1187,8 @@ function openScriptCallOverrideModal(index) {
   overlay.querySelector(".modal-close-btn")?.addEventListener("click", closeScriptCallOverrideModal);
   overlay.querySelector("[data-script-call-reset]")?.addEventListener("click", () => {
     overlay.querySelectorAll('input[type="text"]').forEach((input) => { input.value = ""; });
+    const shiftSelect = overlay.querySelector('[name="preShift"]');
+    if (shiftSelect) shiftSelect.value = "";
     const lineupInput = overlay.querySelector('[name="showLineup"]');
     if (lineupInput) lineupInput.checked = true;
     overlay.querySelectorAll(".script-call-color-choice").forEach((choice) => choice.classList.remove("is-selected"));
@@ -1202,6 +1210,7 @@ function openScriptCallOverrideModal(index) {
       suffixColor: overlay.querySelector('[data-script-call-color-group="suffix"] .is-selected')?.dataset.scriptCallColor || "",
     };
     const normalized = {
+      preShift: overlay.querySelector('[name="preShift"]')?.value || "",
       prefix: normalizeScriptCallText(next.prefix),
       call: normalizeScriptCallText(next.call),
       suffix: normalizeScriptCallText(next.suffix),
@@ -1214,7 +1223,7 @@ function openScriptCallOverrideModal(index) {
     const lineupChanged = Boolean(play.scriptHidePersonnel) !== shouldHideLineup;
     if (callChanged || lineupChanged) {
       beginScriptEdit();
-      [["scriptCallPrefix", normalized.prefix], ["scriptCallOverride", normalized.call], ["scriptCallSuffix", normalized.suffix], ["scriptCallPrefixColor", normalized.prefixColor], ["scriptCallSuffixColor", normalized.suffixColor]].forEach(([key, value]) => {
+      [["scriptPreShift", normalized.preShift], ["scriptCallPrefix", normalized.prefix], ["scriptCallOverride", normalized.call], ["scriptCallSuffix", normalized.suffix], ["scriptCallPrefixColor", normalized.prefixColor], ["scriptCallSuffixColor", normalized.suffixColor]].forEach(([key, value]) => {
         if (value) play[key] = value;
         else delete play[key];
       });

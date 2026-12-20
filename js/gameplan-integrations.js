@@ -163,15 +163,18 @@ function planCallSheetPlayTransfer(entries, { fallbackCategoryId = "", numberSou
   const plays = [];
   // Index identified calls for full-Playbook previews. Only unlinked copies
   // need the legacy comparison against names and adjusted call fields.
+  const shiftKey = (play) => String(play.cellPreShift || "").trim().toUpperCase();
+  const sameCall = (a, b) => shiftKey(a) === shiftKey(b) &&
+    gamePlanTransferCallsMatch(a, b);
   const identified = new Map();
   const legacy = [];
   let activeBoard;
   const linkedWristband = callSheetSettings.loadedWristbandId || callSheetSettings.loadedWristbandName;
   eligible.forEach(({ play, sourceBoxId, sourceBoard, wristbandNumber, wristbandCategory, placementHash }, index) => {
     const id = getStablePlaySourceId(play);
-    const key = id && JSON.stringify([id, play.seasonMediaIsolated === true, _gpAssignmentVariantId(play)]);
+    const key = id && JSON.stringify([id, play.seasonMediaIsolated === true, _gpAssignmentVariantId(play), shiftKey(play)]);
     let item = identified.get(key) || (key ? legacy : plays).find((candidate) =>
-      gamePlanTransferCallsMatch(candidate.play, play));
+      sameCall(candidate.play, play));
     if (!item) {
       const linkedNumber = getWristbandNumberForPlay(
         { ...play, wristbandNumber: wristbandNumber ?? play.wristbandNumber },
@@ -209,7 +212,7 @@ function planCallSheetPlayTransfer(entries, { fallbackCategoryId = "", numberSou
     const bucket = callSheet[category.id];
     const existing = [...(bucket?.left || []), ...(bucket?.right || [])]
       .filter((play) => play && !play._blank && !play._divider);
-    let additions = routed.filter((item) => !existing.some((play) => gamePlanTransferCallsMatch(item.play, play)));
+    let additions = routed.filter((item) => !existing.some((play) => sameCall(item.play, play)));
     if (autoPopulate && typeof isVisionMode === "function" && isVisionMode() && typeof getPlayPicture === "function") {
       const limit = (typeof VISION_2026 !== "undefined" && VISION_2026.bucketTargets?.targetMax) || 10;
       const order = { wideZone: 0, pullers: 1, downhill: 2, antiFront: 3 };
@@ -237,7 +240,7 @@ function planCallSheetPlayTransfer(entries, { fallbackCategoryId = "", numberSou
       if (!visibleIds.has(categoryId)) return;
       [...(bucket?.left || []), ...(bucket?.right || [])].forEach((row) => {
         if (!row || row._blank || row._divider) return;
-        const item = plays.find(({ play }) => gamePlanTransferCallsMatch(play, row));
+        const item = plays.find(({ play }) => sameCall(play, row));
         if (item?.wristbandNumber != null && row.wristbandNumber !== item.wristbandNumber) {
           numberUpdates.push({ row, categoryId, number: item.wristbandNumber });
         }
@@ -662,7 +665,7 @@ function _gpVisibleWristbandCalls(cardIndexes) {
       const play = (Array.isArray(card) ? card : card?.data)?.[cellIndex];
       if (!play || absorbed.has(cellIndex)) return [];
       const custom = cellCustomizations[getWristbandCellCustomizationKey(cardIndex, cellIndex)];
-      return [getWristbandOutputPlay(play, custom)];
+      return [getWristbandScriptCall(play, custom)];
     });
   });
 }

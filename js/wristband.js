@@ -966,7 +966,10 @@ function buildWristbandCellTokens(play, custom = {}, opts = {}) {
     "cadence-pre": cadencePreText,
     "personnel": personnelHtml,
     "extra-personnel": extraPersonnelHtml,
-    "pre-shift": preShiftValues.length ? preShiftValues.map((value) => `(${txt(value, "pre-shift")})`).join(" ") : "",
+    "pre-shift": [
+      ...preShiftValues.map((value) => `(${txt(value, "pre-shift")})`),
+      custom.playPreShift ? escapeHtml(preShiftPrefix(custom.playPreShift)) : "",
+    ].filter(Boolean).join(" "),
     "markers": "", // markers render via cadence-pre / cadence-post by default; this slot is reserved when user overrides order
     "formation": txt(play?.formation, "formation"),
     "form-tag-1": formTag1Visible ? txt(play.formTag1, "form-tag-1") : "",
@@ -1030,6 +1033,13 @@ function getWristbandOutputPlay(play, custom) {
   if (variant !== "base" || play.personnelVariantId) output.personnelVariantId = variant;
   if (play.scriptPersonnelVariantId) output.scriptPersonnelVariantId = variant;
   return output;
+}
+
+function getWristbandScriptCall(play, custom) {
+  const call = getWristbandOutputPlay(play, custom);
+  if (custom?.playPreShift) call.scriptPreShift = custom.playPreShift;
+  else delete call.scriptPreShift;
+  return call;
 }
 
 function normalizeWbComponentOrder(order) {
@@ -1404,7 +1414,8 @@ function renderWristbandCellCall(play, custom = {}, opts = {}) {
   const prefix =
     getCadencePrefix(custom, opts) +
     getCustomPersonnelPrefix(custom, opts, play) +
-    getCustomPreShiftPrefix(custom, opts);
+    getCustomPreShiftPrefix(custom, opts) +
+    (custom.playPreShift ? escapeHtml(preShiftPrefix(custom.playPreShift)) + " " : "");
   const shortened = new Set([
     ...normalizeWbComponentNoVowels(opts.componentNoVowels),
     ...normalizeWbComponentNoVowels(custom.componentNoVowels),
@@ -1662,6 +1673,7 @@ function buildWristbandCellCustomization(custom = {}) {
     personnelDisplayVariantIds: Array.isArray(custom.personnelDisplayVariantIds)
       ? [...new Set(custom.personnelDisplayVariantIds.map((id) => String(id || "").trim()).filter(Boolean))]
       : [],
+    ...(custom.playPreShift ? { playPreShift: String(custom.playPreShift).trim() } : {}),
     preShift: uniqueStrings(getCustomPreShiftValues(custom)).join("; "),
     formationTags: uniqueTagEntries(getCustomFormationTagEntries(custom)),
     backTags: uniqueTagEntries(getCustomBackTagEntries(custom)),
@@ -1684,6 +1696,7 @@ function buildWristbandCellCustomization(custom = {}) {
     normalized.extraPersonnel ||
     normalized.personnelVariantId ||
     normalized.personnelDisplayVariantIds.length > 0 ||
+    normalized.playPreShift ||
     normalized.preShift ||
     normalized.formationTags.length > 0 ||
     normalized.backTags.length > 0 ||

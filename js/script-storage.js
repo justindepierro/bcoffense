@@ -1675,6 +1675,7 @@ function findPlayOnWristband(play) {
   for (let cardIdx = 0; cardIdx < scriptWristband.cards.length; cardIdx++) {
     for (const { play: wristbandPlay, custom, cellIdx } of getWristbandRecordCells(scriptWristband, cardIdx)) {
       if (!wristbandPlay || (wristbandPlay.seasonMediaIsolated === true) !== (play.seasonMediaIsolated === true)) continue;
+      if (preShiftPrefix(custom?.playPreShift) !== preShiftPrefix(play.scriptPreShift)) continue;
       const wristbandNumber = getWristbandRecordCellNumber(scriptWristband, cardIdx, cellIdx, cellsPerCard);
       if (play.wristbandLinkId && wristbandPlay.wristbandLinkId === play.wristbandLinkId) return wristbandNumber;
       if (getWristbandVariantId(wristbandPlay, custom) !== variant) continue;

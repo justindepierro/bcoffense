@@ -1,8 +1,10 @@
 # BCOffense feature audit and proposed roadmap
 
-19 December 2026 · Original inventory at v2223 · Updated through v2246
+19 December 2026 · Original inventory at v2223 · Updated through v2248
 
 ## Winter cleanup decisions
+
+- **Keep Pre-Shift choices in the Play Editor.** Coaches choose one starting shift per call in Practice Script, Call Sheet or Wristband. See [Pre-Shift](../architecture/PLAY_LABELS.md#pre-shift) for the example and saved-call behavior.
 
 - **Enhance Offense Builder.** A name can have several formations. Builder now uses the same component checklist as Game Plan and keeps preference stars on the play name. Expand a partial teaching count to see missing components.
 - **Consolidate weekly selection in Playbook Collections.** In Builder, filter the visible names and choose **Build shortlist**. Review each variation and declared answer, including unrated answers outside the filter. Missing answers are labeled. Check individual calls and save a new named collection. Use the existing Playbook Collections actions for practice and Call Sheet transfers. Requires Builder and Playbook access and permission to edit. No ratings, active filters, saved plans or CSV columns change.

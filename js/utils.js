@@ -2499,6 +2499,26 @@ function workflowCallKey(play, fields = WORKFLOW_CALL_FIELDS) {
     normalizePlayIdentityValue(play[field], { normalizeCase: true })));
 }
 
+// A placement saves its own choice. Never infer it from the normal Shift,
+// a different play, or the first entry in the editor's list.
+function preShiftPrefix(value) {
+  const name = String(value || "").trim();
+  return name ? name.toUpperCase() + " →" : "";
+}
+
+function preShiftOptionsHtml(play, selected = "") {
+  const source = resolveWorkflowPlay(play);
+  const choices = playGroupNames(source?.preShifts, "preShifts");
+  if (!choices.length && !selected) return "";
+  const saved = String(selected || "").trim();
+  const current = choices.find((name) => name.toLowerCase() === saved.toLowerCase());
+  const option = (name, label, active) =>
+    `<option value="${escapeAttr(name)}"${active ? " selected" : ""}>${escapeHtml(label)}</option>`;
+  return option("", "Base call · no pre-shift", !saved) +
+    (saved && !current ? option(saved, preShiftPrefix(saved) + " (saved)", true) : "") +
+    choices.map((name) => option(name === current ? saved : name, preShiftPrefix(name), name === current)).join("");
+}
+
 function resolveWorkflowPlay(copy) {
   if (!copy || copy.isSeparator || copy._divider || copy._blank) return null;
   const index = getPlaybookRuntimeIndex();

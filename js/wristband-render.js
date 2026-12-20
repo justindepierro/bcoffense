@@ -197,11 +197,12 @@ function openFirstEmptyWristbandCell() {
   openCellPopup(currentCardIndex, cellIdx);
 }
 
-function getWristbandCellAriaLabel(play, playNumber) {
+function getWristbandCellAriaLabel(play, playNumber, custom = {}) {
   const phone = document.body.classList.contains("shell-phone");
   if (!play) return `Wristband number ${playNumber}, empty. ${phone ? "Tap" : "Press Enter"} to add a play.`;
   const call = [
     play.personnel,
+    custom.playPreShift ? custom.playPreShift + " to" : "",
     play.formation,
     play.protection,
     play.play,
@@ -459,7 +460,7 @@ function renderWristbandGrid() {
         <div class="wristband-cell wb-phone-editor-row ${rowClass}" style="${style}"
              draggable="${play ? "true" : "false"}"
              role="gridcell" tabindex="0"
-             aria-label="${escapeHtml(getWristbandCellAriaLabel(play, playNum))}"
+             aria-label="${escapeHtml(getWristbandCellAriaLabel(play, playNum, custom))}"
              data-drag="wbCell" data-cell-idx="${index}"
              data-card="${currentCardIndex}">
           <span class="wb-phone-editor-num" style="background: ${numBg}; color: ${numFg};">${playNum}</span>
@@ -517,7 +518,7 @@ function renderWristbandGrid() {
         <div class="wristband-cell filled" style="${style}"
              draggable="true"
              role="gridcell" tabindex="0"
-             aria-label="${escapeHtml(getWristbandCellAriaLabel(play, num))}"
+             aria-label="${escapeHtml(getWristbandCellAriaLabel(play, num, custom))}"
              data-drag="wbCell" data-cell-idx="${index}"
              data-card="${currentCardIndex}">
           <span class="cell-play"><span class="cell-drag-handle">☰</span><span class="cell-play-text">${cellHtml}${renderWristbandCanLine(play)}</span></span>

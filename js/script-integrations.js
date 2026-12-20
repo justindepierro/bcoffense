@@ -4,6 +4,7 @@
 
 const SCRIPT_WRISTBAND_IDENTITY_FIELDS = [
   "type",
+  "scriptPreShift",
   "personnel",
   "formation",
   "formTag1",
@@ -54,7 +55,15 @@ function _getScriptIntegrationSource() {
 }
 
 function _scriptBoardHandoffPlay(play) {
-  return { ...play, personnelVariantId: getScriptPersonnelVariantId(play) };
+  const { scriptPreShift, ...base } = play;
+  return { ...base, personnelVariantId: getScriptPersonnelVariantId(play) };
+}
+
+function _scriptCallSheetHandoffPlay(play) {
+  const call = _scriptBoardHandoffPlay(play);
+  if (play.scriptPreShift) call.cellPreShift = play.scriptPreShift;
+  else delete call.cellPreShift;
+  return call;
 }
 
 function _uniqueScriptIntegrationPlays(sourcePlays, keyForPlay) {
@@ -233,6 +242,15 @@ async function _confirmScriptWristbandTrim(playCount, capacity, returnFocus) {
   );
 }
 
+function _placeScriptWristbandCall(data, cardIndex, cellIndex, play) {
+  const { scriptPreShift, ...base } = play;
+  data[cellIndex] = safeDeepClone(base);
+  const key = getWristbandCellCustomizationKey(cardIndex, cellIndex);
+  if (scriptPreShift || cellCustomizations[key]?.playPreShift) {
+    setWristbandCellCustomization(key, { ...cellCustomizations[key], playPreShift: scriptPreShift });
+  }
+}
+
 async function sendScriptToWristband(trigger = document.activeElement) {
   if (
     typeof wristbandCards === "undefined" ||
@@ -317,7 +335,7 @@ async function sendScriptToWristband(trigger = document.activeElement) {
         playsToAdd
           .slice(playOffset, playOffset + slots.length)
           .forEach((play, index) => {
-            data[slots[index]] = safeDeepClone(play);
+            _placeScriptWristbandCall(data, reuseStarter ? 0 : wristbandCards.length, slots[index], play);
             added += 1;
           });
         const card = {
@@ -378,7 +396,7 @@ async function sendScriptToWristband(trigger = document.activeElement) {
         const cardData = wristbandCards[cardIndex].data;
         for (const cellIndex of _gpWristbandDestinationSlots(cardIndex)) {
           if (playIndex >= playsToAdd.length) break;
-          cardData[cellIndex] = safeDeepClone(playsToAdd[playIndex]);
+          _placeScriptWristbandCall(cardData, cardIndex, cellIndex, playsToAdd[playIndex]);
           playIndex += 1;
           added += 1;
         }
@@ -431,7 +449,7 @@ async function sendScriptToCallSheet(trigger = document.activeElement) {
   const scriptRef = script;
   const sourceState = JSON.stringify([script, getScriptRowIndices(), source.plays]);
   const plan = planCallSheetPlayTransfer(
-    source.plays.map((play) => ({ play: _scriptBoardHandoffPlay(play) })),
+    source.plays.map((play) => ({ play: _scriptCallSheetHandoffPlay(play) })),
     { method: "Practice Script" },
   );
   const filledCatIds = plan.categories.map(({ id }) => id);
@@ -491,7 +509,7 @@ async function sendScriptToIndexCallSheet() {
   const snapshot = _csPrepareTransfer();
   if (!snapshot) return;
   const scriptName = document.getElementById("scriptName")?.value.trim() || "Practice Script";
-  const entries = source.plays.map(_scriptBoardHandoffPlay);
+  const entries = source.plays.map(_scriptCallSheetHandoffPlay);
   const plan = _csSmartIndexPlan(entries);
   if (!plan.playCount) {
     showToast("No Script calls match a visible Call Sheet category.", { type: "warning" });
@@ -499,7 +517,7 @@ async function sendScriptToIndexCallSheet() {
   }
   const before = JSON.stringify(entries);
   if (!await showConfirm(_csIndexPlanPreview(plan), { title: "Build Index Card", confirmText: "Build Card" })) return;
-  if (!_csTransferIsCurrent(snapshot) || before !== JSON.stringify(_getScriptIntegrationSource().plays.map(_scriptBoardHandoffPlay))) {
+  if (!_csTransferIsCurrent(snapshot) || before !== JSON.stringify(_getScriptIntegrationSource().plays.map(_scriptCallSheetHandoffPlay))) {
     _csTransferChanged();
     return;
   }

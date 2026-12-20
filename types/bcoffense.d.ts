@@ -30,6 +30,9 @@ declare global {
     formTag2?: string;
     under?: string;
     back?: string;
+    preShifts?: string;
+    scriptPreShift?: string;
+    cellPreShift?: string;
     shift?: string;
     motion?: string;
     protection?: string;

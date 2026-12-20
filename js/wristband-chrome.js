@@ -350,7 +350,7 @@ function renderPlayerCardGrid() {
       const cellInner = renderWristbandCellCall(play, custom, opts);
       html += `<div class="wristband-cell filled" style="${cellStyle}"
         draggable="true" role="gridcell" tabindex="0"
-        aria-label="${escapeHtml(getWristbandCellAriaLabel(play, playNum))}"
+        aria-label="${escapeHtml(getWristbandCellAriaLabel(play, playNum, custom))}"
         data-drag="wbCell" data-cell-idx="${i}" data-card="${currentCardIndex}">
         <span class="cell-play"><span class="cell-drag-handle">☰</span><span class="cell-play-text">${cellInner}</span></span>${writeIn}
       </div>`;
@@ -524,10 +524,11 @@ async function createWristbandCardFromScript() {
   if (_storageArtifactHeldForReview("wristband", true)) return;
 
   const cardData = createEmptyWristbandCardData();
-  source.plays.slice(0, cellOrder.length).forEach((play, index) => {
-    cardData[cellOrder[index]] = copyPlayWithSourceIdentity(play, { _scriptSource: true });
-  });
   mutateWristbandState(() => {
+    source.plays.slice(0, cellOrder.length).forEach((play, index) => {
+      const call = copyPlayWithSourceIdentity(play, { _scriptSource: true });
+      _placeScriptWristbandCall(cardData, wristbandCards.length, cellOrder[index], call);
+    });
     wristbandCards.push({
       id: createPlayId("wb-card"),
       name: cardName,
@@ -616,7 +617,7 @@ async function showWristbandNotYetList({ returnFocus } = {}) {
   const listHtml = notYet
     .map(
       (p) =>
-        `<li style="padding:var(--space-xs) 0;">${escapeHtml([p.formation, p.play].filter(Boolean).join(" — ") || "Unnamed Play")}</li>`
+        `<li style="padding:var(--space-xs) 0;">${escapeHtml([preShiftPrefix(p.scriptPreShift), p.formation, p.play].filter(Boolean).join(" ") || "Unnamed Play")}</li>`
     )
     .join("");
 
@@ -655,7 +656,9 @@ async function reconcileWristbandWithSource({ returnFocus } = {}) {
     const absorbed = getWristbandCardAbsorbedSet(cardIndex);
     return getWristbandCellIndexesInNumberOrder().flatMap((cellIndex) => {
       const cell = data[cellIndex];
-      return cell?.[flag] && !absorbed.has(cellIndex) && !sourcePlays.some((play) => matches(play, cell))
+      const style = cellCustomizations[getWristbandCellCustomizationKey(cardIndex, cellIndex)];
+      const call = src.type === "script" ? { ...cell, scriptPreShift: style?.playPreShift } : cell;
+      return cell?.[flag] && !absorbed.has(cellIndex) && !sourcePlays.some((play) => matches(play, call))
         ? [{ cardIndex, cellIndex }]
         : [];
     });
@@ -697,14 +700,21 @@ async function reconcileWristbandWithSource({ returnFocus } = {}) {
   }
   if (_storageArtifactHeldForReview("wristband", true)) return;
 
+  const previousStyles = safeDeepClone(cellCustomizations);
   const previousCards = cardIndexes.map((index) => [index, safeDeepClone(wristbandCards[index])]);
   mutateWristbandState(() => {
-    removed.forEach(({ cardIndex, cellIndex }) => { wristbandCards[cardIndex].data[cellIndex] = null; });
+    removed.forEach(({ cardIndex, cellIndex }) => {
+      wristbandCards[cardIndex].data[cellIndex] = null;
+      const key = getWristbandCellCustomizationKey(cardIndex, cellIndex);
+      if (cellCustomizations[key]?.playPreShift) delete cellCustomizations[key].playPreShift;
+    });
     const slots = cardIndexes.flatMap((cardIndex) => _gpWristbandDestinationSlots(cardIndex).map((cellIndex) => ({ cardIndex, cellIndex })));
     slots.slice(0, addable).forEach(({ cardIndex, cellIndex }, index) => {
       const play = newPlays[index];
       const sourceCall = src.type === "gameplan" ? _gpStripFlags(_gpExternalPlayCopy(play)) : play;
-      wristbandCards[cardIndex].data[cellIndex] = copyPlayWithSourceIdentity(sourceCall, { [flag]: true });
+      const call = copyPlayWithSourceIdentity(sourceCall, { [flag]: true });
+      if (src.type === "script") _placeScriptWristbandCall(wristbandCards[cardIndex].data, cardIndex, cellIndex, call);
+      else wristbandCards[cardIndex].data[cellIndex] = call;
     });
     const time = Date.now();
     cardIndexes.forEach((index) => { wristbandCards[index]._source.ts = time; });
@@ -718,6 +728,7 @@ async function reconcileWristbandWithSource({ returnFocus } = {}) {
       showToast("The Wristband changed. Use Undo to review recent edits.", { type: "warning" });
       return;
     }
+    cellCustomizations = previousStyles;
     previousCards.forEach(([index, previous]) => { wristbandCards[index] = previous; });
     markWristbandDirty();
     scheduleWristbandAutosave();
