@@ -509,3 +509,76 @@ test("Game Plan records new placements once and leaves older calls untouched", a
   await expect(log).toContainText("Audit Fill Power");
   await expect(log).not.toContainText("Audit Low Counter");
 });
+
+test("Bucket Audit explains overlapping rules and preserves manual placements", async ({ page }) => {
+  const before = await page.evaluate(() => {
+    const board = _gpEnsureBoard();
+    board.boxMeta = { Run: { criteria: { down: ["3"] } }, Pass: { criteria: { down: ["3"] } } };
+    board.hiddenBoxes = ["Quick"];
+    _gpSaveBoards({ ..._gpLoadBoards(), [_gpActiveOpponentKey()]: board });
+    renderGamePlan();
+    return JSON.stringify(_gpLoadBoards());
+  });
+  await gamePlanAction(page, "Bucket Audit");
+  const audit = page.locator(".gp-placement-history");
+  await expect(audit).toContainText("1 overlapping play");
+  await expect(audit).toContainText("Quick · Type · Quick · Hidden");
+  await audit.getByText(/Plays matching multiple rules \(/).click();
+  await expect(audit).toContainText("Audit High Mesh → Pass · Also matches Opening runs");
+  await audit.getByText(/Would go to Holding/).click();
+  await expect(audit).toContainText("Audit Low Counter");
+  expect(await page.evaluate(() => JSON.stringify(_gpLoadBoards()))).toBe(before);
+  await page.keyboard.press("Escape");
+  await expect(audit).toHaveCount(0);
+  const row = page.locator(".gp-box-play").filter({ hasText: "Audit Low Counter" }).first();
+  await row.click({ button: "right" });
+  await page.getByText("Why is this here?", { exact: true }).last().click();
+  await expect(audit).toContainText("Unknown. No linked placement record.");
+  await expect(audit).toContainText("Holding · No matching bucket");
+});
+
+test("Automatic routing honors current editor values and never bypasses a configured rule", async ({ page }) => {
+  const data = await page.evaluate(() => {
+    const board = _gpEnsureBoard();
+    board.boxMeta = { Run: { criteria: { down: ["3"], distance: ["Short"] } } };
+    const routes = [
+      { ...plays[0], preferredDown: "3", preferredDistance: "Short" },
+      { id: "new", type: "Run", preferredDown: "2, 3", preferredDistance: "Short" },
+      { id: "new", type: "Run", preferredDown: "3", preferredDistance: "Long" },
+      { id: "new", type: "Option" },
+    ].map((play) => _gpAutoDestinationForPlay(play, board));
+    _gpAddSigsToBox([_gpPlaySignature(plays[4])], "Run");
+    const saved = _gpEnsureBoard();
+    saved.boxLabels.Run = "Renamed bucket";
+    _gpExplainPlacement(saved, "Run", plays[4]);
+    return routes;
+  });
+  expect(data).toEqual(["__holding", "Run", "__holding", "Run Option"]);
+  await expect(page.locator(".gp-placement-history")).toContainText("Manual · Library");
+});
+
+test("Smart Builder checks target rules, hidden boxes and passing-only plans before ranking", async ({ page }) => {
+  const result = await page.evaluate(() => {
+    const board = _gpEnsureBoard();
+    board.customBoxes = [{ id: "Openers", label: "First series" }];
+    const candidates = () => {
+      _gpSaveBoards({ [_gpActiveOpponentKey()]: board });
+      return _gpBuildSmartPlanRecommendations().groups.find((g) => g.id === "openers")
+        .candidates.map(({ play }) => play.type);
+    };
+    const initial = candidates();
+    board.boxMeta.Openers = { criteria: { down: ["4"] } };
+    const filtered = candidates();
+    board.boxMeta = {};
+    board.hiddenBoxes = ["Openers"];
+    const hidden = candidates();
+    board.hiddenBoxes = [];
+    board.allowedPlayTypes = ["Pass"];
+    const limited = candidates();
+    return { initial, filtered, hidden, limited };
+  });
+  expect(result.initial).toContain("Run");
+  expect(result.filtered).toEqual([]);
+  expect(result.hidden).toEqual([]);
+  expect(result.limited.every((type) => type === "Pass")).toBe(true);
+});

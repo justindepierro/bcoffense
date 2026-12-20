@@ -1123,6 +1123,11 @@ function _gpOpenPlayContextMenu(e, boxId, sig, rawIdx, trigger) {
     (row?.contains(active) ? active : row?.querySelector(".gp-box-play-personnel"));
   const items = [];
   items.push({
+    label: "Why is this here?",
+    icon: "info-circle",
+    onClick: () => _gpExplainPlacement(board, boxId, play),
+  });
+  items.push({
     label: "Move to box…",
     icon: "arrows-exchange",
     onClick: () => moveGamePlanPlay(playArg),

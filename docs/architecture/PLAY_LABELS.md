@@ -1,6 +1,6 @@
 # How BCOffense labels a play
 
-Updated for v2233. Use this guide when a call looks assigned somewhere unexpected.
+Updated for v2234. Use this guide when a call looks assigned somewhere unexpected.
 
 ## Check a call on the sheet
 
@@ -18,7 +18,17 @@ Open a call’s **⋯ → Why is this here?** to see its last recorded placement
 
 Game Plan and Script Index Card previews show up to six matching groups. Restricted, unmatched and overflow calls remain at the source. Older saved sheets keep their existing placements.
 
+## Audit Game Plan buckets
+
+Open **Game Plan → Actions → Bucket Audit** for the selected board. Placed counts include saved personnel versions. Eligible and first-choice counts use current Playbook rows, including plays outside the weekly draft. Expand overlapping plays to see which visible rules compete. A rule with eligible plays and zero first choices is always outranked on this Playbook. It can still be useful for manual assignments.
+
+- Automatic transfers check plan restrictions and use a linked current play when available. Unlinked transfers use the supplied snapshot. The first matching visible rule in board order wins. A configured bucket cannot receive a failed match by type.
+- Without a rule match, Run, Pass, Screen, Quick, Play Action, RPO, Run Option and Movement accept their corresponding canonical type when visible and unconfigured. Option maps to Run Option. Remaining eligible calls go to Holding. Custom names and Call Sheet destinations never create a matching rule.
+- Suggest targets the chosen bucket. A visible custom bucket without criteria offers manual picks. Smart Builder ranks recommendations for its own groups and respects plan restrictions, hidden groups and configured group rules. Loading the linked wristband remains a separate explicit transfer.
+
 ## Trace a Game Plan placement
+
+Right-click a board call or open its **Actions → Why is this here?**. The latest recorded placement matches the bucket ID, source ID, season boundary and personnel version. Older and unidentified records stay unknown. Today’s automatic destination is shown separately for uniquely linked calls. A different destination can reflect a coaching choice, changed rule order or an editor update. The audit and explanation do not rearrange the plan.
 
 Open **Game Plan → Actions → Placement History**. New additions, copies and moves record the call, time, bucket names and placement method on the board. Automatic routing can follow a bucket rule, fall back to play type or leave a transfer in Holding. The history follows saved plans. Loading a template with plays records fresh transfers. Opening an existing plan does not reconstruct older decisions. Use the board to check current membership after removals.
 

@@ -1474,7 +1474,7 @@ async function sendScoutRecsToGamePlan() {
   }
   const choice = await showChoice(
     `<p>Send <strong>${recommendations.length}</strong> recommended play${recommendations.length === 1 ? "" : "s"} to <strong>${escapeHtml(review.destination)}</strong>?</p>`,
-    { title: "Send Scout Recs to Game Plan", iconName: "clipboard-list", option1: "Auto-route by play type", option2: "Pick a box" },
+    { title: "Send Scout Recs to Game Plan", iconName: "clipboard-list", option1: "Auto-route by rules and type", option2: "Pick a box" },
   );
   if (!choice) return;
   let id = null;

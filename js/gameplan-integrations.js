@@ -469,8 +469,7 @@ async function sendGamePlanToIndexCallSheet() {
 }
 /* -------------------------------------------------------------------------
    Send tagged plays from the dashboard's active game plan to the boxes
-   - Plays whose `type` matches a default box go directly into that box
-   - Plays whose `type` doesn't match any default box go into the Holding box
+   - Visible rules take priority, then unconfigured default types, then Holding
    - Plays already assigned somewhere on the board are skipped
    ------------------------------------------------------------------------- */
 
@@ -506,9 +505,8 @@ async function sendDashboardGamePlanToBoxes() {
     }
     const sig = _gpPlaySignature(play);
     if (assignedSigs.has(sig)) { alreadyAssigned += 1; return; }
-    const criteriaDestination = _gpMatchingBoardBoxForPlay(play, board);
-    const dest = criteriaDestination || _gpAutoDestinationForPlay(play, board);
-    if (criteriaDestination) routedByCriteria += 1;
+    const { destination: dest, winner } = _gpBucketRoute(play, board);
+    if (winner?.configured) routedByCriteria += 1;
     if (!byBox[dest]) byBox[dest] = [];
     byBox[dest].push(sig);
   });
@@ -1276,7 +1274,7 @@ async function loadGamePlanSnapshotToPlaybook() {
    Send active wristband card → game plan boxes
    Reverse direction of sendGamePlanToWristbandCard() in gameplan-actions.js.
    Reads all non-null plays from the current wristband card and lets the
-   user auto-route by play type or choose a specific game plan box.
+   user auto-route by rules and type or choose a specific game plan box.
    ------------------------------------------------------------------------- */
 
 async function sendWristbandToGamePlan() {
@@ -1312,7 +1310,7 @@ async function sendWristbandToGamePlan() {
     {
       title: "📋 Send to Game Plan",
       icon: "📋",
-      option1: "Auto-route by play type",
+      option1: "Auto-route by rules and type",
       option2: "Pick a box",
     }
   );

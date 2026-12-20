@@ -180,6 +180,7 @@ const PAGE_ACTIONS_CONFIG = {
             handoffFocus: true,
             run: (options) => _paCall("runConstraintCheck", options),
           },
+          { icon: "list-check", label: "Bucket Audit", run: () => _paCall("openGamePlanBucketAudit") },
           { icon: "clipboard-list", label: "Placement History", run: () => _paCall("openGamePlanPlacementHistory") },
           { icon: "chart-bar", label: "Variety", run: () => _paCall("openGamePlanStats") },
           { icon: "layout-grid", label: "Coverage", run: () => _paCall("openGamePlanCoverageMatrix") },

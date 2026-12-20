@@ -672,33 +672,41 @@ function _gpGetBoardBoxes(board, options = {}) {
   );
 }
 
-function _gpMatchingBoardBoxForPlay(play, board) {
-  const boxes = _gpGetBoardBoxes(board, { includeHolding: false });
-  return boxes.find((box) => {
-    const meta = _gpGetBoxMeta(board, box.id);
-    return (
-      _gpHasCriteria(meta.criteria) &&
-      _gpPlayMatchesCriteria(play, meta.criteria)
-    );
-  })?.id || null;
+// A configured rule replaces a built-in type default. Board order breaks
+// ties between matching rules. A renamed custom bucket has no implicit type.
+function _gpBucketRules(board) {
+  const hidden = new Set(board.hiddenBoxes || []);
+  return _gpGetBoardBoxes(board, { includeHolding: false, includeHidden: true }).map(({ id, label }) => {
+    const { criteria } = _gpGetBoxMeta(board, id);
+    const configured = _gpHasCriteria(criteria);
+    const fallback = !configured && GP_DEFAULT_BOXES.some((box) => box.id === id);
+    return {
+      id, label, hidden: hidden.has(id), configured, fallback,
+      description: configured ? _gpFormatBoxMetaSummary({ criteria }) : fallback ? "Type · " + id : "No automatic rule",
+      matches: (play) => configured
+        ? _gpPlayMatchesCriteria(play, criteria)
+        : fallback && canonicalPlayType(play.type) === id,
+    };
+  });
+}
+
+function _gpBucketRoute(play, board, rules = _gpBucketRules(board)) {
+  const current = resolveWorkflowPlay(play) || play;
+  const allowed = _gpPlayAllowedOnBoard(current, board);
+  const matches = allowed ? rules.filter((rule) => !rule.hidden && rule.matches(current)) : [];
+  const winner = matches.find((rule) => rule.configured) || matches[0];
+  return { allowed, matches, winner, destination: winner?.id || GP_HOLDING_ID };
 }
 
 function _gpAutoDestinationForPlay(play, board) {
-  const criteriaMatch = _gpMatchingBoardBoxForPlay(play, board);
-  if (criteriaMatch) return criteriaMatch;
-
-  const visibleIds = new Set(
-    _gpGetBoardBoxes(board, { includeHolding: false }).map((box) => box.id),
-  );
-  const mappedType = canonicalPlayType(play?.type);
-  return visibleIds.has(mappedType) ? mappedType : GP_HOLDING_ID;
+  return _gpBucketRoute(play, board).destination;
 }
 
 function _gpPlayAllowedOnBoard(play, board) {
   const allowed = Array.isArray(board?.allowedPlayTypes)
     ? board.allowedPlayTypes
     : [];
-  return !allowed.length || matchesPlayType(play?.type, allowed);
+  return !allowed.length || matchesPlayType((resolveWorkflowPlay(play) || play)?.type, allowed);
 }
 
 function _gpIsPassingPlay(play) {
@@ -936,6 +944,10 @@ function _gpRecordPlacement(board, boxId, play, method, fromBoxId = "") {
     .filter(Boolean).join(" · ") || "Unnamed play";
   history.push({
     at: Date.now(),
+    boxId,
+    sourceId: getStablePlaySourceId(play),
+    isolated: play.seasonMediaIsolated === true,
+    variant: _gpAssignmentVariantId(play),
     call,
     method,
     from: fromBoxId ? _gpBoxLabel(fromBoxId, board) : "",
@@ -945,7 +957,7 @@ function _gpRecordPlacement(board, boxId, play, method, fromBoxId = "") {
 
 function _gpRouteReason(board, boxId, play) {
   if (boxId === GP_HOLDING_ID) return "No matching bucket";
-  return _gpMatchingBoardBoxForPlay(play, board) === boxId ? "Bucket rule" : "Play type";
+  return _gpBucketRoute(play, board).winner?.configured ? "Bucket rule" : "Play type";
 }
 
 function _gpBoxLabel(boxId, board = _gpEnsureBoard()) {

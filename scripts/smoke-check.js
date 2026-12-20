@@ -3597,7 +3597,8 @@ function checkSevenOnSevenTemplate() {
   if (
     !/const GP_COVERAGE_CHOICES/.test(gameplan) ||
     !/function _gpKeywordMatchesPlay\(/.test(gameplan) ||
-    !/_gpPlayMatchesCriteria\(play, meta\.criteria\)/.test(smart)
+    !/_gpPlayMatchesCriteria\(play, criteria\)/.test(gameplan) ||
+    !/function gpSuggestFillBox\([\s\S]*?_gpBucketRules\(board\)\.find[\s\S]*?rule\.matches\(play\)/.test(smart)
   ) {
     fail("7-on-7 coverage, keyword, or smart-suggestion matching is incomplete");
   }

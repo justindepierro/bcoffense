@@ -276,13 +276,13 @@ test("Scout auto-route uses the current report and rejects a changed Game Plan",
   await send.click();
   await expect(review).toContainText("2 recommended plays");
   await page.evaluate(() => _gpUpdateBoard((board) => { board.sheetTitle = "Newer board"; }));
-  await review.getByRole("button", { name: "Auto-route by play type" }).click();
+  await review.getByRole("button", { name: "Auto-route by rules and type" }).click();
   await expect(page.locator(".toast.show")).toContainText("Game Plan changed");
   expect(await page.evaluate(() => _gpEnsureBoard().sheetTitle)).toBe("Newer board");
   expect(await page.evaluate(() => Object.values(_gpEnsureBoard().assignments).flat())).toEqual([]);
 
   await send.click();
-  await review.getByRole("button", { name: "Auto-route by play type" }).click();
+  await review.getByRole("button", { name: "Auto-route by rules and type" }).click();
   await expect(page.locator("#gameplan")).toHaveClass(/\bactive\b/);
   expect(await page.evaluate(() => Object.values(_gpEnsureBoard().assignments).flat().map((play) => play.id).sort()))
     .toEqual(["audit-cov", "audit-odd"]);

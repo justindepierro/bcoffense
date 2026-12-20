@@ -3,6 +3,75 @@
    Split out of gameplan.js — see AGENTS.md for ownership map.
    ========================================================================= */
 
+function _gpExplainPlacement(board, boxId, play) {
+  const sourceId = getStablePlaySourceId(play);
+  const record = sourceId && (board.placementHistory || []).slice().reverse().find((entry) =>
+    entry.boxId === boxId && entry.sourceId === sourceId &&
+    entry.isolated === (play.seasonMediaIsolated === true) &&
+    entry.variant === _gpAssignmentVariantId(play));
+  const current = resolveWorkflowPlay(play);
+  const rules = _gpBucketRules(board);
+  const rule = rules.find((item) => item.id === boxId);
+  const lines = [
+    ["Saved call", _gpSmartPlayLabel(play)],
+    ["Last recorded placement in this bucket", record
+      ? [record.method, record.from && "From " + record.from, new Date(record.at).toLocaleString()].filter(Boolean).join(" · ")
+      : "Unknown. No linked placement record."],
+  ];
+  if (rule) lines.push(["Bucket", rule.description + (rule.hidden ? " · Hidden" : "")]);
+  if (current) {
+    const route = _gpBucketRoute(current, board, rules);
+    const fields = [["Type", "type"], ["Down", "preferredDown"], ["Distance", "preferredDistance"],
+      ["Situation", "preferredSituation"], ["Field", "preferredFieldPosition"], ["Coverage", "practiceCoverage"]];
+    lines.push(["Play Editor", fields.filter(([, key]) => current[key])
+      .map(([label, key]) => label + " " + current[key]).join(" · ") || "No preferences set"]);
+    lines.push(["Automatic destination today", route.allowed
+      ? _gpBoxLabel(route.destination, board) + " · " + _gpRouteReason(board, route.destination, current)
+      : "Excluded by this plan’s play types"]);
+    if (route.matches.length) lines.push(["All visible matches", route.matches.map((item) => item.label).join(", ")]);
+  } else {
+    lines.push(["Play Editor", "No unique current link. Automatic match unknown."]);
+  }
+  showModal(`<strong>${escapeHtml(_gpBoxLabel(boxId, board))}</strong>
+    <ul class="gp-placement-history">${lines.map(([label, value]) =>
+      `<li><strong>${label}</strong><br>${escapeHtml(value)}</li>`).join("")}</ul>`,
+    { title: "Why is this here?" });
+}
+
+function openGamePlanBucketAudit() {
+  const board = _gpLoadBoards()[_gpActiveOpponentKey()] || _gpCreateEmptyBoard();
+  const rules = _gpBucketRules(board);
+  const routes = plays.map((play) => ({ play, ..._gpBucketRoute(play, board, rules) }));
+  const overlaps = routes.filter(({ matches }) => matches.filter((rule) => rule.configured).length > 1);
+  const unmatched = routes.filter(({ allowed, winner }) => allowed && !winner);
+  const rows = rules.map((rule) => {
+    const assigned = board.assignments?.[rule.id] || [];
+    const winners = routes.filter(({ winner }) => winner === rule);
+    const matches = routes.filter((route) => route.matches.includes(rule));
+    const labels = [rule.description, rule.hidden && "Hidden", board.wristbandAutoBoxId === rule.id && "Loaded wristband"];
+    const summary = [assigned.length + " placed"];
+    if (!rule.hidden && (rule.configured || rule.fallback)) {
+      summary.push(matches.length + " eligible", winners.length + " first choice");
+    }
+    return `<li><strong>${escapeHtml(rule.label)}</strong> · ${escapeHtml(labels.filter(Boolean).join(" · "))}<br>
+      <small>${summary.join(" · ")}</small></li>`;
+  });
+  const detail = (title, entries) => entries.length ? `<li><details><summary>${title} (${entries.length})</summary>
+    ${entries.map(({ play, matches, winner }) => {
+      const others = matches.filter((rule) => rule.configured && rule !== winner).map((rule) => rule.label);
+      return `<p>${escapeHtml(_gpSmartPlayLabel(play))}${winner
+        ? " → " + escapeHtml(winner.label) + " · Also matches " + escapeHtml(others.join(", ")) : ""}</p>`;
+    }).join("")}</details></li>` : "";
+  showModal(`<p>First matching visible rule wins, then a default type bucket, then Holding. Counts use the full Playbook. Saved placements stay put.</p>
+    <ul class="gp-placement-history">
+      <li><strong>${overlaps.length} overlapping play${overlaps.length === 1 ? "" : "s"} · ${unmatched.length} unmatched · ${routes.filter((route) => !route.allowed).length} restricted</strong></li>
+      ${detail("Plays matching multiple rules", overlaps)}
+      ${detail("Would go to Holding", unmatched)}
+      <li><strong>Holding</strong> · ${board.assignments?.[GP_HOLDING_ID]?.length || 0} placed</li>
+      ${rows.join("")}
+    </ul>`, { title: "Bucket Audit" });
+}
+
 function openGamePlanPlacementHistory() {
   const history = _gpEnsureBoard().placementHistory || [];
   const rows = history.slice().reverse().map(({ at, call, method, from, to }) => {
@@ -167,8 +236,8 @@ async function editGamePlanBoxMatching(boxId, trigger = document.activeElement) 
       </div>
       <div class="custom-modal-body gp-modal-scroll gp-box-matching-body">
         <p style="font-size:var(--font-size-sm);color:var(--color-text-muted);margin:0 0 var(--space-sm);">
-          Plays whose preferred fields match these rules will be auto-routed into this box (Send to Game Plan)
-          and pushed to the matching Call Sheet category (Push to Call Sheet).
+          The first matching visible rule wins in board order. Setting a rule replaces this box’s default type match.
+          A Call Sheet destination applies separately when sending the plan.
         </p>
         <div class="gp-meta-grid" style="display:grid;gap:var(--space-sm);">
           <div>
@@ -346,21 +415,12 @@ async function gpSuggestFillBox(boxId) {
   const board = _gpEnsureBoard();
   const baseline = JSON.stringify(board);
   const inBoxSigs = new Set((board.assignments[boxId] || []).map(_gpAssignmentIdentity));
-  const intent = GP_DEFAULT_BOXES.some((box) => box.id === boxId) ? boxId : "";
-  const meta = _gpGetBoxMeta(board, boxId);
-  const hasCriteria = _gpHasCriteria(meta.criteria);
-  let candidates = plays.filter(
-    (play) =>
-      _gpPlayAllowedOnBoard(play, board) &&
-      !inBoxSigs.has(_gpAssignmentIdentity(play)),
-  );
-  if (hasCriteria) {
-    candidates = candidates.filter((play) =>
-      _gpPlayMatchesCriteria(play, meta.criteria),
-    );
-  } else if (intent) {
-    candidates = candidates.filter((p) => canonicalPlayType(p.type) === intent);
-  }
+  const rule = _gpBucketRules(board).find((item) => item.id === boxId);
+  if (!rule || rule.hidden) return;
+  const eligible = (play) => _gpPlayAllowedOnBoard(play, board) &&
+    !inBoxSigs.has(_gpAssignmentIdentity(play)) &&
+    ((!rule.configured && !rule.fallback) || rule.matches(play));
+  const candidates = plays.filter(eligible);
   // Rank: opponent-tagged first, then by base play group, then alphabetical
   const gw = typeof getGameWeek === "function" ? getGameWeek() : null;
   const opponent = gw && gw.opponentName ? gw.opponentName : null;
@@ -386,15 +446,8 @@ async function gpSuggestFillBox(boxId) {
     return (a.play || "").localeCompare(b.play || "");
   });
   if (candidates.length === 0) {
-    const criteriaLabel = hasCriteria && typeof _gpFormatBoxMetaSummary === "function"
-      ? _gpFormatBoxMetaSummary(meta)
-      : "";
     showToast(
-      criteriaLabel
-        ? `No more plays match ${criteriaLabel}.`
-        : intent
-          ? `No more ${intent} plays available.`
-          : "No more plays available.",
+      rule.configured || rule.fallback ? `No more plays match ${rule.description}.` : "No more plays available.",
       { type: "warning" },
     );
     return;
@@ -423,6 +476,11 @@ async function gpSuggestFillBox(boxId) {
   if (!choice) return;
   if (boardKey !== _gpActiveOpponentKey() || baseline !== JSON.stringify(_gpEnsureBoard())) {
     showToast("The Game Plan changed. Reopen Suggest to review the current bucket.", { type: "warning" });
+    return;
+  }
+  const selected = _gpFindPlayBySig(choice);
+  if (!selected || !eligible(selected) || !candidates.includes(selected)) {
+    showToast("The play changed. Reopen Suggest to review the current matches.", { type: "warning" });
     return;
   }
   _gpAddSigsToBox([choice], boxId, { method: "Manual · Suggested play" });
@@ -812,7 +870,13 @@ function _gpBuildSmartPlanRecommendations() {
   // Smart Builder transfers by signature. Skip ambiguous rows rather than
   // opening a different play that happens to share the displayed call.
   const sigCounts = new Map();
-  const canAddAnswer = (play) => _gpPlayAllowedOnBoard(play, board) && sigCounts.get(_gpPlaySignature(play)) === 1;
+  const rules = new Map(_gpBucketRules(board).map((rule) => [rule.id, rule]));
+  const canRecommend = (play, targetId) => {
+    const rule = rules.get(targetId);
+    return !rule?.hidden && (!rule?.configured || rule.matches(play)) &&
+      _gpPlayAllowedOnBoard(play, board) && sigCounts.get(_gpPlaySignature(play)) === 1;
+  };
+  const canAddAnswer = (play) => canRecommend(play, "Constraints");
   (plays || []).forEach((play) => {
     const concept = playConceptKey(play?.basePlay);
     if (concept) baseCounts.set(concept, (baseCounts.get(concept) || 0) + 1);
@@ -835,6 +899,7 @@ function _gpBuildSmartPlanRecommendations() {
   const groups = GP_SMART_PLAN_GROUPS.map((group) => {
     const candidates = [];
     (plays || []).forEach((play) => {
+      if (!canRecommend(play, group.targetId)) return;
       const result = group.evaluate(play, ctx);
       if (!result) return;
       candidates.push({

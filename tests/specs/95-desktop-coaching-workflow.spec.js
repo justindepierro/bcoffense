@@ -154,7 +154,7 @@ test("one approved play survives the full practice, numbered board, print, and p
 
   await test.step("send the numbered Wristband through the Game Plan into the Call Sheet", async () => {
     await runAction(page, "wristband", "Send to Game Plan");
-    await page.getByRole("button", { name: "Auto-route by play type", exact: true }).click();
+    await page.getByRole("button", { name: "Auto-route by rules and type", exact: true }).click();
     await expect(workbench(page, "gameplan")).toBeVisible();
     const board = workbench(page, "gameplan");
     const boardRows = board.locator('.gp-box-play[data-box-id="Run"]');

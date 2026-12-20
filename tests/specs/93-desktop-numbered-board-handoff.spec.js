@@ -96,8 +96,8 @@ async function showFirstDown(page) {
 }
 
 async function expectReviewNumbers(review, firstNumber, secondNumber) {
-  await expect(review.getByText(`#${firstNumber} Heavy Audit · ${wide.play}`, { exact: true }).first()).toBeVisible();
-  await expect(review.getByText(`#${secondNumber} Doubles · ${quick.play}`, { exact: true }).first()).toBeVisible();
+  await expect(review.getByText(`#${firstNumber} 12 · Heavy Audit · ${wide.play} ·`).first()).toBeVisible();
+  await expect(review.getByText(`#${secondNumber} 11 · Doubles · ${quick.play} ·`).first()).toBeVisible();
 }
 
 test("The current numbered Wristband card carries variant, call order and media to Game Plan", async ({ page }, info) => {
@@ -112,7 +112,7 @@ test("The current numbered Wristband card carries variant, call order and media 
   await action(page, "wristband", "Send to Game Plan");
   const transfer = page.getByRole("dialog", { name: /Send to Game Plan/ });
   await expect(transfer).toContainText("2 plays from Friday Calls");
-  await transfer.getByRole("button", { name: "Auto-route by play type" }).click();
+  await transfer.getByRole("button", { name: "Auto-route by rules and type" }).click();
   await expect(page.locator("#gameplan.panel.active")).toBeVisible();
   const rows = page.locator('#gameplan .gp-box-play[data-box-id="Pass"]');
   await expect(rows.locator(".gp-box-play-call")).toHaveText([/Heavy Audit.*Audit Zulu Screen/, /Doubles.*Audit Alpha Stick/]);

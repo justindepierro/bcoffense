@@ -796,7 +796,7 @@ function showGamePlanBoxInfo(boxId, trigger = document.activeElement) {
       <div class="gp-info-desc-row"><strong>Looks like:</strong> ${escapeHtml(desc.looks)}</div>
     </div>` : isHolding ? `
     <div class="gp-info-desc">
-      <div class="gp-info-desc-row">Untyped tagged plays land here. Drag them to any box, or use Auto-route to match them by box rules and play type.</div>
+      <div class="gp-info-desc-row">Calls without a matching visible bucket land here. Drag them to any box, or use Auto-route to match them by box rules and play type.</div>
     </div>` : isCustom ? `
     <div class="gp-info-desc">
       <div class="gp-info-desc-row">Custom box. Use it for situational packages, opponent-specific menus, or anything outside your default play types.</div>
@@ -1021,7 +1021,7 @@ function _gpRenderBoxBody(box, list, visibleList, { sortMode, boxFilterActive, i
       ? `<div class="gp-box-empty">${boxFilterActive && list.length > 0
         ? "No plays in this bucket match the current filters."
         : isHolding
-          ? "Untyped tagged plays land here. Drag them out to any box, or choose Auto-route."
+          ? "Calls without a matching visible bucket land here. Drag them out to any box, or choose Auto-route."
           : "Drop plays here, or choose Add Play."}</div>`
       : displayList.map((p, idx) => _gpRenderBoxPlay(
         box.id,
