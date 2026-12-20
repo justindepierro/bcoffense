@@ -1016,6 +1016,11 @@ function getWristbandEffectiveCellPlay(play, custom, sourcePlay = null) {
   const variantId = String(custom?.personnelVariantId || "").trim();
   if (!variantId || variantId === "base" || typeof getEffectivePlayVariant !== "function") return play;
   const effective = getEffectivePlayVariant(sourcePlay || getWristbandCanonicalPlaySource(play), variantId);
+  // A saved definition can still print after withdrawal. Never substitute
+  // the current primary package for the one attached to this number.
+  if (effective?.personnelVariantId !== variantId && getPlayPersonnelVariant(play, variantId)) {
+    return getEffectivePlayVariant(play, variantId);
+  }
   return effective?.personnelVariantId === variantId ? { ...effective, play: play?.play ?? effective.play } : play;
 }
 

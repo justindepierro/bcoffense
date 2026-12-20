@@ -556,6 +556,7 @@ function openCellPopup(cardIdx, cellIdx, event) {
   const emptyPrompt = !event ? emptyOverlay?.querySelector('[data-action="openFirstEmptyWristbandCell"]') : null;
   currentEditingCell = {
     cardIdx, cellIdx, emptyPrompt, cardData, original: cardData[cellIdx],
+    originalPersonnel: cellCustomizations[getWristbandCellCustomizationKey(cardIdx, cellIdx)]?.personnelVariantId,
     originalShift: cellCustomizations[getWristbandCellCustomizationKey(cardIdx, cellIdx)]?.playPreShift,
     user: getCurrentAuthUser(),
   };
@@ -769,10 +770,10 @@ function renderWbPersonnelVariantControls(play) {
     return;
   }
   mount.hidden = false;
-  const validIds = new Set(options.map((option) => option.id));
-  if (!validIds.has(pendingPersonnelVariantId)) pendingPersonnelVariantId = "";
-  pendingPersonnelDisplayVariantIds = pendingPersonnelDisplayVariantIds.filter((id) => validIds.has(id));
-  if (options.length <= 1) {
+  const selectedId = getWristbandVariantId(play, { personnelVariantId: pendingPersonnelVariantId });
+  const withdrawn = selectedId !== "base" && !options.some((option) => option.id === selectedId);
+  const savedLabel = withdrawn ? getPlayPersonnelVariant(play, selectedId)?.personnel || selectedId : "";
+  if (options.length <= 1 && !withdrawn) {
     const currentPersonnel = String(sourcePlay?.personnel || "Primary personnel").trim();
     mount.innerHTML = `
       <span class="cell-personnel-variant-kicker">Approved Personnel</span>
@@ -780,12 +781,11 @@ function renderWbPersonnelVariantControls(play) {
       <p class="cell-personnel-variant-empty">No alternate approved personnel is attached to this play yet. Add one in Playbook → Edit Play → Personnel Variants; it will appear here without rewriting this wristband cell.</p>`;
     return;
   }
-  const savedId = String(play.personnelVariantId || "base");
-  const selectedId = pendingPersonnelVariantId || (validIds.has(savedId) ? savedId : "base");
   mount.innerHTML = `
     <span class="cell-personnel-variant-kicker">Approved Personnel</span>
     <label for="cellPersonnelVariant">Use for this cell:</label>
     <select id="cellPersonnelVariant" class="cell-popup-input" aria-label="Active personnel variant">
+      ${withdrawn ? `<option selected disabled value="${escapeHtml(selectedId)}">${escapeHtml(savedLabel)} · saved, no longer approved</option>` : ""}
       ${options.map((option) => `<option value="${escapeHtml(option.id)}"${option.id === selectedId ? " selected" : ""}>${escapeHtml(option.personnel)}${option.isBase ? " · Primary" : ""}</option>`).join("")}
     </select>
     <div class="cell-personnel-variant-display"></div>`;
@@ -806,8 +806,7 @@ function renderWbPersonnelVariantControls(play) {
 }
 
 function stageWbCellPrimaryPersonnel(sourcePlay) {
-  const savedVariantId = pendingPlaySelection.personnelVariantId;
-  if (!savedVariantId || savedVariantId === "base" || sourcePlay === pendingPlaySelection) return;
+  if (!sourcePlay || !pendingPlaySelection) return;
 
   // Restore the approved play fields while preserving the Wristband cell's source and metadata.
   const primaryPlay = { ...pendingPlaySelection };
@@ -815,6 +814,8 @@ function stageWbCellPrimaryPersonnel(sourcePlay) {
     if (Object.hasOwn(sourcePlay, field)) primaryPlay[field] = sourcePlay[field];
     else delete primaryPlay[field];
   }
+  delete primaryPlay.scriptPersonnelOverride;
+  delete primaryPlay.scriptPersonnelVariantId;
   delete primaryPlay.personnelVariantId;
   delete primaryPlay.personnelVariantIsBase;
   pendingPlaySelection = primaryPlay;
@@ -999,6 +1000,15 @@ function applyCellStyle() {
   const key = `${cardIdx}-${cellIdx}`;
   const { cardData, original, originalShift, user } = currentEditingCell;
   const savedShift = cellCustomizations[key]?.playPreShift;
+  const savedPersonnel = cellCustomizations[key]?.personnelVariantId;
+  const keepingSaved = samePlayRef(original, pendingPlaySelection) && savedPersonnel === pendingPersonnelVariantId;
+  if (savedPersonnel !== currentEditingCell.originalPersonnel ||
+      (pendingPersonnelVariantId && !keepingSaved &&
+        !getPlayPersonnelVariant(getWristbandCanonicalPlaySource(pendingPlaySelection), pendingPersonnelVariantId))) {
+    closeCellPopup();
+    showToast("Personnel changed. Reopen the cell to review the available packages.", { type: "warning" });
+    return;
+  }
   if (user !== getCurrentAuthUser() || wristbandCards[cardIdx]?.data !== cardData ||
       cardData[cellIdx] !== original || originalShift !== savedShift ||
       !isAvailablePreShift(pendingPlaySelection, pendingPlayPreShift,
@@ -1028,7 +1038,13 @@ function applyCellStyle() {
     .filter(Boolean);
 
   mutateWristbandState(() => {
-    wristbandCards[cardIdx].data[cellIdx] = pendingPlaySelection;
+    const cell = safeDeepClone(pendingPlaySelection);
+    if (cell && pendingPersonnelVariantId && !keepingSaved) {
+      // The package may have been approved after this card was saved.
+      const source = getWristbandCanonicalPlaySource(pendingPlaySelection);
+      cell.personnelVariants = safeDeepClone(source.personnelVariants);
+    }
+    wristbandCards[cardIdx].data[cellIdx] = cell;
     setWristbandCellCustomization(key, {
       bgColor: pendingBgColor,
       borderColor: pendingBorderColor,

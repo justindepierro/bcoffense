@@ -90,7 +90,7 @@ assert.match(
 );
 assert.match(
   callSheet,
-  /function refreshCallSheetFromPlaybook\(\)[\s\S]*?const fresh = resolveWorkflowPlay\(snap\);[\s\S]*?copyPlayForCallSheet\(fresh, getLocalOverrides\(snap\)\)/,
+  /function refreshCallSheetFromPlaybook\(\)[\s\S]*?const fresh = resolveWorkflowPlay\(snap\);[\s\S]*?copyPlayForCallSheet\(fresh, getCallSheetLocalOverrides\(snap\)\)/,
   "Call Sheet refreshes linked cards from their canonical source while preserving cell-local display overrides",
 );
 assert.match(

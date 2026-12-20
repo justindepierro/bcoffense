@@ -193,7 +193,7 @@ function getCurrentCardData() {
 
 function setCurrentCardData(index, play) {
   if (wristbandCards[currentCardIndex]) {
-    wristbandCards[currentCardIndex].data[index] = play;
+    wristbandCards[currentCardIndex].data[index] = safeDeepClone(play);
   }
 }
 

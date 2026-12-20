@@ -1062,18 +1062,10 @@ function getCallSheetEffectivePlay(play) {
     return { ...play, type, personnel };
   }
   const effective = getEffectivePlayVariant(source, variantId);
-  if (!effective || effective.personnelVariantId !== variantId) return { ...play, type };
-  const localFields = [
-    "wristbandNumber", "highlighted", "highlightColor", "borderColor",
-    "cellBg", "cellTextColor", "cellBold", "cellItalic", "cellUnderline",
-    "cellStrikethrough", "cellFontSize", "cellNote", "cellFormationTags",
-    "cellPreShift", "cellBackTags", "personnelVariantId", "personnelDisplayVariantIds",
-    ...CALLSHEET_CELL_DISPLAY_OVERRIDE_PROPS,
-  ];
-  const local = localFields.reduce((result, field) => {
-    if (Object.prototype.hasOwnProperty.call(play, field)) result[field] = play[field];
-    return result;
-  }, {});
+  if (!effective || effective.personnelVariantId !== variantId) {
+    return getPlayPersonnelVariant(play, variantId) ? getEffectivePlayVariant(play, variantId) : play;
+  }
+  const local = getCallSheetLocalOverrides(play);
   return { ...play, ...effective, type: effective.type ?? type, ...local };
 }
 

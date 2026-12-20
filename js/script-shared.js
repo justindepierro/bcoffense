@@ -674,7 +674,7 @@ function scriptPlanningState() {
 }
 
 function getScriptPersonnelVariantId(play) {
-  const requested = String(play?.scriptPersonnelVariantId || "").trim();
+  const requested = String(play?.scriptPersonnelVariantId || play?.personnelVariantId || "").trim();
   if (!requested || typeof getPlayPersonnelVariant !== "function") return "base";
   return getPlayPersonnelVariant(play, requested) ? requested : "base";
 }
@@ -757,6 +757,7 @@ const SCRIPT_PLAYBOOK_REFRESH_LOCAL_FIELDS = new Set([
   "scriptPersonnelVariantId",
   "scriptPersonnelOverride",
   "scriptPreShift",
+  "wristbandLinkId",
   "scriptCallPrefix",
   "scriptCallPrefixColor",
   "scriptCallOverride",
@@ -787,25 +788,16 @@ function refreshLinkedScriptPlaysFromPlaybook(sourcePlay) {
     : String(sourcePlay.id || "").trim();
   if (!sourceId) return 0;
 
-  const linkedIndexes = [];
-  script.forEach((scriptPlay, index) => {
-    if (!scriptPlay || scriptPlay.isSeparator) return;
-    const scriptSourceId = typeof getStablePlaySourceId === "function"
-      ? getStablePlaySourceId(scriptPlay)
-      : String(scriptPlay.playbookId || scriptPlay.sourcePlayId || "").trim();
-    if (scriptSourceId === sourceId &&
-        (scriptPlay.seasonMediaIsolated === true) === (sourcePlay.seasonMediaIsolated === true)) {
-      linkedIndexes.push(index);
-    }
-  });
-  if (!linkedIndexes.length) return 0;
-
-  // One history checkpoint lets the coach undo the complete source refresh.
-  if (typeof saveScriptState === "function") saveScriptState();
-
-  linkedIndexes.forEach((index) => {
-    const current = script[index];
+  const changes = [];
+  for (const current of script) {
+    if (!current || current.isSeparator || current === sourcePlay) continue;
+    // Match only a unique, explicit link in this season. A withdrawn version
+    // stays on the practice for review, including its saved teaching data.
+    if (getStablePlaySourceId(current) !== sourceId || resolveWorkflowPlay(current) !== sourcePlay) continue;
+    const variant = current.scriptPersonnelVariantId || current.personnelVariantId || "base";
+    if (variant !== "base" && !getPlayPersonnelVariant(sourcePlay, variant)) continue;
     const overrides = getScriptPlaybookRefreshOverrides(current);
+    if (variant !== "base") overrides.scriptPersonnelVariantId = variant;
     const refreshed = typeof copyPlayWithSourceIdentity === "function"
       ? copyPlayWithSourceIdentity(sourcePlay, overrides)
       : {
@@ -816,14 +808,19 @@ function refreshLinkedScriptPlaysFromPlaybook(sourcePlay) {
           ? getPlayMediaId(sourcePlay)
           : String(sourcePlay?.mediaId || "").trim(),
       };
+    if (JSON.stringify(current) !== JSON.stringify(refreshed)) changes.push({ current, refreshed });
+  }
+  if (!changes.length) return 0;
+  if (typeof saveScriptState === "function") saveScriptState();
+  for (const { current, refreshed } of changes) {
     Object.keys(current).forEach((key) => delete current[key]);
     Object.assign(current, refreshed);
-  });
+  }
 
   if (typeof renderScriptSoon === "function") renderScriptSoon();
   else if (typeof renderScript === "function") renderScript();
   if (typeof refreshScriptTimeline === "function") refreshScriptTimeline();
-  return linkedIndexes.length;
+  return changes.length;
 }
 
 function renderScriptPersonnelOverrideButton(play, index, playLabel, options = {}) {
@@ -910,16 +907,26 @@ function setScriptPersonnelOverride(index, value) {
 function setScriptPersonnelVariant(index, variantId) {
   const play = script[index];
   if (!play || play.isSeparator) return;
-  const next = typeof getPlayPersonnelVariant === "function"
-    ? getPlayPersonnelVariant(play, variantId)
-    : null;
-  if (!next) return;
+  const source = resolveWorkflowPlay(play) || play;
+  const next = getPlayPersonnelVariant(source, variantId);
+  if (!next) {
+    closeScriptPersonnelOverrideModal();
+    showToast("Personnel changed. Reopen the row to review approved packages.", { type: "warning" });
+    return;
+  }
   const current = getScriptPersonnelVariantId(play);
   if (current === next.id) {
     closeScriptPersonnelOverrideModal();
     return;
   }
   beginScriptEdit();
+  if (source !== play) {
+    const refreshed = copyPlayWithSourceIdentity(source, getScriptPlaybookRefreshOverrides(play));
+    Object.keys(play).forEach((key) => delete play[key]);
+    Object.assign(play, refreshed);
+  }
+  // A repaired number belongs to the previous package.
+  delete play.wristbandLinkId;
   // Retire an inherited selection when the coach chooses a Script version.
   delete play.personnelVariantId;
   if (next.id === "base") delete play.scriptPersonnelVariantId;
@@ -943,13 +950,12 @@ function openScriptPersonnelOverrideModal(index) {
   if (!play || play.isSeparator) return;
   closeScriptPersonnelOverrideModal();
 
-  const sourcePersonnel = String(play.personnel || "").trim();
   const selectedVariantId = getScriptPersonnelVariantId(play);
   const current = normalizeScriptPersonnelOverride(play.scriptPersonnelOverride);
   const playLabel = getScriptPlaySummaryText(play);
-  const approved = typeof getPlayPersonnelOptions === "function"
-    ? getPlayPersonnelOptions(play)
-    : [{ id: "base", personnel: sourcePersonnel, isBase: true }];
+  const source = resolveWorkflowPlay(play) || play;
+  const approved = getPlayPersonnelOptions(source);
+  const withdrawn = selectedVariantId !== "base" && !getPlayPersonnelVariant(source, selectedVariantId);
   const variantChoices = approved.map((option) =>
     `<button type="button" class="script-personnel-override-choice${selectedVariantId === option.id ? " is-selected" : ""}" data-personnel-variant-id="${escapeHtml(option.id)}"><span aria-hidden="true">${getPersonnelEmoji(option.personnel)}</span> ${escapeHtml(option.personnel || "Primary")}${option.isBase ? " · Primary" : ""}</button>`,
   ).join("");
@@ -968,6 +974,7 @@ function openScriptPersonnelOverrideModal(index) {
       </div>
       <p class="script-personnel-override-copy"><strong>${escapeHtml(playLabel)}</strong></p>
       <p class="script-personnel-override-copy">Choose an approved personnel variant to use its inherited call metadata in this script row. The master play remains unchanged.</p>
+      ${withdrawn ? '<p class="script-personnel-override-copy">This saved package is no longer approved. Choose a replacement or close to keep it.</p>' : ""}
       <div class="script-personnel-override-options" aria-label="Choose approved personnel">${variantChoices}</div>
       ${legacyChoices ? `<details class="script-personnel-legacy-options"><summary>Legacy visual-only color</summary><p class="script-personnel-override-copy">For older scripts only. This changes the marker, not the play metadata.</p><div class="script-personnel-override-options">${legacyChoices}</div></details>` : ""}
     </div>`;
@@ -976,7 +983,14 @@ function openScriptPersonnelOverrideModal(index) {
     choice.addEventListener("click", () => setScriptPersonnelOverride(index, choice.dataset.personnelValue));
   });
   overlay.querySelectorAll("[data-personnel-variant-id]").forEach((choice) => {
-    choice.addEventListener("click", () => setScriptPersonnelVariant(index, choice.dataset.personnelVariantId));
+    choice.addEventListener("click", () => {
+      if (script[index] !== play || (resolveWorkflowPlay(play) || play) !== source) {
+        closeScriptPersonnelOverrideModal();
+        showToast("The practice changed. Reopen the row to choose personnel.", { type: "warning" });
+        return;
+      }
+      setScriptPersonnelVariant(index, choice.dataset.personnelVariantId);
+    });
   });
   wireScriptOverlayDismiss(overlay);
   document.body.appendChild(overlay);

@@ -849,15 +849,28 @@ async function openGamePlanPersonnelVariant(combined) {
   }));
   choices.push({ value: "__custom__", label: "✎ Use custom Game Plan-only personnel" });
   if (customPersonnel) choices.push({ value: "__clear_custom__", label: "↺ Restore approved personnel" });
+  const opponent = _gpActiveOpponentKey();
+  const user = getCurrentAuthUser();
+  const version = JSON.stringify([list, source]);
+  const stillCurrent = () => {
+    const currentList = _gpLoadBoards()[opponent]?.assignments?.[ref.boxId];
+    const latest = resolveWorkflowPlay(boardPlay) || boardPlay;
+    if (user === getCurrentAuthUser() && opponent === _gpActiveOpponentKey() &&
+        version === JSON.stringify([currentList, latest])) return true;
+    showToast("This Game Plan call changed. Reopen it to review personnel.", { type: "warning" });
+    return false;
+  };
+  const withdrawn = current !== "base" && !options.some((option) => option.id === current);
   const selected = await showListPicker(
-    "Choose an approved package or enter a Game Plan-only personnel label. Neither choice changes the master play or the approved team list.",
+    (withdrawn ? "This saved package is no longer approved. " : "") +
+      "Choose an approved package or enter a Game Plan-only personnel label. Neither choice changes the master play or the approved team list.",
     choices,
     { title: "Game Plan Personnel", icon: "👥", selectedValue: current },
   );
-  if (!selected) return;
+  if (!selected || !stillCurrent()) return;
   if (selected === "__custom__") {
     const value = await showPrompt("Personnel label for this Game Plan call only:", customPersonnel || String(boardPlay.personnel || ""), { title: "Custom Game Plan Personnel", icon: "👥" });
-    if (!value?.trim()) return;
+    if (!value?.trim() || !stillCurrent()) return;
     _gpUpdateBoard((nextBoard) => {
       const nextList = nextBoard.assignments?.[ref.boxId] || [];
       const nextIndex = _gpFindBoxPlayIndex(nextList, ref.sig, ref.rawIdx);
@@ -877,6 +890,7 @@ async function openGamePlanPersonnelVariant(combined) {
     showToast("Restored approved personnel for this Game Plan call.", { type: "success" });
     return;
   }
+  if (!options.some((option) => option.id === selected)) return;
   const selectedIdentity = _gpAssignmentIdentity({ ...boardPlay, personnelVariantId: selected });
   const hasExactDuplicate = list.some((candidate, candidateIndex) =>
     candidateIndex !== index && _gpAssignmentIdentity(candidate) === selectedIdentity,
@@ -894,9 +908,13 @@ async function openGamePlanPersonnelVariant(combined) {
     if (nextIndex < 0) return;
     const play = nextList[nextIndex];
     delete play.gamePlanPersonnelOverride;
-    if (selected !== _gpAssignmentVariantId(play)) delete play.wristbandNumber;
+    if (selected !== _gpAssignmentVariantId(play)) {
+      delete play.wristbandNumber;
+      delete play.wristbandLinkId;
+    }
     if (selected === "base") delete play.personnelVariantId;
     else play.personnelVariantId = selected;
+    if (source !== boardPlay) nextList[nextIndex] = _gpRefreshedAssignment(play, source) || play;
   });
   requestRenderGamePlan();
   const choice = options.find((option) => option.id === selected);

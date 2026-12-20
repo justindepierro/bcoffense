@@ -219,7 +219,10 @@ test("the Call Sheet picker offers the linked Wristband's effective personnel an
   const matches = picker.locator("#csPickerMatchCount");
   const rows = picker.locator('[data-action="csPickerAddPlay"]');
   await addPlay.click();
-  await expect(personnel.locator("option")).toHaveText(["All Personnel", "11", "12"]);
+  await expect(personnel.locator("option")).toHaveText(["All Personnel", "11", "12", "22"]);
+  await personnel.selectOption("22");
+  await expect(matches).toHaveText("1 of 2 plays");
+  await expect(rows).toContainText("Heavy Bunch Picker Alpha");
   await personnel.selectOption("11");
   await expect(matches).toHaveText("1 of 2 plays");
   await expect(rows).toContainText("Trips Picker Alpha");

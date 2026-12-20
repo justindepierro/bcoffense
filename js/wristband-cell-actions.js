@@ -513,7 +513,7 @@ async function wristbandAddRelatedPlay(kind, cardIdx, cellIdx) {
     return related;
   }
   mutateWristbandState(() => {
-    wristbandCards[cardIdx].data[target] = related;
+    wristbandCards[cardIdx].data[target] = safeDeepClone(related);
   }, { refreshCardView: true });
   const label = kind === "sameAs" ? "Same-as" : "Opposite";
   showToast(`${label} play added to cell ${getWristbandCellNumber(cardIdx, target, capacity)}.`, { type: "success", duration: 3500 });

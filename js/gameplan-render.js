@@ -1143,7 +1143,9 @@ function _gpBoxDisplayPlay(play, sourcePlay) {
   const source = sourcePlay || resolveWorkflowPlay(play) || play;
   const effective = variantId !== "base" && getPlayPersonnelVariant(source, variantId)
     ? getEffectivePlayVariant(source, variantId)
-    : play;
+    : variantId !== "base" && getPlayPersonnelVariant(play, variantId)
+      ? getEffectivePlayVariant(play, variantId)
+      : play;
   const personnelOverride = String(play.gamePlanPersonnelOverride || "").trim();
   if (!personnelOverride && (!play.cellPreShift || effective === play)) return effective;
   const display = { ...effective };

@@ -1859,11 +1859,11 @@ async function _savePlayEditor(opts = {}) {
   const savedPlay = plays[savedIndex];
   _pendingPlayEditorPersonnelVariants = null;
   _pendingPlayEditorRelations = null;
+  invalidateFilterCache();
   const gamePlanSaveConfirmed = !savedPlay || _syncGamePlanCheckbox(savedPlay, gamePlanChecked);
   if (!wasNew && savedPlay && typeof refreshLinkedScriptPlaysFromPlaybook === "function") {
     refreshedScriptRows = refreshLinkedScriptPlaysFromPlaybook(savedPlay);
   }
-  invalidateFilterCache();
   filterPlays();
   return { wasNew, savedPlay, refreshedScriptRows, gamePlanSaveConfirmed };
 }

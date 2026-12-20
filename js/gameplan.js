@@ -1393,32 +1393,36 @@ function refreshGamePlanFromPlaybook() {
     arr.forEach((snap, i) => {
       const fresh = resolveWorkflowPlay(snap);
       if (!fresh) return;
-      // The variant and flags belong to this assignment, not the master play.
-      const preserved = {};
-      if (snap.cellPreShift) preserved.cellPreShift = snap.cellPreShift;
-      if (snap._gpFlags) preserved._gpFlags = { ...snap._gpFlags };
-      if (String(snap.gamePlanPersonnelOverride || "").trim()) {
-        preserved.gamePlanPersonnelOverride = String(snap.gamePlanPersonnelOverride).trim();
-      }
-      const requestedVariantId = _gpAssignmentVariantId(snap);
-      if (
-        requestedVariantId !== "base" &&
-        typeof getPlayPersonnelVariant === "function" &&
-        getPlayPersonnelVariant(fresh, requestedVariantId)
-      ) {
-        preserved.personnelVariantId = requestedVariantId;
-      }
-      if (snap.wristbandNumber != null && (requestedVariantId === "base" || preserved.personnelVariantId)) {
-        preserved.wristbandNumber = snap.wristbandNumber;
-      }
-      arr[i] = typeof copyPlayWithSourceIdentity === "function"
-        ? copyPlayWithSourceIdentity(fresh, preserved)
-        : { ...fresh, ...preserved };
+      const next = _gpRefreshedAssignment(snap, fresh);
+      if (!next) return;
+      if (JSON.stringify(snap) === JSON.stringify(next)) return;
+      arr[i] = next;
       updated += 1;
     });
   }
   if (updated) _gpSaveBoards(boards, { skipCloudAutoPush: true });
   return updated;
+}
+
+function _gpRefreshedAssignment(snap, fresh) {
+  // The variant and flags belong to this assignment, not the master play.
+  const preserved = {};
+  if (snap.cellPreShift) preserved.cellPreShift = snap.cellPreShift;
+  if (snap._gpFlags) preserved._gpFlags = { ...snap._gpFlags };
+  if (String(snap.gamePlanPersonnelOverride || "").trim()) {
+    preserved.gamePlanPersonnelOverride = String(snap.gamePlanPersonnelOverride).trim();
+  }
+  const requestedVariantId = _gpAssignmentVariantId(snap);
+  if (requestedVariantId !== "base") {
+    // Keep a withdrawn package intact so Plan Health can flag it.
+    if (!getPlayPersonnelVariant(fresh, requestedVariantId)) return null;
+    preserved.personnelVariantId = requestedVariantId;
+  }
+  if (snap.wristbandLinkId) preserved.wristbandLinkId = snap.wristbandLinkId;
+  if (snap.wristbandNumber != null) preserved.wristbandNumber = snap.wristbandNumber;
+  return typeof copyPlayWithSourceIdentity === "function"
+    ? copyPlayWithSourceIdentity(fresh, preserved)
+    : { ...fresh, ...preserved };
 }
 
 // Bind keyboard shortcuts and click-away dismissal once at script load.

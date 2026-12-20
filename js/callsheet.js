@@ -757,13 +757,18 @@ function showPlayContextMenu(event, categoryId, hash, index, replacingMenu = nul
   const personnelOptions = typeof getPlayPersonnelOptions === "function"
     ? getPlayPersonnelOptions(variantSource)
     : [];
-  if (personnelOptions.length > 1) {
-    const activeVariantId = String(play.personnelVariantId || "base").trim() || "base";
+  const activeVariantId = _gpAssignmentVariantId(play);
+  const withdrawn = activeVariantId !== "base" && !personnelOptions.some((option) => option.id === activeVariantId);
+  if (personnelOptions.length > 1 || withdrawn) {
     const displayIds = Array.isArray(play.personnelDisplayVariantIds)
       ? play.personnelDisplayVariantIds
       : [];
     menuHtml += `<div class="cs-ctx-section"><label class="cs-ctx-label" for="csPersonnelVariant">Approved Personnel</label>`;
     menuHtml += `<select id="csPersonnelVariant" class="cs-ctx-select" aria-label="Approved personnel for this call-sheet cell">`;
+    if (withdrawn) {
+      const label = getPlayPersonnelVariant(play, activeVariantId)?.personnel || activeVariantId;
+      menuHtml += `<option selected disabled value="${escapeAttr(activeVariantId)}">${escapeHtml(label)} · saved, no longer approved</option>`;
+    }
     personnelOptions.forEach((option) => {
       menuHtml += `<option value="${escapeHtml(option.id)}"${option.id === activeVariantId ? " selected" : ""}>${escapeHtml(option.personnel)}${option.isBase ? " · Primary" : ""}</option>`;
     });
@@ -1113,9 +1118,20 @@ function showPlayContextMenu(event, categoryId, hash, index, replacingMenu = nul
         return;
       }
       const selectedId = String(personnelVariantSelect.value || "base").trim() || "base";
-      if (selectedId === "base") delete play.personnelVariantId;
-      else play.personnelVariantId = selectedId;
-      if (getCallSheetLoadedWristbandSummary().linked) play.wristbandNumber = getWristbandNumberForPlay(play);
+      const source = getCallSheetVariantSource(play);
+      if (!getPlayPersonnelVariant(source, selectedId)) {
+        showToast("Personnel changed. Choose from the updated list.", { type: "warning" });
+        reopenMenu();
+        return;
+      }
+      const next = copyPlayForCallSheet(source, getCallSheetLocalOverrides(play));
+      if (play.cellPlacement) next.cellPlacement = play.cellPlacement;
+      if (selectedId === "base") delete next.personnelVariantId;
+      else next.personnelVariantId = selectedId;
+      if (selectedId !== activeVariantId) delete next.wristbandLinkId;
+      next.wristbandNumber = getWristbandNumberForPlay(next);
+      _csReconcileIndexCardRefresh([{ oldPlay: play, newPlay: next }]);
+      callSheet[categoryId][hash][index] = next;
       renderCallSheet();
       if (saveCallSheet() && !hasUnsavedCallSheetWrites()) showToast(selectedId === "base" ? "Call Sheet cell restored to primary personnel" : "Call Sheet personnel updated");
       reopenMenu();
@@ -1607,22 +1623,6 @@ function refreshCallSheetFromPlaybook() {
   if (!Array.isArray(plays) || plays.length === 0) return 0;
   if (!callSheet || typeof callSheet !== "object") return 0;
   if (_csHasPendingAuthoredWrites()) return 0;
-  const getLocalOverrides = (snapshot) => {
-    const fields = [
-      "playType", "wristbandNumber", "highlighted", "highlightColor",
-      "borderColor", "cellBg", "cellTextColor", "cellBold", "cellItalic",
-      "cellUnderline", "cellStrikethrough", "cellFontSize", "cellNote",
-      "cellPreShift", "cellFormationTags", "cellBackTags", "personnelVariantId",
-      "personnelDisplayVariantIds",
-      ...CALLSHEET_CELL_DISPLAY_OVERRIDE_PROPS,
-    ];
-    return fields.reduce((overrides, field) => {
-      if (Object.prototype.hasOwnProperty.call(snapshot || {}, field)) {
-        overrides[field] = snapshot[field];
-      }
-      return overrides;
-    }, {});
-  };
   const changes = [];
   Object.keys(callSheet).forEach((catId) => {
     const data = callSheet[catId];
@@ -1634,11 +1634,14 @@ function refreshCallSheetFromPlaybook() {
         if (!snap || snap._blank || snap._divider) return;
         const fresh = resolveWorkflowPlay(snap);
         if (fresh) {
-          const newPlay = copyPlayForCallSheet(fresh, getLocalOverrides(snap));
+          const variant = String(snap.personnelVariantId || "base").trim();
+          if (variant && variant !== "base" && !getPlayPersonnelVariant(fresh, variant)) return;
+          const newPlay = copyPlayForCallSheet(fresh, getCallSheetLocalOverrides(snap));
           // History compares serialized rows. Append provenance after source
           // identity just as on initial placement, so key order alone cannot
           // create an Undo step when reopening the sheet.
           if (snap.cellPlacement) newPlay.cellPlacement = snap.cellPlacement;
+          if (JSON.stringify(snap) === JSON.stringify(newPlay)) return;
           changes.push({ array: arr, index: i, oldPlay: snap, newPlay });
         }
       });
@@ -1650,6 +1653,23 @@ function refreshCallSheetFromPlaybook() {
     saveCallSheet({ localOnly: true });
   }
   return changes.length;
+}
+
+function getCallSheetLocalOverrides(snapshot) {
+  const fields = [
+    "wristbandNumber", "wristbandLinkId", "highlighted", "highlightColor",
+    "borderColor", "cellBg", "cellTextColor", "cellBold", "cellItalic",
+    "cellUnderline", "cellStrikethrough", "cellFontSize", "cellNote",
+    "cellPreShift", "cellFormationTags", "cellBackTags", "personnelVariantId",
+    "personnelDisplayVariantIds",
+    ...CALLSHEET_CELL_DISPLAY_OVERRIDE_PROPS,
+  ];
+  return fields.reduce((overrides, field) => {
+    if (Object.prototype.hasOwnProperty.call(snapshot || {}, field)) {
+      overrides[field] = snapshot[field];
+    }
+    return overrides;
+  }, {});
 }
 
 // Count exact calls on this sheet, while retaining content matching for
