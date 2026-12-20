@@ -1127,6 +1127,17 @@ function _gpOpenPlayContextMenu(e, boxId, sig, rawIdx, trigger) {
     icon: "info-circle",
     onClick: () => _gpExplainPlacement(board, boxId, play),
   });
+  if (canAccessTab("playbook") && resolveWorkflowPlay(play)) {
+    items.push({
+      label: "Play workflow",
+      icon: "target",
+      onClick: () => {
+        const source = resolveWorkflowPlay(play);
+        if (source) openPlayWorkflowPanel(null, { play: source });
+        else showToast("The Playbook link changed. Reopen the play to review it.", { type: "warning" });
+      },
+    });
+  }
   items.push({
     label: "Move to box…",
     icon: "arrows-exchange",

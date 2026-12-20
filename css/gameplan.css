@@ -5012,3 +5012,32 @@ body.gp-printing .gp-print-detail-val {
   display: block;
   margin-top: 3px;
 }
+
+/* Plan Health counts distinct editor sources, grouped separately from reps. */
+.gp-answer-review {
+  padding: 14px;
+  background: var(--color-bg-light);
+  border: 1px solid var(--color-border-light);
+  border-radius: 12px;
+  text-align: left;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.gp-answer-review h4 { margin: 0; font-size: 16px; }
+.gp-answer-review p { margin: 6px 0 12px; color: var(--color-text-secondary); }
+.gp-answer-review div { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 14px; }
+.gp-answer-review div span {
+  padding: 4px 9px;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border-light);
+  border-radius: 16px;
+}
+.gp-answer-review ul { list-style: none; margin: 6px 0 0; padding: 0; }
+.gp-answer-review li {
+  display: grid;
+  grid-template-columns: 6em minmax(0, 1fr) auto;
+  gap: 6px;
+  border-top: 1px solid var(--color-border-light);
+  padding: 6px 0;
+}
+.gp-answer-review li b { color: var(--color-primary); }

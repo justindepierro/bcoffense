@@ -1109,7 +1109,7 @@ function _gpLibraryView(board, onBoard, draftedPlays) {
   // A parked call is neither drafted nor available as a new suggestion.
   const available = matches.filter((play) => !onBoard(play));
   if (scenario.libraryOnly) return { visible: available, libraryOnly: available.length };
-  const drafted = buildWorkflowLookup((draftedPlays || _gpAllDraftedPlays(board)).filter(_gpPlayMatchesSpotlight));
+  const drafted = buildWorkflowLookup((draftedPlays || _gpDraftAnswers(_gpAllDraftedPlays(board))).filter(_gpPlayMatchesSpotlight));
   return { visible: matches.filter((play) => drafted(play)), libraryOnly: available.length };
 }
 
@@ -1189,12 +1189,8 @@ function _gpFilterAnyFieldIncludes(play, fields, needle) {
 }
 
 function _gpNormalizeHashFilterValue(value) {
-  const raw = _gpFilterNorm(value);
-  if (!raw) return "";
-  if (raw === "l" || raw === "left") return "Left";
-  if (raw === "m" || raw === "middle" || raw === "mid" || raw === "center") return "Middle";
-  if (raw === "r" || raw === "right") return "Right";
-  return String(value || "").trim();
+  const label = playPreferenceLabel("preferredHash", value);
+  return /^(mid|center)$/i.test(label) ? "Middle" : label;
 }
 
 function _gpHasActivePlayFilters(options = {}) {
@@ -1222,7 +1218,8 @@ function _gpPlayMatchesCurrentFilters(p, board, options = {}) {
   if (!_gpFilterMatchesAny(canonicalType, canonicalTypeFilters)) return false;
   if (!_gpPersonnelFilterMatches(p, _gpFilters.personnel)) return false;
   if (_gpFilters.preferredHash) {
-    if (_gpNormalizeHashFilterValue(p.preferredHash) !== _gpFilters.preferredHash) return false;
+    if (!playPreferenceLabels("preferredHash", p.preferredHash)
+      .some((value) => _gpNormalizeHashFilterValue(value) === _gpFilters.preferredHash)) return false;
   }
   for (const [filterKey, fields] of Object.entries(GP_EXACT_FILTER_FIELDS)) {
     if (_gpFilters[filterKey] && !_gpFilterAnyFieldMatches(p, fields, _gpFilters[filterKey])) return false;
@@ -1279,9 +1276,13 @@ function _gpShouldFilterBoxes() {
 function _gpFilterBoxList(list, board) {
   const allowed = list.filter((play) => _gpPlayAllowedOnBoard(play, board));
   if (!_gpShouldFilterBoxes()) return allowed;
-  return allowed.filter((play) => _gpPlayMatchesCurrentFilters(play, board, {
-    includeHideAssigned: false,
-  }));
+  const needsSource = _gpFilters.spotlight?.kind === "scenario" ||
+    _gpFilterValueList(_gpFilters.type).length || Object.keys(PLAY_PREFERENCES).some((key) => _gpFilters[key]);
+  return allowed.filter((copy) => {
+    const source = _gpDraftSource(copy);
+    if (!source && needsSource) return false;
+    return _gpPlayMatchesCurrentFilters(source || copy, board, { includeHideAssigned: false });
+  });
 }
 
 /* -------------------------------------------------------------------------

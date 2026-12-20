@@ -25,18 +25,33 @@ function isPlayOnCallSheet(play, categoryId) {
   return checkArr(data.left || []) || checkArr(data.right || []);
 }
 
-function getCallSheetPlayLocations(play, matches = sameCallSheetReference) {
+// Read once per Playbook render, including before the first Call Sheet visit.
+function getWorkingSheetLocationsContext() {
+  if (!callSheetNeedsInit) return { sheet: callSheet, categories: CALLSHEET_CATEGORIES, settings: callSheetSettings };
+  try {
+    const sheet = _csReadWorkingRecord(STORAGE_KEYS.CALL_SHEET, {});
+    const settings = _csReadWorkingRecord(STORAGE_KEYS.CALL_SHEET_SETTINGS, {});
+    const { nextFront, nextBack } = buildCallSheetCategoryLists(settings);
+    return { sheet, settings, categories: [...nextFront, ...nextBack] };
+  } catch (error) {
+    console.warn("Call Sheet locations unavailable", error);
+    return null;
+  }
+}
+
+function getCallSheetPlayLocations(play, matches = sameCallSheetReference, context) {
   const locations = [];
 
-  CALLSHEET_CATEGORIES.forEach((cat) => {
-    const data = callSheet[cat.id];
+  (context?.categories || CALLSHEET_CATEGORIES).forEach((cat) => {
+    const data = (context?.sheet || callSheet)[cat.id];
     if (!data) return;
+    const name = context ? context.settings?.customNames?.[cat.id] || cat.name : getCategoryDisplayName(cat);
 
     if ((data.left || []).some((entry) => entry && !entry._blank && !entry._divider && matches(entry, play))) {
-      locations.push(`${getCategoryDisplayName(cat)} - Left`);
+      locations.push(`${name} - Left`);
     }
     if ((data.right || []).some((entry) => entry && !entry._blank && !entry._divider && matches(entry, play))) {
-      locations.push(`${getCategoryDisplayName(cat)} - Right`);
+      locations.push(`${name} - Right`);
     }
   });
 

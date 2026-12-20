@@ -1031,10 +1031,7 @@ function buildDashIntegrityReport(includeSaved = false) {
   scan("callsheet", "Call Sheet", () => sheet(
     callSheetNeedsInit ? _csReadWorkingRecord(STORAGE_KEYS.CALL_SHEET, {}) : callSheet,
     callSheetNeedsInit ? _csReadWorkingRecord(STORAGE_KEYS.CALL_SHEET_SETTINGS, {}) : callSheetSettings, "Working sheet"));
-  scan("wristband", "Wristband", () => band({
-    cards: wristbandCards, cellStyles: cellCustomizations, numberStyle: wbNumberStyle,
-    wristbandColumns: wbClassicColumns, wristbandType: wbPlayerCardMode ? "player" : "classic",
-  }, "Open band"));
+  scan("wristband", "Wristband", () => band(getOpenWristbandRecord(), "Open band"));
   if (includeSaved) {
     scan("gameplan", "Saved plans", () => {
       for (const [key, snapshots] of Object.entries(read(STORAGE_KEYS.GAME_PLAN_SNAPSHOTS, {}))) {

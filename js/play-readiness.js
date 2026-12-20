@@ -360,7 +360,10 @@ function getReadOnlyLoggedRepCount(play, records) {
 }
 
 function getPlayReadinessSummary(play) {
-  let record = getPlayReadinessRecord(play);
+  return summarizePlayReadinessRecord(play, getPlayReadinessRecord(play));
+}
+
+function summarizePlayReadinessRecord(play, record) {
   // Inline migration if needed
   if (!Array.isArray(record.logs)) {
     record = { ...record, logs: _migrateRecordToLogs(record) };

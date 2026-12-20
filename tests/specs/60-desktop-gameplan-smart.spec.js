@@ -157,6 +157,7 @@ test("Game Plan Smart Builder and Suggest use the displayed source and destinati
   const choice = fill.getByRole("button", { name: /Audit Fill Power/ });
   await expect(fill).toContainText("Opening runs");
   await expect(choice).toBeVisible();
+  await expect(choice).toContainText("Matches Type · Run");
   await expect(fill.getByRole("button", { name: /Audit Low Counter/ })).toHaveCount(0);
   await fill.getByRole("button", { name: "Cancel" }).click();
   await expect(fill).toBeHidden();
@@ -597,4 +598,76 @@ test("Smart Builder blocks a changed film sample before a board write", async ({
   await builder.locator('[data-action="addSmartGamePlanTopPicks"]').click();
   await expect(page.locator(".toast.show")).toContainText("Scout report changed");
   expect(await page.evaluate(() => _gpLoadBoards())).toEqual(before);
+});
+
+test("Coverage uses distinct current editor answers while the original board stays intact", async ({ page }) => {
+  const before = await page.evaluate(() => {
+    const board = _gpEnsureBoard();
+    board.assignments.Run.push({ ...plays[1] }, { ...plays[1], id: "gone" },
+      { ...plays[1], personnelVariantId: "retired" });
+    _gpSaveBoards({ [_gpActiveOpponentKey()]: board });
+    plays[1] = { ...plays[1], preferredDown: "2nd / 3rd", preferredDistance: "Short", type: "Option" };
+    invalidatePlaybookRuntimeIndex();
+    renderGamePlan();
+    return _gpLoadBoards();
+  });
+  expect(await page.evaluate(() => {
+    const board = _gpEnsureBoard();
+    const previous = _gpFilters;
+    try {
+      _gpFilters = { ...previous, filterBoxes: true, preferredDown: "2", preferredDistance: "Short" };
+      return _gpFilterBoxList(board.assignments.Run, board).map((p) => p.id);
+    } finally {
+      _gpFilters = previous;
+    }
+  })).toEqual(["audit-smart-high"]);
+  const tile = (id) => page.locator(`.gp-score-tile[data-arg="${id}"]`);
+  await expect(tile("3rd-long").locator(".gp-score-count")).toHaveText("0");
+  await expect(tile("3rd-short").locator(".gp-score-count")).toHaveText("1");
+  await tile("3rd-short").click();
+  await expect(page.locator("#gpLibraryList")).toContainText("Audit High Mesh");
+  await expect(page.locator(".gp-spotlight-banner")).toContainText("1 matching play in drafted buckets");
+  await page.locator("#gameplan .gp-health").click();
+  const review = page.locator(".gp-answer-review");
+  await expect(review).toContainText("3 distinct Playbook calls");
+  await expect(review).toContainText("2 placements excluded");
+  await expect(review).toContainText("3rd & Long");
+  await expect(review).not.toContainText("3rd & Short");
+  await expect(review).toContainText("2/3");
+  await page.keyboard.press("Escape");
+  await gamePlanAction(page, "Coverage");
+  for (const bucket of ["Opening runs", "Pass"]) {
+    await expect(page.locator(`[title="${bucket} × 3rd & Short: 1"]`)).toHaveText("1");
+  }
+  expect(await page.evaluate(() => _gpLoadBoards())).toEqual(before);
+});
+
+test("Play Workflow shows editor preferences, actual locations and planned reps without changing copies", async ({ page }) => {
+  await goToTab(page, "playbook");
+  const state = () => page.evaluate(() => [_gpLoadBoards(), script, wristbandCards,
+    storageManager.get(STORAGE_KEYS.CALL_SHEET), storageManager.get(STORAGE_KEYS.PLAY_READINESS)]);
+  await page.evaluate(() => {
+    const copy = { ...plays[1], play: "Saved call" };
+    plays[1].preferredDown = "2, 3";
+    script = [{ isSeparator: true, label: "Team" }, { ...copy, reps: 4 }];
+    callSheetNeedsInit = true;
+    storageManager.set(STORAGE_KEYS.CALL_SHEET, { "2nd-medium": { left: [], right: [copy] } });
+    wbNumberStyle = "letters";
+    wristbandCards = [{ name: "Red", data: [copy, copy], merges: [0] }, { name: "Blue", data: [copy] }];
+    renderPlaybook();
+  });
+  const before = await state();
+  const row = page.locator("#playbookTable tbody tr").filter({ hasText: "Audit High Mesh" }).first();
+  await expect(row.locator(".pb-wf-chips")).toBeVisible();
+  await row.locator(".pb-wf-chips").click({ timeout: 5000 });
+  const panel = page.locator("#pbWfPanelBody");
+  await expect(panel).toContainText("Down 2 / 3");
+  await expect(panel).toContainText("Auto-route today · Pass");
+  await expect(panel).toContainText("4 reps in script");
+  await expect(panel).toContainText("Team");
+  await expect(panel).toContainText("2nd Down Medium (4-6) - Right");
+  await expect(panel).toContainText("Red · #A11 / Blue · #B11");
+  await expect(panel).not.toContainText("Practice history");
+  await page.keyboard.press("Escape");
+  expect(await state()).toEqual(before);
 });

@@ -85,7 +85,7 @@ function openGamePlanPlacementHistory() {
 
 function openGamePlanStats() {
   const board = _gpEnsureBoard();
-  const allPlays = _gpAllDraftedPlays(board);
+  const allPlays = _gpDraftAnswers(_gpAllDraftedPlays(board));
   if (allPlays.length === 0) {
     showToast("No plays drafted yet.", { type: "warning" });
     return;
@@ -94,7 +94,7 @@ function openGamePlanStats() {
   const tally = (key) => {
     const map = new Map();
     allPlays.forEach((p) => {
-      const v = (p[key] || "").trim();
+      const v = key === "type" ? canonicalPlayType(p.type) : (p[key] || "").trim();
       if (!v) return;
       map.set(v, (map.get(v) || 0) + 1);
     });
@@ -135,7 +135,7 @@ function openGamePlanStats() {
  */
 function _gpSmartDetectCriteriaFromBox(boxId, threshold = 0.5) {
   const board = _gpEnsureBoard();
-  const list = (board.assignments[boxId] || []).slice();
+  const list = _gpDraftAnswers(board.assignments[boxId] || []);
   if (list.length === 0) return null;
   const splitPV = (v) =>
     typeof splitPreferredValues === "function" ? splitPreferredValues(v) : [];
@@ -466,7 +466,11 @@ async function gpSuggestFillBox(boxId) {
     const picBadge = pic && pictureLabels[pic] ? ` [${pictureLabels[pic]}]` : "";
     const dup = onBoard(p) ? " ⓘ on board" : "";
     const label = tagged + [p.type, p.formation, p.personnel, p.play].filter(Boolean).join(" • ") + picBadge + dup;
-    return { value: sig, label };
+    const sublabel = rule.configured || rule.fallback
+      ? "Matches " + rule.description
+      : "Manual bucket · any available call can be selected";
+    const meta = [tagged && "Tagged for " + opponent, dup && "Already in another bucket"].filter(Boolean).join(" · ");
+    return { value: sig, label, sublabel, meta, ariaLabel: [label, sublabel, meta].filter(Boolean).join(". ") };
   });
   const choice = await showListPicker(
     `💡 ${candidates.length} suggestion${candidates.length === 1 ? "" : "s"} for ${escapeHtml(_gpBoxLabel(boxId))}${opponent ? ` (opponent-tagged first)` : ""}${visionOn && pictureOrder.length ? ` • 🎯 Vision: ${pictureOrder.map((k) => pictureLabels[k] || k).join(" → ")}` : ""}:`,
@@ -779,7 +783,7 @@ function _gpSmartFindComplementCandidates(target, source, ctx) {
 }
 
 function _gpSmartBuildBalanceInsights(board, ctx) {
-  const drafted = typeof _gpAllDraftedPlays === "function" ? _gpAllDraftedPlays(board) : [];
+  const drafted = _gpDraftAnswers(_gpAllDraftedPlays(board));
   const draftedAnswers = constraintAnswerIndex(drafted);
   const missingMap = new Map();
   const conceptCounts = new Map();

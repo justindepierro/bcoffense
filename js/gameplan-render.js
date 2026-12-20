@@ -273,6 +273,7 @@ function renderGamePlan() {
   const allBoxes = _gpGetBoardBoxes(board);
   const assignedSigs = _gpAllAssignedSigs(board);
   const draftedPlays = _gpAllDraftedPlays(board);
+  const answers = _gpDraftAnswers(draftedPlays);
   const renderCtx = _gpCreateRenderContext();
   const totalAssigned = assignedSigs.size;
 
@@ -289,7 +290,7 @@ function renderGamePlan() {
             ${canPickOpponent ? '<button type="button" class="btn btn-sm btn-secondary gp-phone-opponent" data-action="focusDashOpponentSelect">Pick opponent</button>' : ""}`}
           ${weekLabel ? `<span class="gp-header-week">${escapeHtml(weekLabel)}</span>` : ""}
           <span class="gp-cmd-count">${totalAssigned} unique ${totalAssigned === 1 ? "play" : "plays"} · ${allBoxes.length} ${allBoxes.length === 1 ? "box" : "boxes"}</span>
-          ${_gpRenderHealthGauge(board, draftedPlays)}
+          ${_gpRenderHealthGauge(board, answers)}
         </div>
         <div class="gp-cmd-actions toolbar-secondary">
           <div class="gp-command-group">
@@ -315,7 +316,7 @@ function renderGamePlan() {
 
   const toolbarHtml = _gpRenderLibraryFilters(opponent);
   const onBoard = getGamePlanBoardMembership(board);
-  const view = _gpLibraryView(board, onBoard, draftedPlays);
+  const view = _gpLibraryView(board, onBoard, answers);
   const filtered = view.visible;
   const batchRows = document.body.classList.contains("shell-phone") && filtered.length > GP_PHONE_LIBRARY_BATCH;
   const previousList = root.querySelector("#gpLibraryList");
@@ -372,8 +373,8 @@ function renderGamePlan() {
   // sanitizeHTML strips. Build them directly via innerHTML — every
   // user-derived value above already passes through escapeHtml().
   const wrapper = document.createElement("div");
-  const distHtml = _gpRenderDistributionStrip(board, draftedPlays);
-  const scoreboardHtml = _gpRenderScoreboard(board, draftedPlays);
+  const distHtml = _gpRenderDistributionStrip(board, answers);
+  const scoreboardHtml = _gpRenderScoreboard(board, answers);
   const mediaScoreHtml = _gpRenderMediaCompletionScore(board, draftedPlays);
   const touchHtml = _gpRenderTouchTracker(board, draftedPlays);
   const chipsHtml = _gpRenderFilterChips();
@@ -397,7 +398,7 @@ function renderGamePlan() {
     } else if (spot.kind === "player") {
       label = spot.name;
     }
-    const matchCount = draftedPlays.filter(_gpPlayMatchesSpotlight).length;
+    const matchCount = (spot.kind === "scenario" ? answers : draftedPlays).filter(_gpPlayMatchesSpotlight).length;
     const libraryOnly = view.libraryOnly ?? filtered.filter((play) => !onBoard(play)).length;
     spotlightBannerHtml = `
       <div class="gp-spotlight-banner" role="status">
@@ -623,32 +624,26 @@ function _gpRenderLibraryRow(play, onBoard, renderCtx) {
 }
 
 function _gpNormalizeHashLabel(raw) {
-  const s = String(raw || "").trim().toLowerCase();
-  if (!s) return null;
-  if (s === "l" || s === "left") return "Left";
-  if (s === "r" || s === "right") return "Right";
-  if (s === "m" || s === "middle" || s === "mid" || s === "center") return "Middle";
-  if (s === "any" || s === "either" || s === "both") return null; // no preference
-  return null;
+  const label = _gpNormalizeHashFilterValue(raw);
+  return ["Left", "Middle", "Right"].includes(label) ? label : null;
 }
 
 function _gpRenderBoxHashBar(list) {
   if (!Array.isArray(list) || list.length === 0) return "";
-  let left = 0, middle = 0, right = 0;
-  list.forEach((p) => {
-    const h = _gpNormalizeHashLabel(p.preferredHash);
-    if (h === "Left") left += 1;
-    else if (h === "Right") right += 1;
-    else if (h === "Middle") middle += 1;
-  });
+  let left = 0, middle = 0, right = 0, undecided = 0;
+  for (const play of list) {
+    const hashes = new Set(playPreferenceLabels("preferredHash", play.preferredHash).map(_gpNormalizeHashLabel));
+    if (hashes.has("Left")) left++;
+    if (hashes.has("Middle")) middle++;
+    if (hashes.has("Right")) right++;
+    if (!hashes.size || (hashes.size === 1 && hashes.has(null))) undecided++;
+  }
   const decided = left + middle + right;
   if (decided === 0) return "";
-  const total = list.length;
-  const undecided = total - decided;
   const pctL = Math.round((left / decided) * 100);
   const pctM = Math.round((middle / decided) * 100);
   const pctR = 100 - pctL - pctM;
-  const tooltip = `Hash split (of ${decided} with a preference${undecided ? `, ${undecided} unset` : ""}): `
+  const tooltip = `Hash split (${decided} declared sides${undecided ? `, ${undecided} unset` : ""}): `
     + `Left ${left} (${pctL}%) · Middle ${middle} (${pctM}%) · Right ${right} (${pctR}%)`;
   const segs = [];
   if (left > 0) segs.push(`<span class="gp-hash-seg gp-hash-left" style="flex:${left} 0 0" title="Left ${left}">L ${pctL}%</span>`);
@@ -685,7 +680,7 @@ function _gpComputeBoxStats(list) {
     list.forEach((p) => {
       const values = Object.hasOwn(PLAY_PREFERENCES, key)
         ? playPreferenceLabels(key, p?.[key])
-        : [String(p?.[key] || "").trim() || "—"];
+        : [key === "type" ? canonicalPlayType(p.type) || "—" : String(p?.[key] || "").trim() || "—"];
       for (const value of values.length ? values : ["—"]) {
         counts.set(value, (counts.get(value) || 0) + 1);
       }
@@ -788,7 +783,8 @@ function showGamePlanBoxInfo(boxId, trigger = document.activeElement) {
   const desc = GP_BOX_DESCRIPTIONS[boxId];
   const isHolding = boxId === GP_HOLDING_ID;
   const isCustom = (board.customBoxes || []).some((cb) => cb.id === boxId);
-  const stats = _gpComputeBoxStats(list);
+  const answers = _gpDraftAnswers(list);
+  const stats = _gpComputeBoxStats(answers);
 
   const descHtml = desc ? `
     <div class="gp-info-desc">
@@ -817,6 +813,7 @@ function showGamePlanBoxInfo(boxId, trigger = document.activeElement) {
   const statsHtml = list.length === 0
     ? `<div class="gp-info-empty">No plays drafted yet — drag from the library or choose Add Play.</div>`
     : [
+      `<p class="gp-health-explainer">${answers.length} distinct linked Playbook calls in this bucket</p>`,
       _gpStatRowHtml("Touches (key player)", stats.touches, { limit: 8 }),
       _gpStatRowHtml("Type", stats.type, { limit: 6 }),
       _gpStatRowHtml("Formation", stats.formation, { limit: 6 }),
@@ -825,8 +822,8 @@ function showGamePlanBoxInfo(boxId, trigger = document.activeElement) {
       _gpStatRowHtml("Situation", stats.situation, { limit: 6 }),
       _gpStatRowHtml("Field position", stats.fieldPos, { limit: 6 }),
       _gpStatRowHtml("Hash", stats.hash, { limit: 4 }),
-      _gpStatRowHtml("Base Play (concept)", stats.basePlay, { limit: 8, total: list.length }),
-      ...PLAY_GROUP_FIELDS.map(({ key, label }) => _gpStatRowHtml(label, stats[key], { limit: 8, total: list.length })),
+      _gpStatRowHtml("Base Play (concept)", stats.basePlay, { limit: 8, total: answers.length }),
+      ...PLAY_GROUP_FIELDS.map(({ key, label }) => _gpStatRowHtml(label, stats[key], { limit: 8, total: answers.length })),
       _gpStatRowHtml("Tempo", stats.tempo, { limit: 4 }),
     ].filter(Boolean).join("");
 
@@ -922,7 +919,7 @@ function _gpRenderBox(box, board, renderCtx) {
   // Hash distribution bar (Left / Middle / Right) — only renders when at
   // least one play in this box declares a preferred hash.
   const visibleOrFullList = boxFilterActive ? visibleList : list;
-  const hashHtml = _gpRenderBoxHashBar(visibleOrFullList);
+  const hashHtml = _gpRenderBoxHashBar(_gpDraftAnswers(visibleOrFullList));
 
   // Vision Mode: surface variation/directional warnings inline so the
   // staff sees "earned shot" + handedness reminders right in the box.
@@ -1274,7 +1271,14 @@ function _gpSortedBoxList(list, mode) {
   };
   // Keep the original assignments so rendered rows and moves retain their
   // underlying identity. Compare the same personnel and formation as the chips.
-  const display = new Map(list.map((play) => [play, _gpBoxDisplayPlay(play)]));
+  const display = new Map(list.map((play) => {
+    const chip = _gpBoxDisplayPlay(play);
+    const source = _gpDraftSource(play);
+    if (!source) return [play, chip];
+    const fields = { ...chip, type: source.type, basePlay: source.basePlay };
+    for (const field of Object.keys(PLAY_PREFERENCES)) fields[field] = source[field];
+    return [play, fields];
+  }));
   return list.slice().sort((a, b) => {
     for (const m of tiers) {
       const av = String(getField(display.get(a), m)).trim();
@@ -1594,10 +1598,23 @@ function _gpAllDraftedPlays(board) {
   return out;
 }
 
+// Placement counts stay local to the board. Coverage and type mix count each
+// linked editor call once across buckets and approved personnel versions.
+function _gpDraftAnswers(copies) {
+  return [...new Set(copies.map(_gpDraftSource).filter(Boolean))];
+}
+
+function _gpDraftSource(copy) {
+  const source = resolveWorkflowPlay(copy);
+  if (!source) return null;
+  const variant = _gpAssignmentVariantId(copy);
+  return variant === "base" || getPlayPersonnelVariant(source, variant) ? source : null;
+}
+
 function _gpRenderDistributionStrip(board, draftedPlays) {
   const drafted = Array.isArray(draftedPlays)
     ? draftedPlays
-    : _gpAllDraftedPlays(board);
+    : _gpDraftAnswers(_gpAllDraftedPlays(board));
   if (drafted.length === 0) return "";
   const buckets = {
     Run: 0, Pass: 0, Screen: 0, Quick: 0, "Play Action": 0,
@@ -1620,13 +1637,13 @@ function _gpRenderDistributionStrip(board, draftedPlays) {
           <span class="gp-dist-seg-label">${escapeHtml(name)} ${pct.toFixed(0)}%</span>
         </span>`;
     });
-  return `<div class="gp-dist-strip" title="Distribution across drafted plays (excludes Holding)">${segs.join("")}</div>`;
+  return `<div class="gp-dist-strip" title="Current type mix across distinct linked calls outside Holding">${segs.join("")}</div>`;
 }
 
 function _gpRenderScoreboard(board, draftedPlays) {
   const drafted = Array.isArray(draftedPlays)
     ? draftedPlays
-    : _gpAllDraftedPlays(board);
+    : _gpDraftAnswers(_gpAllDraftedPlays(board));
   const spot = _gpFilters.spotlight;
   // Desktop: keep the scoreboard open as a thin, always-visible bar.
   const scoreboardOpen = document.body?.classList.contains("is-mobile-screen")
@@ -1641,7 +1658,7 @@ function _gpRenderScoreboard(board, draftedPlays) {
     return `
       <button type="button" class="gp-score-tile gp-score-${status}${isActive ? " is-active" : ""}" aria-pressed="${Boolean(isActive)}"
         data-action="applyGamePlanScenario" data-arg="${escapeHtml(s.id)}"
-        title="Preferred situation · ${count} drafted entries outside Holding. Filter the library and highlight matches without assigning plays.">
+        title="Preferred situation · ${count} distinct linked Playbook calls outside Holding. Filter the library and highlight matches without assigning plays.">
         <span class="gp-score-label">${escapeHtml(s.label)}</span>
         <span class="gp-score-count">${count}</span>
       </button>`;

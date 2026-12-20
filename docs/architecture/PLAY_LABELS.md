@@ -1,6 +1,14 @@
 # How BCOffense labels a play
 
-Updated for v2244. Use this guide when a call looks assigned somewhere unexpected.
+Updated for v2246. Use this guide when a call looks assigned somewhere unexpected.
+
+## Follow a play
+
+In the Playbook table, click **Workflow** or the status chips beside a play. On a phone, tap the clipboard at the right of the play title. On a tablet, use **Workflow**. On the Game Plan board open a linked call’s menu and choose **Play workflow**.
+
+The panel separates the Play Editor’s current preferences, the call’s actual buckets and the destination automatic routing would choose today. It lists planned reps in the open Script, periods, working Call Sheet categories and sides, and all visible numbered Wristband locations. Installation uses the component checklist. Where grading is enabled and permitted, practice history covers all personnel versions and stays separate from scheduled reps. A missing log does not prove the play was never practiced.
+
+**Game Plan → Plan Health** lists uncovered scenarios, the most common editor formations, personnel and concepts, and how many placements have missing or ambiguous links or unavailable personnel versions. Each linked source counts once toward coverage, even across multiple approved personnel versions. Practice targets still distinguish those versions. Manual bucket targets count placements. A situation with one or two answers earns half credit, three or more earn full credit.
 
 ## Review the current week
 
@@ -132,7 +140,7 @@ The editor stores one concept in **Base Play**. A comma in this field stays part
 
 Formation Type, Play Family, Play Subfamily and Series each accept multiple tags. In Game Plan, open **Filter → Advanced → Concept, families and series**. A call tagged with both Cross and Quick Game appears under either family. Selecting Cross as a family excludes Cross Field and calls that only use Cross as a series. Filters from different fields apply together.
 
-Bucket info and Variety count each distinct tag once per drafted entry. Bucket percentages use all entries in that bucket, so overlapping tags can add up to more than 100%. The board reflects drafted copies. Library filters read current Playbook values. Smart suggestions use explicit families for variety, falling back to the concept when a family is missing. These labels do not move a call.
+Bucket info and Variety count each distinct tag once per linked Playbook source. Bucket percentages use distinct linked sources in that bucket, so overlapping tags can add up to more than 100%. The board preserves drafted copies. Analysis and preference filters read current Playbook values. Smart suggestions use explicit families for variety, falling back to the concept when a family is missing. These labels do not move a call.
 
 ## Trace a play type
 
@@ -161,7 +169,7 @@ For the Call Sheet shot check, select **Shot Play** under Situation. Play Action
 | Playbook · Call Sheet chip | The current sheet contains the source call. The chip shows the first category. | Open the workflow panel for the complete list. The Game Plan section separately lists actual buckets, including hidden ones. |
 | Playbook · Game Plan filter | The call is on the active opponent's board, including Holding, or tagged for that opponent. | A tag can survive without a board assignment. A tag alone contributes no drafted reps or coverage. |
 | Game Plan · bucket | A snapshot is stored in that bucket on the selected opponent's board. | Check the renamed bucket, Holding and hidden buckets. A saved plan and a working board can differ. |
-| Game Plan · coverage tile or matrix | A drafted snapshot matches a preferred situation. | Check the saved down and distance. Rows of the matrix are actual buckets. Columns describe preferences. A tile opens drafted matches. Find More Plays shows matching calls absent from the board. Holding is excluded from both views. Hidden buckets still count. A repeated draft can correspond to one library row. |
+| Game Plan · coverage tile or matrix | A linked call matches a current Play Editor preference. | Check the current down and distance. Rows of the matrix are actual buckets. Columns describe preferences. A tile opens drafted matches. Find More Plays shows matching calls absent from the board. Holding is excluded from both views. Hidden buckets still count. A repeated call counts once overall and once in each containing bucket. |
 | Call Sheet · third and short | A call was placed manually or through a transfer or fill. | Full Playbook auto-fill includes plays outside Game Plan. Default 3rd and Short requires down 3 and Short distance. The 2 Down box stays manual by default. Custom criteria can change this. Check Why is this here? for the latest recorded action. |
 | Script · GP badge | The call came from a plan when added. | The stored source tracks the original board and boxes. Moving a card later does not rewrite old practice history. |
 | Scout recommendation | A play fits scouting evidence. | A recommendation is separate from a saved assignment. |

@@ -667,7 +667,7 @@ function _gpRenderPrintBox(box, board) {
 }
 
 function _gpRenderPrintBoxDetail(box, list) {
-  const stats = _gpComputeBoxStats(list);
+  const stats = _gpComputeBoxStats(_gpDraftAnswers(list));
   const desc = GP_BOX_DESCRIPTIONS[box.id];
   const fmtRow = (label, entries, limit) => {
     const onlyReal = entries.filter(([k]) => k && k !== "—");

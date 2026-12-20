@@ -33,6 +33,11 @@ test("short play cards clear navigation and long calls wrap without clipping", a
   await expect(page.locator("#statsBar .stat-item--total")).toBeHidden();
   const cards = page.locator("#pbCards .pb-card");
   await aboveNavigation(page, cards.nth(1));
+  const workflow = cards.first().getByRole("button", { name: "Workflow", exact: true });
+  await workflow.tap();
+  await expect(page.locator("#pbWfPanelBody")).toContainText("Auto-route today");
+  await page.locator("#pbWfPanelClose").tap();
+  await expect(page.locator("#pbWorkflowPanel")).toBeHidden();
   const longCall = cards.last().locator(".pb-card-play");
   await expect(longCall).toContainText("LongCall".repeat(20));
   expect(await longCall.evaluate(el => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight)).toBe(true);

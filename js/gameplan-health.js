@@ -4,9 +4,9 @@
 function _gpComputePlanHealth(board, draftedPlays) {
   const drafted = Array.isArray(draftedPlays)
     ? draftedPlays
-    : _gpAllDraftedPlays(board);
+    : _gpDraftAnswers(_gpAllDraftedPlays(board));
   if (drafted.length === 0) {
-    return { score: 0, label: "No plan yet", parts: [] };
+    return { score: 0, label: _gpAllDraftedPlays(board).length ? "No linked calls" : "No plan yet", parts: [] };
   }
   const parts = [];
 
@@ -38,7 +38,7 @@ function _gpComputePlanHealth(board, draftedPlays) {
   const scenarioScore = Math.round((covered / GP_COVERAGE_SCENARIOS.length) * 100);
   parts.push({
     key: "scenarios", label: "Scenario coverage", score: scenarioScore, weight: 0.3,
-    detail: `${Math.round(covered)} / ${GP_COVERAGE_SCENARIOS.length} scenarios`
+    detail: `${covered} / ${GP_COVERAGE_SCENARIOS.length} points · 1–2 calls earn half credit`
   });
 
   // 3. Type balance (20%)
@@ -176,6 +176,7 @@ function _gpTeachingReview(board, review = { record: readTeachingRecord() }) {
   const gaps = [];
   const covered = [];
   const unknown = [];
+  const noLogs = new Map();
   function renderRow({ play, boxes }, status, reps = []) {
     return `<li><strong>${escapeHtml(play.personnel || "")} ${getFullCall(play) || "Unnamed call"}</strong>
       <span>${escapeHtml([...boxes].join(" · "))}</span>
@@ -191,6 +192,7 @@ function _gpTeachingReview(board, review = { record: readTeachingRecord() }) {
     if (hasPractice) reps.push(`${planned} planned rep${planned === 1 ? "" : "s"}`);
     if (records) {
       const logged = getReadOnlyLoggedRepCount(source, records);
+      if (!logged) noLogs.set(source, `<li>${getFullCall(source) || "Unnamed call"}</li>`);
       reps.push(logged ? `${logged} logged rep${logged === 1 ? "" : "s"}` : "No reps logged");
     }
     if (!rating?.maxStars) {
@@ -208,6 +210,7 @@ function _gpTeachingReview(board, review = { record: readTeachingRecord() }) {
     <h4>Needs teaching${gaps.length || covered.length ? ` · ${gaps.length} of ${gaps.length + covered.length} checked` : ""}</h4>
     <p>Each drafted call counts once per personnel version. Holding is excluded. ${escapeHtml(notes.join(" "))}</p>
     ${canPlan && groups.size ? _gpPracticePanel(groups) : ""}
+    ${section("No logged reps across any personnel version", [...noLogs.values()])}
     ${section("Missing components", gaps)}
     ${section("Checklist complete", covered)}
     ${section("Unchecked", unknown)}
@@ -267,9 +270,40 @@ function updatePracticeCoverage(event) {
     : "Enter a whole number of reps above zero.";
 }
 
+function _gpAnswerReview(answers, copies) {
+  const missing = GP_COVERAGE_SCENARIOS.filter((s) => !answers.some(s.match));
+  const unlinked = copies.filter((copy) => !_gpDraftSource(copy)).length;
+  const breakdown = [["Formation", "formation"], ["Personnel", "personnel"], ["Concept", "basePlay"]]
+    .map(([label, field]) => {
+      const counts = new Map();
+      for (const play of answers) {
+        const value = playConceptLabel(play[field]);
+        if (!value) continue;
+        const key = playConceptKey(value);
+        if (!counts.has(key)) counts.set(key, { value, count: 0 });
+        counts.get(key).count++;
+      }
+      const peak = Math.max(0, ...[...counts.values()].map((entry) => entry.count));
+      if (!peak) return "";
+      const leaders = [...counts.values()].filter((entry) => entry.count === peak);
+      const name = leaders.length > 1 ? leaders.length + " tied" : leaders[0].value;
+      return `<li><span>${label}</span><strong>${escapeHtml(name)}</strong><b>${peak}/${answers.length}${leaders.length > 1 ? " each" : ""}</b></li>`;
+    }).join("");
+  return `<section class="gp-answer-review">
+    <h4>Situational answers</h4>
+    <p>${answers.length} distinct Playbook calls outside Holding. Each source counts once across buckets and personnel versions.
+      ${unlinked ? unlinked + " placements excluded because the source or personnel version could not be verified." : ""}</p>
+    <strong>${missing.length ? "No declared answer" : "All scenarios covered"}</strong>
+    <div>${missing.map((scenario) => `<span>${escapeHtml(scenario.label)}</span>`).join("")}</div>
+    ${breakdown ? `<h4>Most common in the Play Editor</h4><ul>${breakdown}</ul>` : ""}
+  </section>`;
+}
+
 function openGamePlanHealthDetail() {
   const board = _gpLoadBoards()[_gpActiveOpponentKey()] || _gpCreateEmptyBoard();
-  const h = _gpComputePlanHealth(board);
+  const copies = _gpAllDraftedPlays(board);
+  const answers = _gpDraftAnswers(copies);
+  const h = _gpComputePlanHealth(board, answers);
   const rows = h.parts.map((p) => {
     const status = p.score >= 85 ? "ok" : p.score >= 65 ? "good" : p.score >= 40 ? "warn" : "low";
     return `
@@ -290,6 +324,7 @@ function openGamePlanHealthDetail() {
         <div class="gp-health-detail-score">${h.score}</div>
         <div class="gp-health-detail-label">${escapeHtml(h.label)}</div>
       </div>
+      ${_gpAnswerReview(answers, copies)}
       <div class="gp-teaching teaching-review-gameplan"></div>
       <div class="gp-health-rows">${rows}</div>
       <p class="gp-health-explainer">
@@ -371,7 +406,8 @@ function _gpPlayMatchesSpotlight(play) {
   if (!spot || !play) return false;
   if (spot.kind === "scenario") {
     const sc = GP_COVERAGE_SCENARIOS.find((s) => s.id === spot.id);
-    return !!(sc && sc.match(play));
+    const source = _gpDraftSource(play);
+    return !!(sc && source && sc.match(source));
   }
   if (spot.kind === "player") {
     const target = (spot.name || "").trim().toLowerCase();
@@ -412,7 +448,7 @@ function openGamePlanCoverageMatrix() {
   // Compute matrix
   let max = 0;
   const matrix = boxes.map((b) => {
-    const list = board.assignments[b.id] || [];
+    const list = _gpDraftAnswers(board.assignments[b.id] || []);
     const cells = GP_COVERAGE_SCENARIOS.map((s) => {
       const c = list.filter(s.match).length;
       if (c > max) max = c;
@@ -438,7 +474,7 @@ function openGamePlanCoverageMatrix() {
   }).join("");
   const html = `
     <div class="gp-cmx">
-      <p class="gp-cmx-help">Rows are actual Game Plan buckets. Columns count preferred situations on the drafted copies. A third-down match does not move a play or put it on the Call Sheet.</p>
+      <p class="gp-cmx-help">Rows are actual Game Plan buckets. Each row counts distinct linked calls using current Play Editor preferences. A call in two buckets counts once in each row and once on the scoreboard. A third-down match does not move a play or put it on the Call Sheet.</p>
       <div class="gp-cmx-scroll" role="region" aria-label="Coverage by bucket and scenario" tabindex="0">
         <table class="gp-cmx-table">
           <thead><tr><th scope="col" class="gp-cmx-corner">Bucket</th>${headerCells}<th scope="col" class="gp-cmx-col-head">Total</th></tr></thead>
@@ -460,7 +496,7 @@ function openGamePlanTendencyMirror() {
     return;
   }
   const board = _gpEnsureBoard();
-  const drafted = _gpAllDraftedPlays(board);
+  const drafted = _gpDraftAnswers(_gpAllDraftedPlays(board));
 
   const tally = (rows, key) => {
     const m = new Map();
@@ -488,7 +524,7 @@ function openGamePlanTendencyMirror() {
     if (items.length === 0) return `<li class="gp-tm-empty">No data</li>`;
     return items.map(([val, cnt]) => {
       const oppPct = pct(cnt, total);
-      const planCnt = drafted.filter((play) => scoutMatchesTerm((resolveWorkflowPlay(play) || play)[planKey], val, category)).length;
+      const planCnt = drafted.filter((play) => scoutMatchesTerm(play[planKey], val, category)).length;
       const planPct = pct(planCnt, totalPlan);
       const status = planCnt === 0 ? "low" : planPct >= oppPct * 0.6 ? "ok" : "warn";
       return `

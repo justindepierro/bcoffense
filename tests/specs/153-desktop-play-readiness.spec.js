@@ -511,3 +511,27 @@ test("Practice starts a checklist explicitly and retries an exact play without s
   expect(await page.evaluate(() => getInstallationData().installed)).toEqual({ play: ["Power (Left)"] });
   expect(await page.evaluate(() => JSON.stringify(script))).toBe(before);
 });
+
+test("Play workflow separates a linked call's logged history from its open practice", async ({ page }) => {
+  const records = {
+    [target.id]: { logs: [{ id: "staff-log", type: "live", count: 4, score: 3, date: "2026-12-10" }] },
+    [decoy.id]: { logs: [{ count: 9 }] },
+  };
+  await openPlaybook(page, "admin", records, { practice: [{ ...target, reps: 2 }] });
+  await page.evaluate(() => {
+    const board = _gpCreateEmptyBoard();
+    board.assignments.Pass = [{ ...plays[1], preferredDown: "3" }];
+    _gpSaveBoards({ [_gpActiveOpponentKey()]: board });
+  });
+  await goToTab(page, "gameplan");
+  await page.locator('.gp-box[data-box-id="Pass"] .gp-box-play-call').click({ button: "right" });
+  await page.locator(".gp-play-context-menu").getByText("Play workflow").click();
+  const panel = page.locator("#pbWfPanelBody");
+  await expect(panel).toContainText("4 logged reps");
+  await expect(panel).toContainText("Average 3/5");
+  await expect(panel).toContainText("2 reps in script");
+  await expect(panel).toContainText("Auto-route today · Run");
+  await expect(panel.locator(".pb-wf-section").filter({ hasText: "Game Plan" }).locator(".pb-wf-s-ok")).toHaveText("Pass");
+  await page.keyboard.press("Escape");
+  expect(await savedRecords(page)).toEqual(records);
+});

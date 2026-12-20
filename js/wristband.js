@@ -2141,6 +2141,13 @@ function getWristbandRecordCellNumber(record, cardIdx, cellIdx, cellsPerCard = g
   });
 }
 
+function getOpenWristbandRecord() {
+  return {
+    cards: wristbandCards, cellStyles: cellCustomizations, numberStyle: wbNumberStyle,
+    wristbandColumns: wbClassicColumns, wristbandType: wbPlayerCardMode ? "player" : "classic",
+  };
+}
+
 // Keep the original object available for explicit link repairs. Callers
 // displaying or importing a cell can project its current labels separately.
 function getWristbandRecordCells(record, cardIdx) {

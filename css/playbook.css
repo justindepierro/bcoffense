@@ -8428,8 +8428,48 @@ body.shell-tablet #playbook .pb-card-actions {
 }
 
 /* Chips become clickable when idx is attached */
+.pb-card-icons .pb-card-workflow.btn {
+  padding-inline: 8px;
+  min-height: 44px;
+  font-size: 12px;
+}
+body.shell-phone.is-staff-mobile-shell #playbook #pbCards .pb-card-workflow {
+  position: absolute;
+  top: 0;
+  right: 0;
+  padding: 0;
+  width: 44px;
+  height: 44px;
+  border: 0;
+  border-left: 1px solid rgb(255 255 255 / 35%);
+  background: rgb(0 0 0 / 15%);
+  color: white;
+  border-radius: 0;
+}
+body.shell-phone #pbCards .pb-card-workflow span { display: none; }
+body.shell-phone #pbCards .pb-card-workflow svg { width: 20px; height: 20px; }
+body.shell-phone.is-staff-mobile-shell #playbook #pbCards button.pb-card-play {
+  padding-right: 49px;
+  font-size: 15px;
+}
+.pb-wf-empty {
+  color: var(--color-primary);
+  background: var(--color-bg-light);
+  border: 1px solid var(--color-border-light);
+  font-size: 11px;
+  padding: 3px 8px;
+}
+.pb-wf-sb { overflow-wrap: anywhere; }
+.pb-wf-sb .pb-wf-s-meta { width: 100%; }
 .pb-wf-chips[data-action] {
   cursor: pointer;
+  background: transparent;
+  border: 0;
+  padding: 0;
+  max-width: 100%;
+}
+@media (pointer: coarse) {
+  .pb-wf-chips[data-action] { min-height: 44px; min-width: 44px; }
 }
 .pb-wf-chips[data-action]:hover .pb-wf-chip {
   opacity: 0.8;

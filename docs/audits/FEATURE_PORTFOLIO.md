@@ -1,6 +1,6 @@
 # BCOffense feature audit and proposed roadmap
 
-19 December 2026 · Original inventory at v2223 · Updated through v2244
+19 December 2026 · Original inventory at v2223 · Updated through v2246
 
 ## Winter cleanup decisions
 
@@ -9,6 +9,11 @@
 - **Keep Installation and grading separate.** Plan Health already distinguishes teaching, scheduled reps and permission-limited logs. A missing or inaccessible checklist stays unchecked. Plan Health and Script can add selected components directly to Installation.
 - **Keep the existing constraint checks in their respective workflows.** Use the Playbook Classification Audit for declarations and the Call Sheet for actual placements. The [label guide](../architecture/PLAY_LABELS.md) describes current routing and review.
 - **Leave Identity and Vision unchanged.** The earlier proposals below are on hold. No navigation or permissions have been withdrawn. Scout recommendations now show opponent and sample evidence. See the [Scout guide](../architecture/PLAY_LABELS.md#trace-a-scout-recommendation).
+
+## Play workflow and Game Plan · v2246
+
+- [Play workflow](../architecture/PLAY_LABELS.md#follow-a-play) connects current preferences, placement, planned reps, sheet sides, wristband numbers, teaching and authorized readiness history.
+- Plan Health, Coverage, Variety and suggested matching criteria read distinct linked editor calls. Smart Fill names the applicable bucket rule. Manual placements, targets and saved snapshots stay intact.
 
 ## Coach Home · v2244
 

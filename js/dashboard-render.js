@@ -139,10 +139,7 @@ function _dashGetPlaybookCount() {
 
 function _dashGetWristbandPlayCount() {
   if (!Array.isArray(wristbandCards)) return 0;
-  return countWristbandRecordPlays({
-    cards: wristbandCards, wristbandColumns: wbClassicColumns,
-    wristbandType: wbPlayerCardMode ? "player" : "classic",
-  });
+  return countWristbandRecordPlays(getOpenWristbandRecord());
 }
 
 function _dashGetTimestamp(value) {
