@@ -1,6 +1,6 @@
 # How BCOffense labels a play
 
-Updated for v2249. Use this guide when a call looks assigned somewhere unexpected.
+Updated for v2250. Use this guide when a call looks assigned somewhere unexpected.
 
 ## Pre-Shift
 
@@ -8,7 +8,7 @@ In **Play Editor → Blocking & Motion → Pre-Shift**, enter starting shifts su
 
 Choose **Pre-Shift** from the Script row’s **Aa** button, the Call Sheet play menu, or the Wristband cell editor. Choosing Hag gives **HAG → Rex Odell Glitch**, spoken “Hag to Rex Odell Glitch.” Choose **Base call** to clear it on that rep or cell. Existing manual Wristband tags retain their parentheses.
 
-Each placement stores its choice. Removing an option from the Playbook leaves it marked **(saved)** on existing calls. A published practice includes the chosen shift, while the alternatives stay with coaches. Number matching, linked passing rows, Script placement counts and index cards distinguish shifted calls. The Playbook, Game Plan and grading still track a single source play. A custom Wristband component order moves the manual tags only. The selected starting shift stays ahead of the call.
+Each placement stores its choice. Removing an option from the Playbook leaves it marked **(saved)** on existing calls. A published practice includes the chosen shift, while the alternatives stay with coaches. Number matching, linked passing rows, Script placement counts and index cards distinguish shifted calls. The Playbook, Game Plan and grading still track a single source play. Picker location badges show all approved personnel using the same starting shift. A custom Wristband component order moves the manual tags only. The selected starting shift stays ahead of the call.
 
 To check a change, run [the Pre-Shift browser tests](../../tests/specs/pre-shift.spec.js). They cover adding the original call back after a shift edit, clearing a choice, undo and redo, stale editors, printed cards and CSV exports.
 

@@ -142,19 +142,27 @@ test("Linked passes, picker locations and Script counts distinguish base, Hag an
     callSheet["2nd-medium"] = { left: calls.slice(0, 2), right: [] };
     script = calls.slice(0, 3).map(({ cellPreShift }) => ({ ...plays[0], scriptPreShift: cellPreShift }));
     updateCSSourceBar();
+    callSheet["2nd-long"] = {
+      left: [{ ...calls[1], personnelVariantId: "heavy" }], right: [],
+    };
+    const picker = _csPickerBuildRefreshContext();
     wristbandCards[0].data[0] = plays[0];
     setWristbandCellCustomization("0-0", { playPreShift: "Zip" });
     updateNotOnSheetPanel("wristband");
     return {
       missing: document.querySelector("#csNotOnSheetPanel").textContent,
       numbers: collectCallSheetWristbandPassingPlays(calls).map((p) => p.wristbandNumber),
-      places: _csPickerBuildRefreshContext().locationsByKey.size,
+      places: picker.locationsByKey.size,
+      hagLocations: picker.locationsByKey.get(_csPickerLocationKey(calls[1])).length,
+      zipPlaced: picker.locationsByKey.has(_csPickerLocationKey(calls[2])),
       summary: document.querySelector("#csSourceBar").textContent,
     };
   });
   expect(result.numbers).toEqual([1, 2, 3]);
   expect(result.missing).toContain("ZIP → Rex Glitch");
   expect(result.places).toBe(2);
+  expect(result.hagLocations).toBe(2);
+  expect(result.zipPlaced).toBe(false);
   expect(result.summary).toContain("2 placed · 1 ready");
 });
 

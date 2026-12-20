@@ -3,6 +3,13 @@ let draggedCallSheetPlay = null;
 let _csPickerSelectionInFlight = false;
 let _csPickerTarget = null;
 
+// The Playbook picker has one row for all approved personnel. Show its
+// locations across packages without confusing the base call with a shift.
+function _csPickerLocationKey(play) {
+  const source = workflowLocationKey(play);
+  return source ? JSON.stringify([source, callSheetShiftKey(play)]) : "";
+}
+
 function _csPickerBuildRefreshContext({ gamePlanOnly = false, jvOnly = false } = {}) {
   const wristbandNumbers = new Map();
   (callSheetSettings.loadedWristbandPlays || []).forEach((play) => {
@@ -17,7 +24,7 @@ function _csPickerBuildRefreshContext({ gamePlanOnly = false, jvOnly = false } =
     const data = callSheet?.[category.id];
     ["left", "right"].forEach((hash) => {
       (data?.[hash] || []).forEach((play) => {
-        const key = callSheetPlacementKey(play);
+        const key = _csPickerLocationKey(play);
         if (!key) return;
         const location = `${getCategoryDisplayName(category)} - ${hash === "left" ? "Left" : "Right"}`;
         const locations = locationsByKey.get(key) || [];
@@ -328,7 +335,7 @@ function populateCallSheetPlayList() {
   }
   const unloadedWristband = source === "wristband" && sourceList.length === 0;
 
-  const onSheet = (play) => refreshContext.locationsByKey.has(callSheetPlacementKey(play));
+  const onSheet = (play) => refreshContext.locationsByKey.has(_csPickerLocationKey(play));
   const notOnSheetCountEl = document.getElementById("csPickerNotOnSheetCount");
   if (notOnSheetCountEl) {
     const n = sourceList.filter((play) => !onSheet(play)).length;
@@ -448,7 +455,7 @@ function populateCallSheetPlayList() {
       }
       if (play.back) chips.push(`<span class="cs-picker-chip">${escapeHtml(play.back)}</span>`);
       if (play.tempo) chips.push(`<span class="cs-picker-chip">${escapeHtml(play.tempo)}</span>`);
-      const locations = refreshContext.locationsByKey.get(callSheetPlacementKey(play)) || [];
+      const locations = refreshContext.locationsByKey.get(_csPickerLocationKey(play)) || [];
       if (locations.length) {
         locations.forEach((location) => {
           chips.push(
