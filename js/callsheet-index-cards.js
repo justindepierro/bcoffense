@@ -54,7 +54,21 @@ function _csIndexBucketIdentity(bucket, play) {
     Boolean(entry.seasonMediaIsolated) === (play?.seasonMediaIsolated === true) &&
     _csSafeList(entry.identities).includes(identity),
   );
-  return matches.length === 1 ? matches[0].key : identity;
+  if (matches.length !== 1) return identity;
+  const alias = matches[0];
+  // An earlier shift is an undo fallback only. If the edited call is still
+  // here, a newly added base (or different shift) owns its own row.
+  if (alias.currentCall && identity !== alias.currentCall) {
+    const data = callSheet?.[bucket.categoryId];
+    const side = _csBucketHash(bucket);
+    const sides = side === "both" ? ["left", "right"] : [side];
+    if (sides.some((hash) => _csSafeList(data?.[hash]).some((row) =>
+      row && (row.seasonMediaIsolated === true) === (play.seasonMediaIsolated === true) &&
+      getStablePlaySourceId(row) === sourceId && _csIndexIdentity(row) === alias.currentCall))) {
+      return identity;
+    }
+  }
+  return alias.key;
 }
 function _csReconcileIndexCardRefresh(changes) {
   const identityChanges = changes.filter(({ oldPlay, newPlay }) => _csIndexIdentity(oldPlay) !== _csIndexIdentity(newPlay));
@@ -118,6 +132,23 @@ function _csReconcileIndexCardRefresh(changes) {
         if (family && Object.keys(family).length && !Object.prototype.hasOwnProperty.call(bucket.family, `play:${key}`)) {
           bucket.family[`play:${key}`] = { ...family };
           delete bucket.family[`play:${key}`]._stableKey;
+        }
+        if (callSheetShiftKey(first.play) !== callSheetShiftKey(first.next)) {
+          // Move the scoped key in place so its former value is free for
+          // another placement. Keep historical identities for undo/redo.
+          for (const field of ["playKeys", "excludedPlayKeys"]) {
+            if (Array.isArray(bucket[field])) {
+              bucket[field] = bucket[field].map((id) => id === key ? first.nextIdentity : id);
+            }
+          }
+          if (bucket.family?.[`play:${key}`] && key !== first.nextIdentity) {
+            bucket.family[`play:${first.nextIdentity}`] = bucket.family[`play:${key}`];
+            delete bucket.family[`play:${key}`];
+          }
+          alias.key = first.nextIdentity;
+          alias.currentCall = first.nextIdentity;
+        } else if (alias.currentCall) {
+          alias.currentCall = first.nextIdentity;
         }
         changed = true;
       });

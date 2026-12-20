@@ -763,7 +763,7 @@ const WB_CELL_TOKEN_LABELS = {
   "cadence-pre": "Cadence (start)",
   "personnel": "Personnel",
   "extra-personnel": "Extra Personnel",
-  "pre-shift": "Pre-Shift",
+  "pre-shift": "Manual pre-shift",
   "markers": "Markers ($ $)",
   "formation": "Formation",
   "form-tag-1": "Formation Tag 1",
@@ -966,10 +966,7 @@ function buildWristbandCellTokens(play, custom = {}, opts = {}) {
     "cadence-pre": cadencePreText,
     "personnel": personnelHtml,
     "extra-personnel": extraPersonnelHtml,
-    "pre-shift": [
-      ...preShiftValues.map((value) => `(${txt(value, "pre-shift")})`),
-      custom.playPreShift ? escapeHtml(preShiftPrefix(custom.playPreShift)) : "",
-    ].filter(Boolean).join(" "),
+    "pre-shift": preShiftValues.map((value) => `(${txt(value, "pre-shift")})`).join(" "),
     "markers": "", // markers render via cadence-pre / cadence-post by default; this slot is reserved when user overrides order
     "formation": txt(play?.formation, "formation"),
     "form-tag-1": formTag1Visible ? txt(play.formTag1, "form-tag-1") : "",
@@ -1405,7 +1402,10 @@ function renderWristbandCellCall(play, custom = {}, opts = {}) {
   // option, but only for this cell.
   if (custom?.noVowelsAll === true && !opts.noVowels) opts = { ...opts, noVowels: true };
   if (!opts.lineCallOnly && Array.isArray(custom.componentOrder) && custom.componentOrder.length > 0) {
-    return composeWristbandCellHtml(play, custom, opts);
+    // The movable pre-shift component belongs to the original manual tags.
+    // The editor's starting call must precede even a reordered formation.
+    const call = composeWristbandCellHtml(play, custom, opts);
+    return custom.playPreShift ? escapeHtml(preShiftPrefix(custom.playPreShift)) + " " + call : call;
   }
   play = getWristbandEffectiveCellPlay(play, custom);
   if (opts.lineCallOnly) {

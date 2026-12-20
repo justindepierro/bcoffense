@@ -554,7 +554,11 @@ function openCellPopup(cardIdx, cellIdx, event) {
   if (emptyOverlay) emptyOverlay.classList.remove("visible");
 
   const emptyPrompt = !event ? emptyOverlay?.querySelector('[data-action="openFirstEmptyWristbandCell"]') : null;
-  currentEditingCell = { cardIdx, cellIdx, emptyPrompt };
+  currentEditingCell = {
+    cardIdx, cellIdx, emptyPrompt, cardData, original: cardData[cellIdx],
+    originalShift: cellCustomizations[getWristbandCellCustomizationKey(cardIdx, cellIdx)]?.playPreShift,
+    user: getCurrentAuthUser(),
+  };
 
   const overlay = document.getElementById("cellPopupOverlay");
   lastCellPopupOpenedAt = Date.now();
@@ -974,32 +978,7 @@ async function applyWbComponentOrderToAll() {
       for (let cellIdx = 0; cellIdx < cellsPerCard; cellIdx += 1) {
         const key = getWristbandCellCustomizationKey(cardIdx, cellIdx);
         const existing = cellCustomizations[key] || {};
-        const next = {
-          bgColor: existing.bgColor || "",
-          textColor: existing.textColor || "",
-          markers: Array.isArray(existing.markers) ? [...existing.markers] : [],
-          markerPlacement: existing.markerPlacement || "",
-          extraPersonnel: existing.extraPersonnel || "",
-          personnelVariantId: existing.personnelVariantId || "",
-          personnelDisplayVariantIds: Array.isArray(existing.personnelDisplayVariantIds)
-            ? [...existing.personnelDisplayVariantIds]
-            : [],
-          playPreShift: existing.playPreShift || "",
-          preShift: existing.preShift || "",
-          formationTags: Array.isArray(existing.formationTags) ? [...existing.formationTags] : [],
-          backTags: Array.isArray(existing.backTags) ? [...existing.backTags] : [],
-          componentOrder: isClearing ? [] : [...order],
-          componentNoVowels: normalizeWbComponentNoVowels(existing.componentNoVowels),
-          wordRules: normalizeWbWordRules(existing.wordRules),
-          noVowelsAll: existing.noVowelsAll === true,
-          customWriteIn: existing.customWriteIn || "",
-          playerRuleSources: normalizePlayerRuleSources(
-            existing.playerRuleSources,
-          ),
-          playerAssignmentOverrides: normalizePlayerAssignmentOverrides(
-            existing.playerAssignmentOverrides,
-          ),
-        };
+        const next = { ...existing, componentOrder: isClearing ? [] : [...order] };
         setWristbandCellCustomization(key, next);
       }
     });
@@ -1018,6 +997,16 @@ function applyCellStyle() {
   if (cardIdx === null || cellIdx === null) return;
 
   const key = `${cardIdx}-${cellIdx}`;
+  const { cardData, original, originalShift, user } = currentEditingCell;
+  const savedShift = cellCustomizations[key]?.playPreShift;
+  if (user !== getCurrentAuthUser() || wristbandCards[cardIdx]?.data !== cardData ||
+      cardData[cellIdx] !== original || originalShift !== savedShift ||
+      !isAvailablePreShift(pendingPlaySelection, pendingPlayPreShift,
+        samePlayRef(original, pendingPlaySelection) ? savedShift : "")) {
+    closeCellPopup();
+    showToast("The cell or its pre-shift options changed. Reopen the cell to review it.", { type: "warning" });
+    return;
+  }
   // Apply is a save action. Commit any values still being typed so users do
   // not have to discover that the small + button (or Enter) was required.
   addWbPendingPreShift();

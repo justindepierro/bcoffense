@@ -3506,7 +3506,7 @@ function checkPlayerWristbandRuleOverrides() {
     !/"write-in"/.test(wristband) ||
     !/function renderWristbandCellWriteIn\(/.test(wristband) ||
     !/addWbPendingPreShift\(\);[\s\S]*?addWbPendingFormationTag\(\);[\s\S]*?addWbPendingBackTag\(\);/.test(popup) ||
-    !/customWriteIn:\s*existing\.customWriteIn/.test(popup) ||
+    !/applyWbComponentOrderToAll\(\)[\s\S]*?const next = \{ \.\.\.existing, componentOrder:[\s\S]*?setWristbandCellCustomization\(key, next\)/.test(popup) ||
     !/renderWristbandCellWriteIn\(custom, \{ forceStandalone: true, displayOptions: opts \}\)/.test(wristbandRender) ||
     !/renderWristbandCellWriteIn\(custom, \{ forceStandalone: true, displayOptions: opts \}\)/.test(playerRuntime) ||
     !/function normalizeWristbandCellCustomizations\(/.test(wristband) ||

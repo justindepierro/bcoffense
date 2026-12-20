@@ -162,7 +162,7 @@ assert.match(wristbandPopup, /renderWbPersonnelVariantControls/,
   "Wristband editing presents approved personnel choices only when the source play has them");
 assert.match(wristbandPopup, /getWristbandCanonicalPlaySource\(play\)/,
   "Wristband editing resolves approved personnel from the canonical Playbook source");
-assert.match(wristbandPopup, /personnelVariantId: existing\.personnelVariantId/,
+assert.match(wristbandPopup, /const next = \{ \.\.\.existing, componentOrder: isClearing \? \[\] : \[\.\.\.order\] \};/,
   "Wristband component-order actions preserve an existing personnel selection");
 assert.match(wristbandExport, /const variantKey = JSON\.stringify\(custom \|\| \{\}\)/,
   "Wristband print caching keys on cell customization, including approved personnel selections");

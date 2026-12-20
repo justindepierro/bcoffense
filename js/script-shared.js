@@ -1152,6 +1152,8 @@ function openScriptCallOverrideModal(index) {
   closeScriptCallOverrideModal();
 
   const overrides = getScriptCallTextOverrides(play);
+  const revision = scriptEditorRevision;
+  const practiceId = activeScriptSaveId;
   const shiftOptions = preShiftOptionsHtml(play, overrides.preShift);
   const lineupVisible = !Boolean(play.scriptHidePersonnel);
   const sourceCall = getScriptPlaySummaryText({
@@ -1218,6 +1220,14 @@ function openScriptCallOverrideModal(index) {
       suffixColor: normalizeScriptCallTextColor(next.suffixColor),
     };
     const current = getScriptCallTextOverrides(play);
+    if (!overlay.isConnected) return;
+    if (script[index] !== play || revision !== scriptEditorRevision || practiceId !== activeScriptSaveId ||
+        JSON.stringify(current) !== JSON.stringify(overrides) || lineupVisible !== !play.scriptHidePersonnel ||
+        !isAvailablePreShift(play, normalized.preShift, current.preShift)) {
+      closeScriptCallOverrideModal();
+      showToast("The practice or its pre-shift options changed. Reopen the rep to review it.", { type: "warning" });
+      return;
+    }
     const callChanged = JSON.stringify(normalized) !== JSON.stringify(current);
     const shouldHideLineup = !next.showLineup;
     const lineupChanged = Boolean(play.scriptHidePersonnel) !== shouldHideLineup;

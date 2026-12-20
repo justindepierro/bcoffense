@@ -2506,9 +2506,19 @@ function preShiftPrefix(value) {
   return name ? name.toUpperCase() + " →" : "";
 }
 
+function preShiftChoices(play) {
+  return playGroupNames(resolveWorkflowPlay(play)?.preShifts, "preShifts");
+}
+
+// An old choice remains valid on its original placement. Recheck a new
+// selection against the current Playbook at save time, even after a refresh.
+function isAvailablePreShift(play, value, saved) {
+  if (!value || value === saved) return true;
+  return preShiftChoices(play).some((name) => name.toLowerCase() === value.toLowerCase());
+}
+
 function preShiftOptionsHtml(play, selected = "") {
-  const source = resolveWorkflowPlay(play);
-  const choices = playGroupNames(source?.preShifts, "preShifts");
+  const choices = preShiftChoices(play);
   if (!choices.length && !selected) return "";
   const saved = String(selected || "").trim();
   const current = choices.find((name) => name.toLowerCase() === saved.toLowerCase());

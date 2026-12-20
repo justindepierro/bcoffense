@@ -58,7 +58,7 @@ function _csDraftedSource(opponent = _gpActiveOpponentKey()) {
 
 function _gpRenderHandoffReview(groups) {
   return `<ul class="gp-handoff-review">${groups.map(({ label, plays }) =>
-    `<li><strong>${escapeHtml(label)}</strong><ul>${plays.map((play) => `<li>${escapeHtml(play.play || play.oneWord || "Unnamed play")}</li>`).join("")}</ul></li>`).join("")}</ul>`;
+    `<li><strong>${escapeHtml(label)}</strong><ul>${plays.map((play) => `<li>${escapeHtml([play.cellPreShift && preShiftPrefix(play.cellPreShift), play.play || play.oneWord || "Unnamed play"].filter(Boolean).join(" "))}</li>`).join("")}</ul></li>`).join("")}</ul>`;
 }
 
 // Resolve the editor fields used for a new placement without editing either
@@ -95,7 +95,7 @@ function _gpPushPlayIntoCategory(play, categoryId, fallbackWristbandNumber = nul
   const externalPlay = _gpExternalPlayCopy(play);
   if (!callSheet[categoryId]) callSheet[categoryId] = { left: [], right: [] };
   const bucket = callSheet[categoryId];
-  const matches = (row) => row && !row._blank && !row._divider && gamePlanTransferCallsMatch(row, externalPlay);
+  const matches = (row) => row && !row._blank && !row._divider && callSheetTransferCallsMatch(row, externalPlay);
   if (bucket.left?.some(matches) || bucket.right?.some(matches)) return false;
   const wb = (
     typeof getWristbandNumberForPlay === "function"
@@ -146,6 +146,16 @@ function getCallSheetTransferCategories() {
   return CALLSHEET_CATEGORIES.filter((category) => !hidden.has(category.id));
 }
 
+// Keep board coverage tied to the base play. A numbered or scheduled call
+// also needs the same starting shift and personnel.
+function callSheetShiftKey(play) {
+  return String(play?.cellPreShift || "").trim().toUpperCase();
+}
+
+function callSheetTransferCallsMatch(a, b) {
+  return callSheetShiftKey(a) === callSheetShiftKey(b) && gamePlanTransferCallsMatch(a, b);
+}
+
 function planCallSheetPlayTransfer(entries, { fallbackCategoryId = "", numberSource, autoPopulate = false, method = "Playbook" } = {}) {
   const visibleCategories = getCallSheetTransferCategories();
   const visibleIds = new Set(visibleCategories.map((category) => category.id));
@@ -163,18 +173,15 @@ function planCallSheetPlayTransfer(entries, { fallbackCategoryId = "", numberSou
   const plays = [];
   // Index identified calls for full-Playbook previews. Only unlinked copies
   // need the legacy comparison against names and adjusted call fields.
-  const shiftKey = (play) => String(play.cellPreShift || "").trim().toUpperCase();
-  const sameCall = (a, b) => shiftKey(a) === shiftKey(b) &&
-    gamePlanTransferCallsMatch(a, b);
   const identified = new Map();
   const legacy = [];
   let activeBoard;
   const linkedWristband = callSheetSettings.loadedWristbandId || callSheetSettings.loadedWristbandName;
   eligible.forEach(({ play, sourceBoxId, sourceBoard, wristbandNumber, wristbandCategory, placementHash }, index) => {
     const id = getStablePlaySourceId(play);
-    const key = id && JSON.stringify([id, play.seasonMediaIsolated === true, _gpAssignmentVariantId(play), shiftKey(play)]);
+    const key = id && JSON.stringify([id, play.seasonMediaIsolated === true, _gpAssignmentVariantId(play), callSheetShiftKey(play)]);
     let item = identified.get(key) || (key ? legacy : plays).find((candidate) =>
-      sameCall(candidate.play, play));
+      callSheetTransferCallsMatch(candidate.play, play));
     if (!item) {
       const linkedNumber = getWristbandNumberForPlay(
         { ...play, wristbandNumber: wristbandNumber ?? play.wristbandNumber },
@@ -212,7 +219,7 @@ function planCallSheetPlayTransfer(entries, { fallbackCategoryId = "", numberSou
     const bucket = callSheet[category.id];
     const existing = [...(bucket?.left || []), ...(bucket?.right || [])]
       .filter((play) => play && !play._blank && !play._divider);
-    let additions = routed.filter((item) => !existing.some((play) => sameCall(item.play, play)));
+    let additions = routed.filter((item) => !existing.some((play) => callSheetTransferCallsMatch(item.play, play)));
     if (autoPopulate && typeof isVisionMode === "function" && isVisionMode() && typeof getPlayPicture === "function") {
       const limit = (typeof VISION_2026 !== "undefined" && VISION_2026.bucketTargets?.targetMax) || 10;
       const order = { wideZone: 0, pullers: 1, downhill: 2, antiFront: 3 };
@@ -240,7 +247,7 @@ function planCallSheetPlayTransfer(entries, { fallbackCategoryId = "", numberSou
       if (!visibleIds.has(categoryId)) return;
       [...(bucket?.left || []), ...(bucket?.right || [])].forEach((row) => {
         if (!row || row._blank || row._divider) return;
-        const item = plays.find(({ play }) => sameCall(play, row));
+        const item = plays.find(({ play }) => callSheetTransferCallsMatch(play, row));
         if (item?.wristbandNumber != null && row.wristbandNumber !== item.wristbandNumber) {
           numberUpdates.push({ row, categoryId, number: item.wristbandNumber });
         }
@@ -276,7 +283,7 @@ function getCallSheetPlayTransferReceipt(plan, { replace = false } = {}) {
 function renderCallSheetPlayTransferPreview(plan) {
   const playLabel = (entry) => {
     const play = getCallSheetEffectivePlay(entry);
-    return [play.personnel, play.formation, play.play || play.oneWord].filter(Boolean).join(" · ") || "Unnamed play";
+    return [play.personnel, play.cellPreShift && preShiftPrefix(play.cellPreShift), play.formation, play.play || play.oneWord].filter(Boolean).join(" · ") || "Unnamed play";
   };
   const breakdown = plan.categories.map(({ id, name, routed, additions }) => {
     const pending = new Set(additions);

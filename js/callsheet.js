@@ -1089,6 +1089,13 @@ function showPlayContextMenu(event, categoryId, hash, index, replacingMenu = nul
       return;
     }
     const value = event.target.value;
+    if (!isAvailablePreShift(play, value, play.cellPreShift)) {
+      showToast("The available pre-shifts changed. Choose from the refreshed list.", { type: "warning" });
+      reopenMenu();
+      return;
+    }
+    const next = { ...play, cellPreShift: value };
+    _csReconcileIndexCardRefresh([{ oldPlay: play, newPlay: next }]);
     if (value) play.cellPreShift = value;
     else delete play.cellPreShift;
     play.wristbandNumber = getWristbandNumberForPlay(play);
@@ -1108,6 +1115,7 @@ function showPlayContextMenu(event, categoryId, hash, index, replacingMenu = nul
       const selectedId = String(personnelVariantSelect.value || "base").trim() || "base";
       if (selectedId === "base") delete play.personnelVariantId;
       else play.personnelVariantId = selectedId;
+      if (getCallSheetLoadedWristbandSummary().linked) play.wristbandNumber = getWristbandNumberForPlay(play);
       renderCallSheet();
       if (saveCallSheet() && !hasUnsavedCallSheetWrites()) showToast(selectedId === "base" ? "Call Sheet cell restored to primary personnel" : "Call Sheet personnel updated");
       reopenMenu();
@@ -1564,7 +1572,12 @@ function callSheetVariantKey(play) {
   return source ? JSON.stringify([source, _gpAssignmentVariantId(play)]) : "";
 }
 
-function getCallSheetUsedPlayKeys() {
+function callSheetPlacementKey(play) {
+  const source = callSheetVariantKey(play);
+  return source ? JSON.stringify([source, callSheetShiftKey(play)]) : "";
+}
+
+function getCallSheetUsedPlayKeys(keyFor = workflowLocationKey) {
   const used = new Set();
   if (!callSheet || typeof callSheet !== "object") return used;
 
@@ -1573,7 +1586,7 @@ function getCallSheetUsedPlayKeys() {
     ["left", "right"].forEach((side) => {
       const list = Array.isArray(bucket[side]) ? bucket[side] : [];
       list.forEach((play) => {
-        const key = workflowLocationKey(play);
+        const key = keyFor(play);
         if (key) used.add(key);
       });
     });
@@ -1996,22 +2009,16 @@ function updateNotOnSheetPanel(tab) {
 
   // Wristband: wristband plays not on CS (#164)
   const wbMissing = [];
-  try {
-    if (typeof wristbandCards !== "undefined") {
-      const seen = new Set();
-      wristbandCards.forEach((card) => {
-        (card.data || []).forEach((p) => {
-          if (p && p.play) {
-            const k = workflowLocationKey(p) || p;
-            if (!seen.has(k)) {
-              seen.add(k);
-              if (!onSheet.has(k)) wbMissing.push(p);
-            }
-          }
-        });
-      });
+  if (typeof wristbandCards !== "undefined") {
+    const placed = getCallSheetUsedPlayKeys(callSheetPlacementKey);
+    const seen = new Set();
+    for (const play of buildCallSheetWristbandPlays(getLiveWristbandTransferRecord())) {
+      const key = callSheetPlacementKey(play);
+      if (key && (seen.has(key) || placed.has(key))) continue;
+      if (key) seen.add(key);
+      wbMissing.push(play);
     }
-  } catch (_) { /* benign: wristband module may not be loaded yet */ }
+  }
 
   // Stale: CS plays not in the playbook (#165)
   const stale = [];
@@ -2057,7 +2064,7 @@ function updateNotOnSheetPanel(tab) {
         const catName = cat ? getCategoryDisplayName(cat) : catId;
         html += `<div class="cs-nos-play cs-nos-stale">
           <span class="cs-nos-stale-cat">${escapeHtml(catName)}</span>
-          ${escapeHtml(p.formation || "")} ${escapeHtml(p.play || "")}
+          ${p.cellPreShift ? escapeHtml(preShiftPrefix(p.cellPreShift)) + " " : ""}${escapeHtml(p.formation || "")} ${escapeHtml(p.play || "")}
         </div>`;
       });
     }
@@ -2095,7 +2102,7 @@ function _renderCsNosPlays(missing, emptyMsg, heading) {
           ${marker
             ? `<span class="personnel-code cs-personnel-marker" title="${escapeHtml(p.personnel || "")}">${marker}</span>`
             : `<span class="personnel-code" style="background: ${bg}; color: ${tc};">${escapeHtml(code)}</span>`}
-          ${escapeHtml(p.formation || "")} ${escapeHtml(p.play || "")}
+          ${p.cellPreShift ? escapeHtml(preShiftPrefix(p.cellPreShift)) + " " : ""}${escapeHtml(p.formation || "")} ${escapeHtml(p.play || "")}
         </div>`;
       });
       html += `</div></details>`;
@@ -2119,7 +2126,7 @@ function updateCSSourceBar() {
   if (!bar) return;
 
   const gw = typeof getGameWeek === "function" ? getGameWeek() : null;
-  const onSheet = getCallSheetUsedPlayKeys();
+  const onSheet = getCallSheetUsedPlayKeys(callSheetPlacementKey);
   bar.classList.remove("hidden");
 
   // GP: count unique plays across all GP boxes for this opponent
@@ -2175,7 +2182,7 @@ function updateCSSourceBar() {
     if (typeof script !== "undefined") {
       const rows = script.filter((s) => !s.isSeparator);
       scriptTotal = rows.length;
-      scriptOnCS = rows.filter((p) => onSheet.has(workflowLocationKey(p))).length;
+      scriptOnCS = rows.filter((p) => onSheet.has(callSheetPlacementKey(_scriptCallSheetHandoffPlay(p)))).length;
     }
   } catch (_) { /* benign: script module may not be loaded */ }
 

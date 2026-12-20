@@ -17,7 +17,7 @@ function _csPickerBuildRefreshContext({ gamePlanOnly = false, jvOnly = false } =
     const data = callSheet?.[category.id];
     ["left", "right"].forEach((hash) => {
       (data?.[hash] || []).forEach((play) => {
-        const key = workflowLocationKey(play);
+        const key = callSheetPlacementKey(play);
         if (!key) return;
         const location = `${getCategoryDisplayName(category)} - ${hash === "left" ? "Left" : "Right"}`;
         const locations = locationsByKey.get(key) || [];
@@ -328,7 +328,7 @@ function populateCallSheetPlayList() {
   }
   const unloadedWristband = source === "wristband" && sourceList.length === 0;
 
-  const onSheet = (play) => refreshContext.locationsByKey.has(workflowLocationKey(play));
+  const onSheet = (play) => refreshContext.locationsByKey.has(callSheetPlacementKey(play));
   const notOnSheetCountEl = document.getElementById("csPickerNotOnSheetCount");
   if (notOnSheetCountEl) {
     const n = sourceList.filter((play) => !onSheet(play)).length;
@@ -448,7 +448,7 @@ function populateCallSheetPlayList() {
       }
       if (play.back) chips.push(`<span class="cs-picker-chip">${escapeHtml(play.back)}</span>`);
       if (play.tempo) chips.push(`<span class="cs-picker-chip">${escapeHtml(play.tempo)}</span>`);
-      const locations = refreshContext.locationsByKey.get(workflowLocationKey(play)) || [];
+      const locations = refreshContext.locationsByKey.get(callSheetPlacementKey(play)) || [];
       if (locations.length) {
         locations.forEach((location) => {
           chips.push(
@@ -531,7 +531,7 @@ function getCallSheetWristbandAutoCategory() {
 function collectCallSheetWristbandPassingPlays(wristbandPlays) {
   const passing = (Array.isArray(wristbandPlays) ? wristbandPlays : [])
     .filter((play) => isCallSheetPassingPlay(play) && isCallSheetPlayAllowed(play));
-  return passing.filter((play, index) => passing.findIndex((other) => gamePlanTransferCallsMatch(play, other)) === index);
+  return passing.filter((play, index) => passing.findIndex((other) => callSheetTransferCallsMatch(play, other)) === index);
 }
 
 function updateCallSheetWristbandLoadPreview() {

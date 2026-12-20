@@ -117,3 +117,181 @@ test("Pre-Shift options belong to the play and choices belong to individual call
     callSheet["2nd-medium"].left[0].cellPreShift, getScriptPlaySummaryText(plays[0]),
   ])).toEqual(["Rex Odell Glitch", "Hag", "Zip", "Rex Odell Glitch"]);
 });
+
+async function openShiftFixture(page) {
+  test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Requires isolated local storage.");
+  await login(page, { role: "admin", username: "admin" });
+  await dismissFirstUse(page);
+  await goToTab(page, "playbook");
+  await page.evaluate(() => {
+    plays = [
+      { id: "rex", type: "Pass", formation: "Rex", play: "Glitch", preShifts: "Hag,Zip", shift: "Flex", motion: "Jet" },
+      { id: "other", type: "Pass", formation: "Rex", play: "Power", preShifts: "Fly" },
+    ];
+    invalidateFilterCache();
+    ensureCallSheetReady();
+    initWristband();
+  });
+}
+
+test("Linked passes, picker locations and Script counts distinguish base, Hag and Zip", async ({ page }) => {
+  await openShiftFixture(page);
+  const result = await page.evaluate(() => {
+    const calls = ["", "Hag", "Zip", " hag "].map((cellPreShift, i) =>
+      copyPlayForCallSheet(plays[0], { cellPreShift, wristbandNumber: i + 1 }));
+    callSheet["2nd-medium"] = { left: calls.slice(0, 2), right: [] };
+    script = calls.slice(0, 3).map(({ cellPreShift }) => ({ ...plays[0], scriptPreShift: cellPreShift }));
+    updateCSSourceBar();
+    wristbandCards[0].data[0] = plays[0];
+    setWristbandCellCustomization("0-0", { playPreShift: "Zip" });
+    updateNotOnSheetPanel("wristband");
+    return {
+      missing: document.querySelector("#csNotOnSheetPanel").textContent,
+      numbers: collectCallSheetWristbandPassingPlays(calls).map((p) => p.wristbandNumber),
+      places: _csPickerBuildRefreshContext().locationsByKey.size,
+      summary: document.querySelector("#csSourceBar").textContent,
+    };
+  });
+  expect(result.numbers).toEqual([1, 2, 3]);
+  expect(result.missing).toContain("ZIP → Rex Glitch");
+  expect(result.places).toBe(2);
+  expect(result.summary).toContain("2 placed · 1 ready");
+});
+
+test("Changing Pre-Shift in a scoped index card preserves its row, order and number", async ({ page }) => {
+  await openShiftFixture(page);
+  await page.evaluate(() => {
+    const calls = plays.map((p) => copyPlayForCallSheet(p));
+    callSheet["2nd-medium"] = { left: calls, right: [] };
+    resetCallSheetHistoryBaseline();
+    callSheetSettings.indexCards = [{ id: "test", front: [
+      { id: "passes", categoryId: "2nd-medium", hash: "left", playKeys: [_csIndexIdentity(calls[0])] },
+    ], back: [] }];
+    callSheetSettings.loadedWristbandPlays = ["", "Hag"].map((cellPreShift, i) =>
+      ({ ...plays[0], cellPreShift, wristbandNumber: 11 + i }));
+    renderCallSheet();
+    showPlayContextMenu(new MouseEvent("contextmenu"), "2nd-medium", "left", 0);
+  });
+  const selection = page.locator("#csPreShift");
+  await expect(selection.locator("option")).toHaveCount(3);
+  const read = () => page.evaluate(() => _csBucketRows(callSheetSettings.indexCards[0].front[0])
+    .map(({ play }) => [play.cellPreShift || "", play.wristbandNumber]));
+  await selection.selectOption("Hag");
+  expect(await read()).toEqual([["Hag", 12]]);
+  await selection.selectOption("Zip");
+  expect(await read()).toEqual([["Zip", null]]);
+  await selection.selectOption("");
+  expect(await read()).toEqual([["", 11]]);
+  await page.evaluate(() => undoCallSheet());
+  expect(await read()).toEqual([["Zip", null]]);
+  await page.evaluate(() => redoCallSheet());
+  expect(await read()).toEqual([["", 11]]);
+  await page.evaluate(() => showPlayContextMenu(new MouseEvent("contextmenu"), "2nd-medium", "left", 0));
+  await selection.selectOption("Hag");
+  await page.evaluate(() => {
+    const base = copyPlayForCallSheet(plays[0], { wristbandNumber: 11 });
+    callSheet["2nd-medium"].left.push(base);
+    _csIndexSide = "front";
+    onCallSheetIndexCardDroppedPlay(base, "passes");
+  });
+  expect(await read()).toEqual([["Hag", 12], ["", 11]]);
+  await page.evaluate(() => {
+    saveCallSheet();
+    saveCallSheetSettings();
+    callSheet = storageManager.get(STORAGE_KEYS.CALL_SHEET);
+    callSheetSettings = storageManager.get(STORAGE_KEYS.CALL_SHEET_SETTINGS);
+  });
+  expect(await read()).toEqual([["Hag", 12], ["", 11]]);
+});
+
+test("Custom Wristband order keeps the editor prefix ahead of the call and legacy tags in place", async ({ page }) => {
+  await openShiftFixture(page);
+  const text = await page.evaluate(() => {
+    const cell = document.createElement("div");
+    cell.innerHTML = renderWristbandCellCall(plays[0], {
+      componentOrder: ["formation", "play", "pre-shift"], playPreShift: "Hag", preShift: "Old",
+    });
+    return cell.textContent;
+  });
+  expect(text).toContain("HAG → Rex Glitch (Old)");
+});
+
+test("Open editors reject withdrawn options and stale cells without overwriting new work", async ({ page }) => {
+  await openShiftFixture(page);
+  await page.evaluate(() => {
+    script = [{ ...plays[0] }];
+    openScriptCallOverrideModal(0);
+  });
+  await page.locator('select[name="preShift"]').selectOption("Hag");
+  await page.evaluate(() => { plays[0].preShifts = "Zip"; });
+  await page.locator("[data-script-call-save]").click();
+  expect(await page.evaluate(() => script[0].scriptPreShift)).toBeUndefined();
+
+  await page.evaluate(() => {
+    wristbandCards[0].data[0] = plays[0];
+    openCellPopup(0, 0);
+  });
+  await page.locator("#cellPreShift").selectOption("Zip");
+  await page.evaluate(() => { wristbandCards[0].data[0] = plays[1]; });
+  await page.locator("#cellPopupApplyBtn").click();
+  expect(await page.evaluate(() => [
+    wristbandCards[0].data[0].id, cellCustomizations["0-0"]?.playPreShift || "",
+  ])).toEqual(["other", ""]);
+
+  await page.evaluate(() => {
+    callSheet["2nd-medium"] = { left: [copyPlayForCallSheet(plays[0])], right: [] };
+    showPlayContextMenu(new MouseEvent("contextmenu"), "2nd-medium", "left", 0);
+    plays[0].preShifts = "";
+  });
+  await page.locator("#csPreShift").selectOption("Zip");
+  expect(await page.evaluate(() => callSheet["2nd-medium"].left[0].cellPreShift)).toBeUndefined();
+});
+
+test("A saved shift can be retained or cleared but never follows a replacement play", async ({ page }) => {
+  await openShiftFixture(page);
+  await page.evaluate(() => {
+    plays[0].preShifts = "";
+    wristbandCards[0].data[0] = plays[0];
+    setWristbandCellCustomization("0-0", { playPreShift: "Hag", preShift: "Old" });
+    openCellPopup(0, 0);
+  });
+  const choice = page.locator("#cellPreShift");
+  await expect(choice.locator("option:checked")).toHaveText("HAG → (saved)");
+  await page.locator("#cellPopupApplyBtn").click();
+  expect(await page.evaluate(() => cellCustomizations["0-0"].playPreShift)).toBe("Hag");
+  await page.evaluate(() => { openCellPopup(0, 0); selectPlayForCell(1); });
+  await expect(choice).toHaveValue("");
+  await expect(choice.locator("option")).toHaveCount(2);
+  await choice.selectOption("Fly");
+  await page.locator("#cellPopupApplyBtn").click();
+  expect(await page.evaluate(() => cellCustomizations["0-0"].playPreShift)).toBe("Fly");
+  await page.evaluate(() => openCellPopup(0, 0));
+  await choice.selectOption("");
+  await page.locator("#cellPopupApplyBtn").click();
+  expect(await page.evaluate(() => [
+    cellCustomizations["0-0"].playPreShift || "", cellCustomizations["0-0"].preShift,
+  ])).toEqual(["", "Old"]);
+});
+
+test("Building an index card shows every distinct starting shift once in the preview and printed rows", async ({ page }) => {
+  await openShiftFixture(page);
+  const result = await page.evaluate(() => {
+    const calls = ["", "Hag", "Zip", "Hag"].map((scriptPreShift) =>
+      _scriptCallSheetHandoffPlay({ ...plays[0], preferredDown: "1st", scriptPreShift }));
+    const plan = _csSmartIndexPlan(calls);
+    const preview = _csIndexPlanPreview(plan);
+    const card = createSmartCallSheetIndexCard(calls);
+    const rows = [...card.front, ...card.back].flatMap(_csBucketRows);
+    return {
+      preview,
+      shifts: rows.map(({ play }) => play.cellPreShift || ""),
+      printed: rows.map(({ play }) => renderPrintPlay(play)),
+    };
+  });
+  expect(result.preview).toContain("HAG →");
+  expect(result.preview).toContain("ZIP →");
+  expect(result.shifts).toEqual(["", "Hag", "Zip"]);
+  expect(result.printed[0]).not.toContain("→");
+  expect(result.printed[1]).toContain("HAG →");
+  expect(result.printed[2]).toContain("ZIP →");
+});

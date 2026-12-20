@@ -58,7 +58,7 @@ function getWristbandNumberForPlay(play, wristbandPlays) {
   const variantId = String(play?.personnelVariantId || "base");
   const candidates = wristbandPlays.filter((item) =>
     item && String(item.personnelVariantId || "base") === variantId &&
-    preShiftPrefix(item.cellPreShift) === preShiftPrefix(play?.cellPreShift) &&
+    callSheetShiftKey(item) === callSheetShiftKey(play) &&
     (item.seasonMediaIsolated === true) === (play?.seasonMediaIsolated === true));
   // Keep the explicitly selected cell when a play appears on multiple cards.
   const selectedCell = play?.wristbandNumber == null
