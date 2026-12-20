@@ -7574,7 +7574,8 @@ body.is-mobile-screen #script .script-library-row {
   font-weight: 600;
   white-space: nowrap;
   margin-left: var(--space-xs);
-  cursor: default;
+  border: 0;
+  cursor: pointer;
 }
 .script-gp-sync-badge.hidden {
   display: none;

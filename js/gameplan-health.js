@@ -96,48 +96,70 @@ function _gpRenderHealthGauge(board, draftedPlays) {
 // Compare only real board assignments. Holding, week tags, recommendations
 // and preferred situations are not drafted calls. Count a Script row once
 // even when its call appears in more than one bucket.
-function _gpTeachingReview(board, review = { record: readTeachingRecord() }) {
-  if (!canAccessTab("gameplan")) return "";
+function _gpPracticeKey(source, variant, personnel) {
+  return JSON.stringify([workflowLocationKey(source), variant, getPersonnelVariantComparisonKey(personnel)]);
+}
+
+function _gpScriptPracticeKey(row) {
+  const source = resolveWorkflowPlay(row);
+  if (!source) return "";
+  const variant = row.scriptPersonnelVariantId || row.personnelVariantId || "base";
+  const personnel = variant === "base"
+    ? normalizeScriptPersonnelOverride(row.scriptPersonnelOverride) || source.personnel
+    : getPlayPersonnelVariant(source, variant)?.personnel;
+  if (variant !== "base" && !personnel) return "";
+  return _gpPracticeKey(source, variant, personnel);
+}
+
+function _gpPlannedReps() {
+  const counts = new Map();
+  for (const row of script) {
+    const key = _gpScriptPracticeKey(row);
+    if (key) counts.set(key, (counts.get(key) || 0) + getScriptRepCount(row));
+  }
+  return counts;
+}
+
+function _gpPracticeCoverage(board, { boxId, includeHolding = false, jv = false, sorted = false } = {}) {
+  let repeated = 0;
   const groups = new Map();
   const unmatched = [];
-  const keyFor = (source, variant, personnel) =>
-    JSON.stringify([workflowLocationKey(source), variant, getPersonnelVariantComparisonKey(personnel)]);
-  for (const box of _gpGetBoardBoxes(board, { includeHolding: false, includeHidden: true })) {
+  const canPlan = canAccessTab("script") && Array.isArray(script);
+  const planned = canPlan ? _gpPlannedReps() : new Map();
+  for (const box of _gpGetBoardBoxes(board, { includeHolding, includeHidden: true })) {
+    if (boxId && box.id !== boxId) continue;
     const label = box.label + (board.hiddenBoxes?.includes(box.id) ? " (hidden)" : "");
-    for (const copy of board.assignments[box.id] || []) {
-      if (!copy || copy._blank || copy._divider) continue;
+    const copies = sorted ? _gpBoxTransferPlays(board, box.id) : board.assignments[box.id] || [];
+    for (const copy of copies) {
+      if (!copy || copy._blank || copy._divider || (jv && !_gpHasFlag(copy, "jv"))) continue;
       const source = resolveWorkflowPlay(copy);
       const variant = _gpAssignmentVariantId(copy);
       if (!source || (variant !== "base" && !getPlayPersonnelVariant(source, variant))) {
         unmatched.push({ play: copy, boxes: new Set([label]) });
         continue;
       }
-      const play = _gpBoxDisplayPlay({ ...source, personnelVariantId: variant,
-        gamePlanPersonnelOverride: copy.gamePlanPersonnelOverride }, source);
-      const key = keyFor(source, variant, play.personnel);
-      if (!groups.has(key)) groups.set(key, { play, source, boxes: new Set(), planned: 0 });
-      groups.get(key).boxes.add(label);
+      // Free-text board labels stay local. Compare approved personnel versions
+      // against what a transfer would actually put into the Script.
+      const transfer = _gpExternalPlayCopy({ ...source, personnelVariantId: variant, _gpFlags: copy._gpFlags });
+      const play = _gpBoxDisplayPlay(transfer, source);
+      const key = _gpPracticeKey(source, variant, play.personnel);
+      if (groups.has(key)) repeated++;
+      else groups.set(key, { play, source, transfer, boxes: new Set(), origins: [], variant, planned: planned.get(key) || 0 });
+      const group = groups.get(key);
+      group.boxes.add(label);
+      if (!group.origins.includes(box)) group.origins.push(box);
     }
   }
+  return { groups, unmatched, canPlan, repeated };
+}
+
+function _gpTeachingReview(board, review = { record: readTeachingRecord() }) {
+  if (!canAccessTab("gameplan")) return "";
+  const { groups, unmatched, canPlan } = _gpPracticeCoverage(board);
   if (!groups.size && !unmatched.length) {
     return '<p class="gp-health-explainer">Draft a call outside Holding to review teaching and practice reps.</p>';
   }
-
-  const canPlan = canAccessTab("script") && Array.isArray(script);
-  const hasPractice = canPlan && script.some((row) => row && !row.isSeparator && !row._blank);
-  if (hasPractice) {
-    for (const row of script) {
-      const source = resolveWorkflowPlay(row);
-      if (!source) continue;
-      const variant = row.scriptPersonnelVariantId || row.personnelVariantId || "base";
-      const personnel = variant === "base"
-        ? normalizeScriptPersonnelOverride(row.scriptPersonnelOverride) || source.personnel
-        : getPlayPersonnelVariant(source, variant)?.personnel;
-      const group = groups.get(keyFor(source, variant, personnel));
-      if (group) group.planned += getScriptRepCount(row);
-    }
-  }
-
+  const hasPractice = canPlan && script.some((row) => row && !row.isSeparator && !row._blank && !row._divider);
   const notes = [];
   const checklist = review.record?.checklist;
   if (!checklist) notes.push("Installation checklist unavailable or not started.");
@@ -169,6 +191,7 @@ function _gpTeachingReview(board, review = { record: readTeachingRecord() }) {
   for (const group of groups.values()) {
     const { play, source, planned } = group;
     const rating = reviewTeachingCall(review, play);
+    group.rating = rating;
     const missing = rating?.details.filter((item) => !item.installed) || [];
     const reps = [];
     if (hasPractice) reps.push(`${planned} planned rep${planned === 1 ? "" : "s"}`);
@@ -190,11 +213,64 @@ function _gpTeachingReview(board, review = { record: readTeachingRecord() }) {
   return `<section>
     <h4>Needs teaching${gaps.length || covered.length ? ` · ${gaps.length} of ${gaps.length + covered.length} checked` : ""}</h4>
     <p>Each drafted call counts once per personnel version. Holding is excluded. ${escapeHtml(notes.join(" "))}</p>
+    ${canPlan && groups.size ? _gpPracticePanel(groups) : ""}
     ${section("Missing components", gaps)}
     ${section("Checklist complete", covered)}
     ${section("Unchecked", unknown)}
     ${section("Unmatched copies", unmatched.map((row) => renderRow(row, "No unique current Playbook match")))}
   </section>`;
+}
+
+function _gpPracticePanel(groups) {
+  const lines = [...groups.values()].map(({ play, boxes, planned, rating }) => {
+    let status = "Teaching unknown";
+    if (rating?.maxStars) {
+      if (rating.stars === rating.maxStars) status = planned ? "Installed" : "Installed · unscheduled";
+      else if (planned) status = "Scheduled · needs teaching";
+      else status = rating.stars ? "Partly taught · unscheduled" : "Untouched";
+    }
+    return `<div class="gp-practice-row" data-teaching="${status}" data-planned="${planned}">
+      <strong>${escapeHtml(play.personnel || "")} ${getFullCall(play) || "Unnamed call"}</strong>
+      <small>${escapeHtml([...boxes].join(" · "))}</small>
+      <span>${status} · <b></b></span></div>`;
+  });
+  const scheduled = [...groups.values()].filter((group) => group.planned).length;
+  return `<details class="gp-practice"><summary tabindex="0">Practice coverage (${scheduled}/${groups.size} scheduled)</summary>
+    <p>Compare planned reps in the open Script. Untouched means no components marked taught and no planned reps.</p>
+    <div class="gp-practice-controls">
+      <label>Rep target for this review <input type="number" min="1" step="1" value="3" data-oninput="updatePracticeCoverage" data-pass="event"></label>
+      <label>Show <select data-onchange="updatePracticeCoverage" data-pass="event">
+        <option value="all">All calls</option><option value="zero">Unscheduled</option>
+        <option value="under">Under target</option><option value="over">Over target</option>
+        <option value="met">At target</option>
+        <option>Installed · unscheduled</option><option>Scheduled · needs teaching</option>
+        <option>Partly taught · unscheduled</option><option>Untouched</option><option>Teaching unknown</option>
+      </select></label>
+    </div><p role="note" aria-live="polite"></p>${lines.join("")}
+    <p>Use To Period on a bucket to schedule selected calls.</p></details>`;
+}
+
+function updatePracticeCoverage(event) {
+  const panel = event.target.closest(".gp-practice");
+  if (!panel) return;
+  const target = panel.querySelector("input").valueAsNumber;
+  const valid = Number.isInteger(target) && target > 0;
+  const filter = panel.querySelector("select").value;
+  let visible = 0;
+  for (const row of panel.querySelectorAll("[data-planned]")) {
+    const count = Number(row.dataset.planned);
+    const level = count < target ? "under" : count > target ? "over" : "met";
+    const label = level === "met" ? "at target" : level + " target";
+    row.querySelector("b").textContent = count + " planned" + (valid ? " · " + label : "");
+    if (filter === "all") row.hidden = false;
+    else if (filter === "zero") row.hidden = count > 0;
+    else if (["under", "over", "met"].includes(filter)) row.hidden = valid && filter !== level;
+    else row.hidden = row.dataset.teaching !== filter;
+    if (!row.hidden) visible++;
+  }
+  panel.querySelector('[role="note"]').textContent = valid
+    ? visible + (visible === 1 ? " call shown" : " calls shown")
+    : "Enter a whole number of reps above zero.";
 }
 
 function openGamePlanHealthDetail() {

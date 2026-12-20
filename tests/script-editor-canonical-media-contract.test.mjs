@@ -65,8 +65,13 @@ assert.match(
 );
 assert.match(
   gamePlanIntegrations,
-  /pushGamePlanToScript\(\)[\s\S]*?mediaId: typeof getPlayMediaId[\s\S]*?createScriptFromGamePlan\(\)[\s\S]*?mediaId: typeof getPlayMediaId/,
-  "game-plan-to-script fallbacks preserve the canonical media ID",
+  /pushGamePlanToScript\(\) \{\s*return reviewGamePlanPeriod\(\)[\s\S]*?createScriptFromGamePlan\(\)[\s\S]*?createScriptPlayFromGamePlan\(play,/,
+  "both Game Plan transfers delegate to the Script copy path",
+);
+assert.match(
+  scriptAdd,
+  /function createScriptPlayFromGamePlan[\s\S]*?createScriptPlayFromPlaybook\(play,[\s\S]*?function reviewGamePlanPeriod[\s\S]*?createScriptPlayFromGamePlan\(play,/,
+  "selected calls use the shared canonical media copy path",
 );
 assert.match(
   clips,

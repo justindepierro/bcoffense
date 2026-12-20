@@ -509,100 +509,8 @@ async function sendScriptToIndexCallSheet() {
 }
 
 // ─── #138/#139: Reconcile Script with Game Plan ───────────────────────────────
-async function reconcileScriptWithGamePlan() {
-  if (typeof _gpEnsureBoard !== "function" || typeof _gpPlaySignature !== "function") {
-    showToast("Game Plan is not ready yet", { type: "warning" });
-    return;
-  }
-
-  const board = _gpEnsureBoard();
-  const allBoxes = [...GP_DEFAULT_BOXES, ...(board.customBoxes || [])];
-  const gpPlays = [];
-  allBoxes.forEach((b) => (board.assignments[b.id] || []).forEach((p) => gpPlays.push(p)));
-
-  if (!gpPlays.length) {
-    showToast("Game Plan has no drafted plays", { type: "warning" });
-    return;
-  }
-
-  const sig = (p) => _gpPlaySignature(p);
-  const gpSigs = new Set(gpPlays.map(sig));
-  const scriptSigs = new Set(script.filter((s) => !s.isSeparator).map(sig));
-
-  const newPlays = gpPlays.filter((p) => !scriptSigs.has(sig(p)));
-  // Only flag script plays that came from GP (have _gpSource) but are no longer in GP
-  const staleIndices = script.reduce((acc, s, i) => {
-    if (!s.isSeparator && s._gpSource && !gpSigs.has(sig(s))) acc.push(i);
-    return acc;
-  }, []);
-
-  if (!newPlays.length && !staleIndices.length) {
-    showToast("Script is already in sync with the Game Plan ✓", { type: "success" });
-    return;
-  }
-
-  const parts = [
-    newPlays.length ? `<strong>${newPlays.length}</strong> new GP play${newPlays.length !== 1 ? "s" : ""} to add` : "",
-    staleIndices.length ? `<strong>${staleIndices.length}</strong> GP-sourced play${staleIndices.length !== 1 ? "s" : ""} no longer in Game Plan` : "",
-  ].filter(Boolean).join(" · ");
-
-  const ok = await showConfirm(
-    `<p>${parts}</p><p style="margin-top:var(--space-sm);font-size:var(--font-size-sm);color:var(--color-text-muted);">New plays will be appended to the last period. Stale plays will be removed.</p>`,
-    { title: "Reconcile Script with Game Plan", icon: "🔄", confirmText: "Reconcile" }
-  );
-  if (!ok) return;
-
-  // Save undo snapshot
-  if (typeof historyManager !== "undefined") historyManager.saveState("script", safeDeepClone(script));
-
-  // Remove stale GP-sourced plays (in reverse index order to not shift)
-  staleIndices.slice().reverse().forEach((i) => script.splice(i, 1));
-
-  // Append new plays to last non-separator period (or create one)
-  if (newPlays.length) {
-    // Find last period separator or end of script
-    let insertIdx = script.length;
-    for (let i = script.length - 1; i >= 0; i--) {
-      if (!script[i].isSeparator) { insertIdx = i + 1; break; }
-    }
-    newPlays.forEach((p) => {
-      script.splice(
-        insertIdx,
-        0,
-        typeof createScriptPlayFromGamePlan === "function"
-          ? createScriptPlayFromGamePlan(p, {
-            board,
-            boxes: allBoxes.filter((box) => (board.assignments[box.id] || []).some((candidate) => sig(candidate) === sig(p))),
-          })
-          : (typeof copyPlayWithSourceIdentity === "function"
-            ? copyPlayWithSourceIdentity(p, { _gpSource: true, id: Date.now() + Math.random() })
-            : { ...p, _gpSource: true }),
-      );
-      insertIdx++;
-    });
-  }
-
-  markScriptDirty();
-  if (typeof renderScript === "function") renderScript();
-  updateScriptReconcileStatus();
-
-  const summary = [
-    newPlays.length ? `+${newPlays.length} added` : "",
-    staleIndices.length ? `-${staleIndices.length} removed` : "",
-  ].filter(Boolean).join(", ");
-
-  showUndoToast(`Script reconciled: ${summary}`, () => {
-    if (typeof historyManager !== "undefined") {
-      const prev = historyManager.undo("script", safeDeepClone(script));
-      if (prev) {
-        script.splice(0, script.length, ...prev.script);
-        markScriptDirty();
-        if (typeof renderScript === "function") renderScript();
-        updateScriptReconcileStatus();
-        showToast("Reconcile undone", { type: "info" });
-      }
-    }
-  }, 8000);
+function reconcileScriptWithGamePlan() {
+  return reviewGamePlanPeriod();
 }
 
 // ─── #136: Scout-driven period suggestions ────────────────────────────────────
@@ -722,35 +630,20 @@ function updateScriptReconcileStatus() {
   const badge = document.getElementById("scriptGpSyncBadge");
   if (!badge) return;
 
-  if (typeof _gpEnsureBoard !== "function" || typeof _gpPlaySignature !== "function") {
-    badge.textContent = "";
-    badge.className = "script-gp-sync-badge hidden";
-    return;
-  }
-
+  badge.textContent = "";
+  badge.className = "script-gp-sync-badge hidden";
+  if (!canAccessTab("gameplan") || !canAccessTab("script") || !canEditUser()) return;
   try {
-    const board = _gpEnsureBoard();
-    const allBoxes = [...GP_DEFAULT_BOXES, ...(board.customBoxes || [])];
-    const gpPlays = [];
-    allBoxes.forEach((b) => (board.assignments[b.id] || []).forEach((p) => gpPlays.push(p)));
-
-    if (!gpPlays.length) {
-      badge.textContent = "";
-      badge.className = "script-gp-sync-badge hidden";
-      return;
-    }
-
-    const sig = (p) => _gpPlaySignature(p);
-    const scriptSigs = new Set(script.filter((s) => !s.isSeparator).map(sig));
-    const unscripted = gpPlays.filter((p) => !scriptSigs.has(sig(p))).length;
-
-    if (!unscripted) {
-      badge.textContent = "✓ All GP plays scripted";
-      badge.className = "script-gp-sync-badge ok";
-    } else {
-      badge.textContent = `${unscripted} GP play${unscripted !== 1 ? "s" : ""} not yet scripted`;
-      badge.className = "script-gp-sync-badge warn";
-    }
+    const board = _gpLoadBoards()[_gpActiveOpponentKey()];
+    if (!board) return;
+    const { groups, unmatched } = _gpPracticeCoverage(board);
+    if (!groups.size && !unmatched.length) return;
+    const missing = [...groups.values()].filter((group) => !group.planned).length;
+    const gaps = [];
+    if (missing) gaps.push(missing + " unscheduled");
+    if (unmatched.length) gaps.push(unmatched.length + " unmatched");
+    badge.textContent = gaps.length ? "GP · " + gaps.join(" · ") : "✓ All GP plays scripted";
+    badge.className = "script-gp-sync-badge " + (gaps.length ? "warn" : "ok");
   } catch {
     badge.textContent = "";
     badge.className = "script-gp-sync-badge hidden";

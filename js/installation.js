@@ -833,6 +833,7 @@ function mountTeachingReview(mode, message = "") {
   const root = Array.from(document.querySelectorAll(".teaching-review-" + mode)).at(-1);
   if (!root || !canAccessTab(mode)) return;
   const { html, signature, items, record } = buildTeachingReview(mode);
+  const practice = root.querySelector(".gp-practice");
   const expanded = new Set(Array.from(root.querySelectorAll("details[open]"),
     (el) => el.querySelector("summary").textContent.split(" (")[0]));
   const choices = items.map((item, index) => {
@@ -853,6 +854,13 @@ function mountTeachingReview(mode, message = "") {
     </details>` : ""}
   </div>`.replace(/\n\s+/g, " "));
   root.teachingSignature = signature;
+  const panel = root.querySelector(".gp-practice");
+  if (panel) {
+    for (const field of ["input", "select"]) {
+      if (practice) panel.querySelector(field).value = practice.querySelector(field).value;
+    }
+    updatePracticeCoverage({ target: panel });
+  }
   for (const el of root.querySelectorAll("details")) {
     if (expanded.has(el.querySelector("summary").textContent.split(" (")[0])) el.open = true;
   }

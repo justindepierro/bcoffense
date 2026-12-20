@@ -99,14 +99,6 @@ function getScriptGamePlanSourceDisplay(play) {
   };
 }
 
-function getGamePlanSourceContextForPlay(play, board, options = {}) {
-  const boxes = Array.isArray(options.boxes)
-    ? options.boxes
-    : (options.box ? [options.box] : _gpGetBoardBoxes(board, { includeHidden: true })
-      .filter((box) => board?.assignments?.[box.id]?.some((candidate) => matchesWorkflowPlay(candidate, play))));
-  return getGamePlanScriptSourceContext(play, { ...options, board, boxes });
-}
-
 function renderScriptSoon(afterPaint) {
   if (typeof requestRenderScript === "function") {
     requestRenderScript();
@@ -520,119 +512,101 @@ async function addSelectedToScript() {
   );
 }
 
-/* ----- Load Game Plan plays into Script ---------------------------------
-   Two entry points: load every play assigned to the current board, or
-   load only the JV-marked plays. Both prompt for a target period.
-   ----------------------------------------------------------------------- */
-async function _addGamePlanPlaysToScriptFlow(label, sourcePlays, sourceContext = null) {
-  if (!Array.isArray(sourcePlays) || sourcePlays.length === 0) {
-    showToast(`No ${label} plays found in the current game plan.`, {
-      type: "warning", duration: 3000,
-    });
-    return;
+// One review for bucket transfers, Script Load and add-only reconciliation.
+// The full-board and JV library commands intentionally include Holding.
+function _gpScriptCandidates(board, options) {
+  const { groups, repeated, unmatched } = _gpPracticeCoverage(board, { ...options, sorted: true });
+  const calls = [...groups.values()].map(({ transfer, play, origins, planned }) =>
+    ({ play: transfer, display: play, boxes: origins, planned }));
+  return { calls, repeated, unmatched: unmatched.length };
+}
+
+function _gpCanTransferScript() {
+  return canAccessTab("gameplan") && canAccessTab("script") && canEditUser() &&
+    !_storageArtifactHeldForReview("script", true);
+}
+
+function _gpScriptReviewState(board, options) {
+  return JSON.stringify([_pbPlaybookWriteSession(), blockedArtifactReviewAuthGeneration,
+    _gpActiveOpponentKey(), board, _gpScriptCandidates(board, options), scriptEditorRevision,
+    activeScriptSaveId, activeScriptSaveTitle, document.getElementById("scriptName")?.value,
+    document.getElementById("scriptDate")?.value, script]);
+}
+
+function _gpScriptReviewCurrent(state, options) {
+  if (!_gpCanTransferScript()) return false;
+  const board = _gpLoadBoards()[_gpActiveOpponentKey()];
+  if (board && state === _gpScriptReviewState(board, options)) return true;
+  showToast("The Game Plan, Playbook or Script changed. Review the transfer again.", { type: "warning" });
+  return false;
+}
+
+function selectPracticeCalls(mode) {
+  const root = getActiveLayerState()?.element.querySelector(".gp-period-options");
+  if (!root) return;
+  for (const input of root.querySelectorAll("input")) {
+    input.checked = mode === "new" && input.defaultChecked;
   }
-  const ok = await showConfirm(
-    `Add ${sourcePlays.length} ${label} play${sourcePlays.length === 1 ? "" : "s"} from the game plan to the script?`,
-    { title: `Load ${label}`, icon: "🎯", confirmText: "Add" },
+}
+
+async function reviewGamePlanPeriod(options = {}) {
+  if (!_gpCanTransferScript()) return;
+  const board = _gpLoadBoards()[_gpActiveOpponentKey()];
+  if (!board) return showToast("No Game Plan for this opponent.");
+  const { calls, repeated, unmatched } = _gpScriptCandidates(board, options);
+  if (!calls.length) return showToast(unmatched ? "No unique current Playbook matches." : "No matching calls in this Game Plan.");
+  const state = _gpScriptReviewState(board, options);
+  const label = options.boxId ? calls[0].boxes[0].label : options.jv ? "JV" : "Game Plan";
+  const destination = document.getElementById("scriptName")?.value.trim() || activeScriptSaveTitle || "Open Script";
+  const opponent = _gpActiveOpponentKey();
+  const scheduled = calls.filter((call) => call.planned).length;
+  const choices = calls.map(({ display, boxes, planned }) =>
+    `<label><input type="checkbox" ${planned ? "" : "checked"}>
+      <span><strong>${escapeHtml(display.personnel || "")} ${getFullCall(display) || "Unnamed call"}</strong>
+      <small>${escapeHtml(boxes.map((box) => box.label).join(" · "))} · ${planned ? planned + " reps planned" : "Unscheduled"}</small></span></label>`).join("");
+  const answer = showConfirm(`<div class="gp-period-options">
+    <p>${escapeHtml(opponent === "__unassigned__" ? "Unassigned" : opponent)} → ${escapeHtml(destination)}</p>
+    <p>${scheduled} already scheduled · ${repeated} repeated · ${unmatched} unmatched</p>
+    <p>Choose calls to add once. Check an existing call to repeat it. Board-only labels stay in Game Plan.</p>
+    <div class="gp-practice-controls">
+      <button type="button" class="btn btn-sm" data-action="selectPracticeCalls" data-arg="new">Select unscheduled</button>
+      <button type="button" class="btn btn-sm" data-action="selectPracticeCalls" data-arg="none">Select none</button>
+    </div>${choices}</div>`.replace(/\n\s+/g, " "), { title: "Load " + label, confirmText: "Add" });
+  const root = getActiveLayerState().element.querySelector(".gp-period-options");
+  if (!await answer || !_gpScriptReviewCurrent(state, options)) return;
+  const inputs = root.querySelectorAll("input");
+  const selected = calls.filter((_, index) => inputs[index]?.checked);
+  if (!selected.length) return showToast("No calls selected. Script unchanged.");
+  const periods = getScriptPeriodChoices();
+  if (!periods.length) periods.push({ label: "Create Period 1", value: -1 });
+  const names = selected.map(({ display }) => escapeHtml(display.personnel || "") + " " + (getFullCall(display) || "Unnamed call"));
+  const target = await showListPicker(
+    `<strong>${escapeHtml(destination)} · ${selected.length} to add</strong><p>${names.join(" · ")}</p>Choose a period to append these calls. Existing rows stay in place.`,
+    periods.map((period) => ({ ...period, ctaLabel: "Add here" })),
+    { title: "Add To Period", modalClass: "custom-modal-add-period" },
   );
-  if (!ok) return;
-  const targetSeparatorIndex = await pickTargetPeriodForAdd(sourcePlays.length);
-  if (targetSeparatorIndex === null) return;
+  if (target === null || !_gpScriptReviewCurrent(state, options)) return;
+  const additions = selected.map(({ play, boxes }) => createScriptPlayFromGamePlan(play, { board, boxes, jv: options.jv }));
+  const previous = safeDeepClone(script);
   saveScriptState();
-  insertPlaysIntoPeriod(
-    targetSeparatorIndex,
-    sourcePlays.map((play) => createScriptPlayFromGamePlan(play,
-      typeof sourceContext === "function" ? sourceContext(play) : (sourceContext || {}))),
-  );
-  renderScriptSoon();
-  setScriptToolbarStatus(
-    `Added ${sourcePlays.length} ${label} play${sourcePlays.length === 1 ? "" : "s"} to ${script[targetSeparatorIndex]?.label || "selected period"}`,
-    "success",
-    AUTOSAVE_DEBOUNCE_MS,
-  );
-  if (typeof confirmScriptHandoffPersistence === "function") {
-    await confirmScriptHandoffPersistence(
-      `Added ${sourcePlays.length} ${label} play${sourcePlays.length === 1 ? "" : "s"} to the Script.`,
-    );
-  }
+  if (target === -1) ensureFirstPeriod();
+  const index = target === -1 ? script.findIndex((row) => row.isSeparator) : target;
+  insertPlaysIntoPeriod(index, additions);
+  lastScriptTargetPeriodId = script[index].id || null;
+  await _gpFinishScriptTransfer(previous, additions.length, calls.length - additions.length + repeated + unmatched,
+    script[index].label || "the selected period");
 }
 
-async function loadGamePlanIntoScript() {
-  if (typeof getGamePlanBoardMembership !== "function" || !Array.isArray(plays)) {
-    showToast("Game plan not ready.", { type: "error" });
-    return;
-  }
-  const board = _gpEnsureBoard();
-  const sourcePlays = plays.filter(getGamePlanBoardMembership(board));
-  if (!sourcePlays.length) {
-    showToast("No board calls match the current playbook.", { type: "warning" });
-    return;
-  }
-  await _addGamePlanPlaysToScriptFlow(
-    "game plan",
-    sourcePlays,
-    (play) => getGamePlanSourceContextForPlay(play, board),
-  );
+function loadGamePlanIntoScript() {
+  return reviewGamePlanPeriod({ includeHolding: true });
 }
 
-async function loadGamePlanJvIntoScript() {
-  if (typeof getGamePlanFlaggedPlays !== "function") {
-    showToast("Game plan not ready.", { type: "error" });
-    return;
-  }
-  const flagged = getGamePlanFlaggedPlays("jv");
-  if (!flagged.length) {
-    showToast("No plays marked 🟡 JV in the game plan yet.", { type: "warning" });
-    return;
-  }
-  // Prefer current playbook copies when sigs match.
-  const sigs = new Set(flagged.map((p) => _gpPlaySignature(p)));
-  const sourcePlays = Array.isArray(plays)
-    ? plays.filter((p) => sigs.has(_gpPlaySignature(p)))
-    : flagged;
-  // Fall back to flagged snapshots for any sigs the playbook doesn't have.
-  if (sourcePlays.length < flagged.length) {
-    const havePlaybook = new Set(sourcePlays.map((p) => _gpPlaySignature(p)));
-    flagged.forEach((p) => {
-      if (!havePlaybook.has(_gpPlaySignature(p))) sourcePlays.push(p);
-    });
-  }
-  const board = typeof _gpEnsureBoard === "function" ? _gpEnsureBoard() : null;
-  await _addGamePlanPlaysToScriptFlow(
-    "JV",
-    sourcePlays,
-    (play) => getGamePlanSourceContextForPlay(play, board, { jv: true }),
-  );
+function loadGamePlanJvIntoScript() {
+  return reviewGamePlanPeriod({ includeHolding: true, jv: true });
 }
 
-async function loadGamePlanBoxIntoScript(boxId) {
-  if (!boxId) return;
-  if (typeof _gpEnsureBoard !== "function") {
-    showToast("Game plan not ready.", { type: "error" });
-    return;
-  }
-  const board = _gpEnsureBoard();
-  if (!board) {
-    showToast("No game plan board for this opponent.", { type: "warning" });
-    return;
-  }
-  const ordered = _gpBoxTransferPlays(board, boxId);
-  if (!ordered.length) {
-    showToast("That box is empty.", { type: "warning" });
-    return;
-  }
-  const box = _gpGetBoardBoxes(board, { includeHidden: true }).find(({ id }) => id === boxId) || { id: boxId, label: boxId };
-  const sourcePlays = ordered.map((play) => _gpExternalPlayCopy({
-    ...play,
-    ...findPlaybookSourceForPlay(play),
-    personnelVariantId: play.personnelVariantId,
-    _gpFlags: play._gpFlags,
-  }));
-  await _addGamePlanPlaysToScriptFlow(
-    box.label,
-    sourcePlays,
-    { board, box },
-  );
+function loadGamePlanBoxIntoScript(boxId) {
+  if (boxId) return reviewGamePlanPeriod({ boxId });
 }
 
 async function compareScripts() {

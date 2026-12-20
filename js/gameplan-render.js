@@ -1064,8 +1064,8 @@ function _gpRenderBoxActions(box, board, { isHolding, isCustom, playCount, sortM
     ? `<button class="btn btn-sm btn-secondary" title="Push only this box's plays — fans out to all matching call sheet categories"
           data-action="pushGamePlanBoxToCallSheet" data-arg="${escapeHtml(box.id)}">${communicationIcon("arrow-right")} To Call Sheet</button>`
     : "";
-  const periodAction = !isHolding && playCount > 0
-    ? `<button class="btn btn-sm btn-secondary" title="Add only this box's plays to a script period"
+  const periodAction = !isHolding && playCount > 0 && canAccessTab("script") && canEditUser()
+    ? `<button class="btn btn-sm btn-secondary" title="Choose calls from this bucket to add to a practice period"
           data-action="loadGamePlanBoxIntoScript" data-arg="${escapeHtml(box.id)}">${communicationIcon("clipboard-list")} To Period</button>`
     : "";
   const matchingAction = !isHolding ? (() => {

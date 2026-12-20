@@ -1309,8 +1309,9 @@ function checkScriptGamePlanProvenanceContract() {
     !/function createScriptPlayFromGamePlan\(play, options = \{\}\)/.test(scriptAdd) ||
     !/function getScriptGamePlanSourceDisplay\(play\)/.test(scriptAdd) ||
     !/createScriptPlayFromGamePlan\(play/.test(scriptAdd) ||
-    !/(?:createScriptPlayFromGamePlan\(p, \{ board, box: b \}|createScriptPlayFromGamePlan\(_gpExternalPlayCopy\(p\), \{ board, box: b \})/.test(gamePlanIntegrations) ||
-    !/createScriptPlayFromGamePlan\(p, \{[\s\S]*?boxes: allBoxes\.filter/.test(scriptIntegrations) ||
+    !/createScriptPlayFromGamePlan\(play, \{ board, box \}\)/.test(gamePlanIntegrations) ||
+    !/createScriptPlayFromGamePlan\(play, \{ board, boxes, jv: options\.jv \}\)/.test(scriptAdd) ||
+    !/reconcileScriptWithGamePlan\(\) \{\s*return reviewGamePlanPeriod\(\)/.test(scriptIntegrations) ||
     !/script-gp-jv-badge/.test(scriptRender) ||
     !/script-gp-jv-badge \{[\s\S]*border: 1px solid var\(--color-warning\)/.test(css) ||
     !/Game Plan-sourced plays retain compact provenance/.test(architecture)
@@ -1769,9 +1770,8 @@ function checkPlayPresentationContracts() {
     !/function getStablePlaySourceId\(play\)/.test(utils) ||
     !/function copyPlayWithSourceIdentity\(play, overrides = \{\}\)/.test(utils) ||
     !/copyPlayWithSourceIdentity\(play, scriptFields\)/.test(scriptAdd) ||
-    !/copyPlayWithSourceIdentity\(p, \{ _gpSource: true/.test(
-      scriptIntegrations,
-    ) ||
+    !/function reconcileScriptWithGamePlan\(\) \{\s*return reviewGamePlanPeriod\(\)/.test(scriptIntegrations) ||
+    !/function reviewGamePlanPeriod[\s\S]*?createScriptPlayFromGamePlan\(play,/.test(scriptAdd) ||
     // The shared Game Plan transfer strips board-only fields and preserves
     // canonical source identity from either workspace.
     !/copyPlayWithSourceIdentity\(_gpStripFlags\(_gpExternalPlayCopy\(play\)\), \{ _gpSource: true \}\)/.test(

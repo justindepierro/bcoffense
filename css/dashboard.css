@@ -4626,3 +4626,35 @@ body.is-mobile-screen[data-auth-role="player"] #dashboard .player-sticky-bar {
     }
   }
 }
+
+.dash-plan-coverage {
+  margin-block: var(--space-md);
+}
+.dash-plan-coverage p {
+  margin-block: var(--space-xs) var(--space-sm);
+  color: var(--color-text-muted);
+  font-size: var(--font-size-sm);
+}
+.dash-plan-coverage > div {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(135px, 100%), 1fr));
+  gap: var(--space-sm);
+}
+.dash-plan-coverage button {
+  display: grid;
+  align-content: start;
+  gap: var(--space-xs);
+  padding: 12px;
+  text-align: left;
+  color: var(--color-text);
+  background: var(--color-bg-light);
+  border: 1px solid var(--color-border-light);
+  border-radius: var(--radius-md);
+  cursor: pointer;
+}
+.dash-plan-coverage button:is(:hover, :focus-visible) {
+  border-color: currentColor;
+}
+.dash-plan-coverage strong {
+  font-size: var(--font-size-xl);
+}

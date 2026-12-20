@@ -2656,6 +2656,57 @@ function renderSchedule() {
   }
 }
 
+// Read the current workspace without initializing another tab or restoring drafts.
+function _dashPlanCoverage(board) {
+  if (!board || !canAccessTab("gameplan")) return "";
+  const { groups, unmatched, canPlan } = _gpPracticeCoverage(board);
+  const calls = [...groups.values()];
+  const total = calls.length;
+  if (!total && !unmatched.length) return "";
+  const tiles = [];
+  function tile(tab, label, value, detail) {
+    tiles.push(`<button type="button" data-action="showTab" data-arg="${tab}">
+      <span>${label}</span><strong>${value}</strong><small>${escapeHtml(detail)}</small></button>`);
+  }
+  tile("gameplan", "Plan Health", _gpComputePlanHealth(board).score + "%", "Open Game Plan");
+  const fraction = (count) => total ? count + "/" + total : "—";
+  if (canAccessTab("installation")) {
+    const checklist = getTeachingChecklist();
+    const ratings = checklist ? calls.map(({ play }) => getPlayInstallRating(play, checklist)) : [];
+    tile("installation", "Installed", checklist ? fraction(ratings.filter((r) => r.maxStars && r.stars === r.maxStars).length) : "—",
+      checklist ? "All components taught" : "Checklist unavailable or not started");
+  }
+  if (canPlan) {
+    const count = calls.filter((call) => call.planned > 0).length;
+    tile("script", "Practice", fraction(count), (total - count) + " unscheduled in open Script");
+  }
+  function placed(rows) {
+    const keys = new Set(rows.filter((row) => resolveWorkflowPlay(row)).map(callSheetVariantKey));
+    return fraction(calls.filter(({ source, variant }) =>
+      keys.has(callSheetVariantKey({ ...source, personnelVariantId: variant }))).length);
+  }
+  if (canAccessTab("callsheet")) {
+    try {
+      const settings = callSheetNeedsInit ? _csReadWorkingRecord(STORAGE_KEYS.CALL_SHEET_SETTINGS, {}) : callSheetSettings;
+      const sheet = callSheetNeedsInit ? _csReadWorkingRecord(STORAGE_KEYS.CALL_SHEET, {}) : callSheet;
+      const { nextFront, nextBack } = buildCallSheetCategoryLists(settings);
+      const hidden = getHiddenCallSheetCategoryIds(settings);
+      const rows = [...nextFront, ...nextBack].filter(({ id }) => !hidden.has(id))
+        .flatMap(({ id }) => [...(sheet[id]?.left || []), ...(sheet[id]?.right || [])]);
+      tile("callsheet", "Call Sheet", placed(rows), callSheetNeedsInit ? "Visible saved categories" : "Visible categories");
+    } catch {
+      tile("callsheet", "Call Sheet", "—", "Sheet unavailable");
+    }
+  }
+  if (canAccessTab("wristband")) {
+    const rows = _gpVisibleWristbandCalls(wristbandCards.map((_, index) => index));
+    tile("wristband", "Wristband", placed(rows), "On current cards");
+  }
+  return `<section class="dash-plan-coverage"><h4>Game-week coverage</h4>
+    <p>${total} matched calls by personnel version · Holding excluded${unmatched.length ? " · " + unmatched.length + " unmatched copies excluded" : ""}</p>
+    <div>${tiles.join("")}</div></section>`;
+}
+
 function renderGamePlanSummary(archive = getSelectedGameWeekArchive()) {
   const section = document.getElementById("dashGamePlanSection");
   if (!section) return;
@@ -2719,6 +2770,7 @@ function renderGamePlanSummary(archive = getSelectedGameWeekArchive()) {
       </div>
     </div>
     ${flagsHtml}
+    ${_dashPlanCoverage(entries[0]?.sourceBoard)}
     <div class="dash-gameplan-actions">
       <button class="btn btn-sm btn-primary" data-action="filterPlaybookToGamePlan" title="View all board calls, including Holding">${communicationIcon("books")} View in Playbook</button>
       <button class="btn btn-sm btn-success" data-action="sendDashboardGamePlanToBoxes" title="Auto-place tagged plays into the Game Plan boxes">${communicationIcon("target")} Import Tagged Calls</button>

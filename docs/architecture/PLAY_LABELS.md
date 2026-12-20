@@ -1,6 +1,18 @@
 # How BCOffense labels a play
 
-Updated for v2238. Use this guide when a call looks assigned somewhere unexpected.
+Updated for v2239. Use this guide when a call looks assigned somewhere unexpected.
+
+## Review practice coverage
+
+**Game Plan → Plan Health → Practice coverage** compares the open Script with the active board. Change the rep target for this review (initially three). Under target includes unscheduled calls. An empty Installation checklist makes a call with zero checks and zero planned reps **Untouched**. A missing or unreadable checklist leaves teaching unknown. No logged grades enter this comparison.
+
+**Dashboard → Game-week coverage** shows Plan Health alongside the matched calls installed, scheduled, in visible Call Sheet categories and on current Wristband cards. A flag alone gives no coverage. The dashboard reads the working sheet before the Call Sheet tab initializes. These counts describe the current workspaces. Check the opponent and open practice before relying on them. The weekly readiness score retains its original setup checks.
+
+**Game Plan → To Period** opens the selected bucket in board sort order. Unscheduled calls start checked. Check a scheduled call to add another rep. Choose **Add** to preview the selection, then choose the destination period to append it. Cancel either step to leave the Script alone. With no periods, choose **Create Period 1**. Save to the library or keep the recovery draft.
+
+**Script → Reconcile with Game Plan** offers the same review across drafted buckets. Previous Script rows stay in place, including older calls removed from the board. The separate **Load Game Plan** and **Load JV** library actions include Holding. **Create Script** in Game Plan appends new periods for unscheduled calls in board order.
+
+All four paths resolve the current Playbook source and approved personnel version, retaining the season boundary. Board-only personnel labels stay local. A Script personnel override counts toward matching personnel only. Missing or ambiguous sources and removed variants stay at the source for review.
 
 ## Trace a Scout recommendation
 

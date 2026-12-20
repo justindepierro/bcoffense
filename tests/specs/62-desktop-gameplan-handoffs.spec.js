@@ -191,3 +191,113 @@ test("Game Plan Wristband review respects source, destination, order, and duplic
   await expect(preview).toContainText("2 already on the selected cards");
   await review.getByRole("button", { name: "Cancel", exact: true }).click();
 });
+
+test("Practice coverage filters planned reps and keeps unmatched calls out of transfers", async ({ page }) => {
+  await page.evaluate(() => {
+    const board = _gpLoadBoards()[_gpActiveOpponentKey()];
+    board.assignments.Pass.push({ id: "gone", play: "Removed" });
+    _gpSaveBoards({ [_gpActiveOpponentKey()]: board });
+    script = [{ isSeparator: true, label: "Team" }, { ...plays[1], reps: 4 }, { ...plays[0], reps: 1 }];
+    saveInstallationData({ installed: { personnel: ["11"], formation: ["Doubles"], play: ["Audit Alpha"] } });
+    renderGamePlan();
+  });
+  await page.locator("#gameplan .gp-health").click();
+  const panel = page.locator(".gp-practice");
+  await panel.getByText("Practice coverage (2/3 scheduled)").click();
+  const rows = panel.locator(".gp-practice-row:visible");
+  await expect(rows).toHaveCount(3);
+  await expect(rows.filter({ hasText: "Alpha" })).toContainText("Installed · unscheduled");
+  await expect(rows.filter({ hasText: "Zulu" })).toContainText("Scheduled · needs teaching");
+  await panel.locator("select").selectOption("Installed · unscheduled");
+  await expect(rows).toHaveCount(1);
+  await expect(rows).toContainText("Audit Alpha");
+  await panel.locator("select").selectOption("over");
+  await expect(rows).toHaveCount(1);
+  await expect(rows).toContainText("Audit Zulu");
+  await panel.locator("input").fill("4");
+  await expect(rows).toHaveCount(0);
+  await panel.locator("select").selectOption("under");
+  await expect(rows).toHaveCount(2);
+  await page.keyboard.press("Escape");
+  const opener = page.locator('#gameplan [data-action="loadGamePlanBoxIntoScript"][data-arg="Pass"]:visible');
+  await opener.click();
+  const review = page.getByRole("dialog", { name: "Load Audit Air" });
+  await expect(review).toContainText("1 unmatched");
+  await review.getByText("Select none").click();
+  await expect(review.locator("input:checked")).toHaveCount(0);
+  await review.getByText("Select unscheduled").click();
+  await expect(review.locator("input:checked")).toHaveCount(1);
+  await expect(review.getByRole("checkbox", { name: /Zulu/ })).not.toBeChecked();
+  await review.getByRole("button", { name: "Add", exact: true }).click();
+  const period = page.getByRole("dialog", { name: /Add To Period/ });
+  await expect(period).toContainText("Audit Alpha");
+  await expect(period).not.toContainText("Audit Zulu");
+  await page.evaluate(() => { script[1].reps = 8; });
+  await period.getByRole("button", { name: /^Team/ }).click();
+  await expect(page.locator(".toast")).toContainText("Review the transfer again");
+  expect(await snapshotScript(page)).toEqual(["Team", "Audit Zulu", "Audit Counter"]);
+});
+
+test("Reconcile adds selected calls to one period and retains older Script work", async ({ page }) => {
+  await goToTab(page, "script");
+  await page.evaluate(() => {
+    script = [{ isSeparator: true, label: "Inside" }, { id: "old", play: "Old GP", _gpSource: true },
+      { isSeparator: true, label: "Team" }, { ...plays[1], reps: 3 }];
+    renderScript();
+    updateScriptReconcileStatus();
+  });
+  const badge = page.locator("#scriptGpSyncBadge");
+  await expect(badge).toContainText("2 unscheduled");
+  await badge.click();
+  const review = page.getByRole("dialog", { name: "Load Game Plan" });
+  await expect(review).toContainText("1 repeated");
+  await expect(review).not.toContainText("Holding");
+  await review.getByRole("checkbox", { name: /Counter/ }).uncheck();
+  await review.getByRole("button", { name: "Add", exact: true }).click();
+  const period = page.getByRole("dialog", { name: /Add To Period/ });
+  await period.getByRole("button", { name: /^Inside/ }).click();
+  await page.getByRole("button", { name: "Keep recovery draft" }).click();
+  expect(await snapshotScript(page)).toEqual(["Inside", "Old GP", "Audit Alpha", "Team", "Audit Zulu"]);
+  await expect(badge).toContainText("1 unscheduled");
+});
+
+test("To Period preserves approved versions and cancel leaves an empty Script untouched", async ({ page }) => {
+  await page.evaluate(() => {
+    const source = plays[2];
+    source.personnelVariants = [{ id: "heavy", personnel: "22", overrides: { formation: "Wing" } }];
+    invalidatePlaybookRuntimeIndex();
+    const board = _gpLoadBoards()[_gpActiveOpponentKey()];
+    board.assignments.Pass = [
+      { ...source, gamePlanPersonnelOverride: "Coach label" },
+      { ...source, personnelVariantId: "heavy", play: "Old name" },
+      { ...source, personnelVariantId: "gone" },
+      { ...source, seasonMediaIsolated: true },
+    ];
+    _gpSaveBoards({ [_gpActiveOpponentKey()]: board });
+    script = [];
+    renderGamePlan();
+  });
+  const opener = page.locator('#gameplan [data-action="loadGamePlanBoxIntoScript"][data-arg="Pass"]:visible');
+  const review = page.getByRole("dialog", { name: "Load Audit Air" });
+  const period = page.getByRole("dialog", { name: /Add To Period/ });
+  await opener.click();
+  await expect(review).toContainText("2 unmatched");
+  await expect(review).not.toContainText("Old name");
+  await expect(review).not.toContainText("Coach label");
+  await expect(review.getByRole("checkbox")).toHaveCount(2);
+  await review.getByRole("button", { name: "Add", exact: true }).click();
+  await period.getByRole("button", { name: "Cancel" }).click();
+  expect(await snapshotScript(page)).toEqual([]);
+  await opener.click();
+  await review.getByRole("checkbox", { name: /Doubles/ }).uncheck();
+  await review.getByRole("button", { name: "Add", exact: true }).click();
+  await period.getByRole("button", { name: /Create Period 1/ }).click();
+  await page.getByRole("button", { name: "Keep recovery draft" }).click();
+  expect(await page.evaluate(() => ({
+    variant: script[1].scriptPersonnelVariantId,
+    source: script[1].playbookId,
+    boxes: script[1]._gpSource.boxes.map((box) => box.id),
+    planned: [..._gpPracticeCoverage(_gpLoadBoards()[_gpActiveOpponentKey()]).groups.values()]
+      .filter((group) => group.planned).map((group) => group.variant),
+  }))).toEqual({ variant: "heavy", source: "handoff-alpha", boxes: ["Pass"], planned: ["heavy"] });
+});

@@ -4966,3 +4966,49 @@ body.gp-printing .gp-print-detail-val {
 .gp-teaching [role="status"]:not(:empty) {
   margin: 12px;
 }
+
+.gp-practice p,
+.gp-period-options p {
+  margin: var(--space-sm) 12px;
+}
+.gp-practice-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-sm);
+  margin: 12px;
+}
+.gp-practice-controls label {
+  display: grid;
+  gap: 4px;
+  flex: 1 1 140px;
+  min-width: 0;
+}
+.gp-practice-controls :is(input, select) {
+  width: 100%;
+  min-height: 44px;
+}
+.gp-practice-row:not([hidden]),
+.gp-period-options label {
+  display: grid;
+  gap: 4px;
+  padding: 10px 12px;
+  border-top: 1px solid var(--color-border-light);
+  overflow-wrap: anywhere;
+}
+.gp-practice-row[hidden] {
+  display: none;
+}
+.gp-period-options label {
+  grid-template-columns: 24px minmax(0, 1fr);
+  align-items: center;
+  min-height: 44px;
+  cursor: pointer;
+}
+.gp-period-options input {
+  width: 20px;
+  height: 20px;
+}
+.gp-period-options small {
+  display: block;
+  margin-top: 3px;
+}

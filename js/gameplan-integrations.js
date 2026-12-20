@@ -603,120 +603,8 @@ async function pushGamePlanBoxToCallSheet(boxId) {
    Push to Practice Script
    ------------------------------------------------------------------------- */
 
-async function pushGamePlanToScript() {
-  if (typeof script === "undefined" || !Array.isArray(script)) {
-    showToast("Script tab isn't ready yet.", { type: "error" });
-    return;
-  }
-  const board = _gpEnsureBoard();
-  const allBoxes = [...GP_DEFAULT_BOXES, ...(board.customBoxes || [])];
-  const populated = allBoxes.filter((b) => (board.assignments[b.id] || []).length > 0);
-  if (populated.length === 0) {
-    showToast("No drafted plays to push.", { type: "warning" });
-    return;
-  }
-  const items = [
-    { value: "__all__", label: `📦 All boxes (${populated.length} buckets)` },
-    ...populated.map((b) => ({
-      value: b.id,
-      label: `${b.label} (${(board.assignments[b.id] || []).length})`,
-    })),
-  ];
-  const choice = await showListPicker(
-    "Push which box(es) to the practice script?",
-    items,
-    { title: "📋 Push to Script", icon: "📋" },
-  );
-  if (!choice) return;
-  const targetBoxes = choice === "__all__" ? populated : populated.filter((b) => b.id === choice);
-
-  const mode = await showChoice(
-    "How should plays be added to the script?",
-    {
-      title: "Add Mode",
-      icon: "📋",
-      option1: "📑 New period per box",
-      option2: "➕ Append to end of script",
-    },
-  );
-  if (!mode) return;
-
-  const gw = typeof getGameWeek === "function" ? getGameWeek() : null;
-  const opp = gw && gw.opponentName ? gw.opponentName : "";
-
-  // Preserve intentional personnel versions of the same base call.
-  const existingSigs = new Set();
-  if (typeof _gpPlaySignature === "function") {
-    script.filter((s) => !s.isSeparator).forEach((s) => existingSigs.add(_gpAssignmentIdentity({
-      ...s,
-      personnelVariantId: s.scriptPersonnelVariantId || s.personnelVariantId || "base",
-    })));
-  }
-
-  // #127: snapshot for undo
-  const preSnapshot = typeof safeDeepClone === "function" ? safeDeepClone(script) : JSON.parse(JSON.stringify(script));
-
-  let pushed = 0, skipped = 0;
-
-  targetBoxes.forEach((b) => {
-    const list = board.assignments[b.id] || [];
-    if (list.length === 0) return;
-    if (mode === "option1") {
-      script.push({
-        isSeparator: true,
-        label: opp ? `${b.label} — vs ${opp}` : b.label,
-        id: Date.now() + Math.random(),
-      });
-    }
-    list.forEach((p) => {
-      // #124: skip duplicates already in script
-      const sig = typeof _gpPlaySignature === "function" ? _gpAssignmentIdentity(p) : null;
-      if (sig && existingSigs.has(sig)) { skipped++; return; }
-      if (sig) existingSigs.add(sig);
-      script.push(
-        typeof createScriptPlayFromGamePlan === "function"
-          ? createScriptPlayFromGamePlan(_gpExternalPlayCopy(p), { board, box: b })
-          : (typeof copyPlayWithSourceIdentity === "function"
-            ? copyPlayWithSourceIdentity(_gpExternalPlayCopy(p), { _gpSource: true, id: Date.now() + Math.random() })
-            : {
-              ..._gpExternalPlayCopy(p),
-              playbookId: p.playbookId || p.sourcePlayId || p.id || null,
-              mediaId: typeof getPlayMediaId === "function"
-                ? getPlayMediaId(p)
-                : String(p?.mediaId || "").trim(),
-              _gpSource: true,
-              id: Date.now() + Math.random(),
-            }),
-      );
-      pushed++;
-    });
-  });
-
-  if (typeof markScriptDirty === "function") markScriptDirty();
-  if (typeof scheduleScriptAutosave === "function") scheduleScriptAutosave();
-  if (typeof renderScript === "function") renderScript();
-
-  // #128: store push receipt
-  _gpStorePushReceipt("script", pushed, skipped);
-
-  // #126 + #127: counts in undo toast
-  const msg = `Practice Script updated: ${pushed} play${pushed !== 1 ? "s" : ""} added${skipped > 0 ? ` · ${skipped} skipped (duplicates)` : ""}`;
-  showUndoToast(msg, () => {
-    script.splice(0, script.length, ...preSnapshot);
-    if (typeof markScriptDirty === "function") markScriptDirty();
-    if (typeof renderScript === "function") renderScript();
-    showToast("Script push undone", { type: "info", duration: 2000 });
-  }, {
-    duration: 8000,
-    actionLabel: "→ Script",
-    action: () => {
-      if (typeof showTab === "function") showTab("script");
-    },
-  });
-  if (pushed > 0 && typeof confirmScriptHandoffPersistence === "function") {
-    await confirmScriptHandoffPersistence(msg);
-  }
-  if (pushed > 0 && typeof showTab === "function") showTab("script");
+function pushGamePlanToScript() {
+  return reviewGamePlanPeriod();
 }
 
 function _gpGetWristbandTransferSources(board, { includeEmptyBoxes = false } = {}) {
@@ -770,7 +658,8 @@ function _gpVisibleWristbandCalls(cardIndexes) {
   return cardIndexes.flatMap((cardIndex) => {
     const absorbed = getWristbandCardAbsorbedSet(cardIndex);
     return indexes.flatMap((cellIndex) => {
-      const play = wristbandCards[cardIndex]?.data?.[cellIndex];
+      const card = wristbandCards[cardIndex];
+      const play = (Array.isArray(card) ? card : card?.data)?.[cellIndex];
       if (!play || absorbed.has(cellIndex)) return [];
       const variant = cellCustomizations[getWristbandCellCustomizationKey(cardIndex, cellIndex)]?.personnelVariantId;
       return [variant ? { ...play, personnelVariantId: variant } : play];
@@ -969,81 +858,52 @@ function _gpStorePushReceipt(dest, added, skipped) {
 
 // Create Script periods from the drafted boxes in their board order.
 async function createScriptFromGamePlan() {
-  if (typeof script === "undefined" || !Array.isArray(script)) {
-    showToast("Script tab isn't ready yet.", { type: "error" });
-    return;
+  if (!_gpCanTransferScript()) return;
+  const board = _gpLoadBoards()[_gpActiveOpponentKey()];
+  if (!board) return showToast("No drafted plays in the Game Plan.");
+  const { calls, unmatched, repeated } = _gpScriptCandidates(board);
+  const opp = getGameWeek()?.opponentName;
+  const available = calls.filter((call) => !call.planned);
+  const skipped = repeated + calls.length - available.length;
+  const byBox = new Map();
+  for (const { play, boxes: [box] } of available) {
+    if (!byBox.has(box.id)) byBox.set(box.id, { box, plays: [], label: opp ? `${box.label} — vs ${opp}` : box.label });
+    byBox.get(box.id).plays.push(play);
   }
-  if (_storageArtifactHeldForReview("script", true)) return;
-  const board = _gpEnsureBoard();
-  const boxes = _gpGetBoardBoxes(board, { includeHolding: false, includeHidden: true });
-  const gw = typeof getGameWeek === "function" ? getGameWeek() : null;
-  const opp = gw && gw.opponentName ? gw.opponentName : "";
-  const existing = script.filter((row) => row && !row.isSeparator).map((row) => ({
-    ...row,
-    personnelVariantId: row.scriptPersonnelVariantId || row.personnelVariantId || "base",
-  }));
-  let pushed = 0;
-  let skipped = 0;
-  const periods = boxes.flatMap((box) => {
-    const plays = _gpBoxTransferPlays(board, box.id).filter((p) => {
-      if (existing.some((call) => gamePlanTransferCallsMatch(call, p))) {
-        skipped++;
-        return false;
-      }
-      existing.push(p);
-      pushed++;
-      return true;
-    });
-    return plays.length ? [{ box, plays, label: opp ? `${box.label} — vs ${opp}` : box.label }] : [];
-  });
-  if (!periods.length) {
-    showToast(skipped ? "All drafted calls are already in this Script." : "No drafted plays in the Game Plan.", { type: "info" });
-    return;
+  const periods = [...byBox.values()];
+  const pushed = available.length;
+  if (!pushed) {
+    return showToast(unmatched ? "No new matched calls. Review unmatched copies in Plan Health." :
+      skipped ? "All drafted calls are already in this Script." : "No drafted plays in the Game Plan.", { type: "info" });
   }
-  const boardState = JSON.stringify([_gpActiveOpponentKey(), board]);
-  const scriptState = JSON.stringify(script);
-  const revision = scriptEditorRevision;
+  const state = _gpScriptReviewState(board);
   const destination = activeScriptSaveTitle || document.getElementById("scriptName")?.value.trim() || "the open Script";
   const confirmed = await showConfirm(
-    `<p>Append ${pushed} play${pushed === 1 ? "" : "s"} in ${periods.length} new period${periods.length === 1 ? "" : "s"} to <strong>${escapeHtml(destination)}</strong>${skipped ? ` · ${skipped} duplicate${skipped === 1 ? "" : "s"} skipped` : ""}.</p>${_gpRenderHandoffReview(periods)}`,
+    `<p>Append ${pushed} play${pushed === 1 ? "" : "s"} in ${periods.length} new period${periods.length === 1 ? "" : "s"} to <strong>${escapeHtml(destination)}</strong>${skipped ? ` · ${skipped} duplicate${skipped === 1 ? "" : "s"} skipped` : ""}${unmatched ? " · " + unmatched + " unmatched skipped" : ""}.</p>${_gpRenderHandoffReview(periods)}`,
     { title: "Create Script from Game Plan", iconName: "clipboard-list", confirmText: "Create Periods" },
   );
-  if (!confirmed || _storageArtifactHeldForReview("script", true)) return;
-  if (revision !== scriptEditorRevision || scriptState !== JSON.stringify(script) ||
-      boardState !== JSON.stringify([_gpActiveOpponentKey(), _gpEnsureBoard()])) {
-    showToast("The Game Plan or Script changed. Review the transfer again.", { type: "warning" });
-    return;
-  }
+  if (!confirmed || !_gpScriptReviewCurrent(state)) return;
 
   const previous = safeDeepClone(script);
   saveScriptState();
   periods.forEach(({ box, label, plays }) => {
     script.push({ isSeparator: true, label, id: Date.now() + Math.random() });
-    plays.forEach((p) => {
-      script.push(
-        typeof createScriptPlayFromGamePlan === "function"
-          ? createScriptPlayFromGamePlan(_gpExternalPlayCopy(p), { board, box })
-          : (typeof copyPlayWithSourceIdentity === "function"
-            ? copyPlayWithSourceIdentity(_gpExternalPlayCopy(p), { _gpSource: true, id: Date.now() + Math.random() })
-            : {
-              ..._gpExternalPlayCopy(p),
-              playbookId: p.id || null,
-              mediaId: typeof getPlayMediaId === "function"
-                ? getPlayMediaId(p)
-                : String(p?.mediaId || "").trim(),
-              _gpSource: true,
-              id: Date.now() + Math.random(),
-            }),
-      );
-    });
+    plays.forEach((play) => script.push(createScriptPlayFromGamePlan(play, { board, box })));
   });
+  await _gpFinishScriptTransfer(previous, pushed, skipped + unmatched,
+    periods.length + (periods.length === 1 ? " new period" : " new periods"), true);
+}
+
+async function _gpFinishScriptTransfer(previous, pushed, skipped, destination, openScript = false) {
   renderScript();
+  _gpStorePushReceipt("script", pushed, skipped);
   const transferredScript = JSON.stringify(script);
   const authGeneration = blockedArtifactReviewAuthGeneration;
-  const saved = await confirmScriptHandoffPersistence(`Created ${pushed} Script play${pushed === 1 ? "" : "s"} from the Game Plan.`);
+  const msg = `Practice Script updated · ${pushed} call${pushed === 1 ? "" : "s"} added to ${destination}${skipped ? ` · ${skipped} skipped` : ""}`;
+  const saved = await confirmScriptHandoffPersistence(msg);
   if (authGeneration !== blockedArtifactReviewAuthGeneration || transferredScript !== JSON.stringify(script)) return;
   const savedId = activeScriptSaveId;
-  if (saved) showUndoToast(`Script created: ${pushed} play${pushed === 1 ? "" : "s"} in ${periods.length} period${periods.length === 1 ? "" : "s"}${skipped ? ` · ${skipped} skipped` : ""}`, () => {
+  if (saved) showUndoToast(msg, () => {
     if (authGeneration !== blockedArtifactReviewAuthGeneration || savedId !== activeScriptSaveId || transferredScript !== JSON.stringify(script)) {
       showToast("The Script changed. Review your latest edits before undoing the transfer.", { type: "warning" });
       return false;
@@ -1051,8 +911,8 @@ async function createScriptFromGamePlan() {
     saveScriptState();
     script.splice(0, script.length, ...previous);
     renderScript();
-  }, 8000);
-  showTab("script");
+  }, { duration: 8000, actionLabel: "→ Script", action: () => showTab("script") });
+  if (openScript) showTab("script");
 }
 
 /* -------------------------------------------------------------------------

@@ -1,6 +1,6 @@
 # BCOffense feature audit and proposed roadmap
 
-19 December 2026 · Original inventory at v2223 · Updated through v2237
+19 December 2026 · Original inventory at v2223 · Updated through v2239
 
 ## Winter cleanup decisions
 
@@ -9,6 +9,18 @@
 - **Keep Installation and grading separate.** Plan Health already distinguishes teaching, scheduled reps and permission-limited logs. A missing or inaccessible checklist stays unchecked. Plan Health and Script can add selected components directly to Installation.
 - **Keep the existing constraint checks in their respective workflows.** Use the Playbook Classification Audit for declarations and the Call Sheet for actual placements. The [label guide](../architecture/PLAY_LABELS.md) describes current routing and review.
 - **Leave Identity and Vision unchanged.** The earlier proposals below are on hold. No navigation or permissions have been withdrawn. Scout recommendations now show opponent and sample evidence. See the [Scout guide](../architecture/PLAY_LABELS.md#trace-a-scout-recommendation).
+
+## Practice and game-week audit · v2239
+
+| Competing behavior | Decision |
+| --- | --- |
+| The Script badge counted each bucket copy, while Plan Health counted distinct calls. | Use one current-source and personnel comparison across Plan Health, Script and Dashboard. Count repeated practice rows once each. |
+| Reconciliation could remove old Script rows. The legacy push had an independent append and undo path. | Retire removal from reconciliation. Route the legacy entry through the selected-call review. Keep the board-order Create Script workflow and share its save, receipt and undo handling. |
+| A board label could look like an approved personnel version. | Use the editor version for practice, teaching and transfers. Retain visual overrides on the board. |
+| A flag, tag or setup check could imply game-day readiness. | Display actual coverage separately. Count visible Call Sheet placements and Wristband cells using their effective versions. |
+| Scout picks and saved scripts have different roles from the open practice. | Keep recommendations separate until drafted. Keep historical practice totals in Playbook usage. |
+
+See the [practice guide](../architecture/PLAY_LABELS.md#review-practice-coverage) and browser suites 62, 147 and 153. The older roadmap below remains historical. Identity and Vision remain on hold.
 
 ## Original assessment
 

@@ -203,3 +203,30 @@ test("Why is this here separates placement records from current editor matches",
   await expect(explanation).toContainText("Down · 3");
   expect(await page.evaluate(() => JSON.stringify(callSheet))).toBe(before);
 });
+
+test("Game-week coverage counts actual placements once across visible and hidden buckets", async ({ page }) => {
+  await page.evaluate(() => {
+    script = [{ ...plays[1], reps: 4 }, { ...plays[1], reps: 1 }, plays[4]];
+    wristbandCards = [{ data: [plays[1], plays[1], plays[4], null] }];
+    saveInstallationData({ installed: { personnel: ["11"], formation: ["Trips"], play: [plays[2].play] } });
+    renderGamePlanSummary();
+  });
+  const panel = page.locator("#dashGamePlanSection .dash-plan-coverage");
+  await expect(panel).toContainText("4 matched calls");
+  const tile = (name) => panel.locator("button").filter({ hasText: name });
+  await expect(tile("Practice")).toContainText("1/4");
+  await expect(tile("Installed")).toContainText("1/4");
+  await expect(tile("Call Sheet")).toContainText("2/4");
+  await expect(tile("Wristband")).toContainText("1/4");
+  await expect(tile("Plan Health")).toContainText("%");
+  await page.evaluate(() => {
+    callSheetSettings.hiddenCategoryIds = ["2nd-long"];
+    plays[1].personnelVariants = [{ id: "heavy", personnel: "22" }];
+    for (const cell of [0, 1]) cellCustomizations[getWristbandCellCustomizationKey(0, cell)] = { personnelVariantId: "heavy" };
+    renderGamePlanSummary();
+  });
+  await expect(tile("Call Sheet")).toContainText("1/4");
+  await expect(tile("Wristband")).toContainText("0/4");
+  await tile("Practice").click();
+  await expect(page.locator("#script.panel.active")).toBeVisible();
+});
