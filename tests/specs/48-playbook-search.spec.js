@@ -248,6 +248,123 @@ test.describe("Universal search", () => {
     expect(await page.evaluate(() => _commandIndex === null && _commandReuse === null)).toBe(true);
   });
 
+  test("preview separates active and saved placements from editor choices", async ({ page }, info) => {
+    await page.evaluate(() => {
+      const play = plays.at(-1);
+      const second = { ...play, id: "lookalike" };
+      plays.push(second);
+      invalidatePlaybookRuntimeIndex();
+      script = [{ isSeparator: true, label: "Team <em>Red</em>" },
+        { ...createScriptPlayFromPlaybook(play), scriptPreShift: "Hag", reps: 3 },
+        { ...createScriptPlayFromPlaybook(second), scriptPreShift: "Ghost", reps: 99 }];
+      wristbandCards = [{ name: "Open", data: [play, second] }];
+      cellCustomizations = { "0-0": { playPreShift: "Zip", personnelVariantId: "heavy" } };
+    });
+    const input = page.locator("#commandPaletteInput");
+    const panel = page.locator("#commandPreview");
+    const list = page.locator("#commandPaletteResults");
+    await input.fill("pers:12 Bear");
+    await expect(list.locator("mark").first()).toHaveText("12");
+    await input.press("Alt+Enter");
+    await expect(panel.locator("h3")).toHaveText("Bear Odell Glitch");
+    await expect(panel.locator("h3 mark")).toHaveText("Bear");
+    await expect(panel).toContainText("Pre-Shift options");
+    await expect(panel.locator(".command-shift")).toHaveText(["HAG →", "ZIP →"]);
+    const usage = panel.getByRole("region", { name: "Where used" });
+    await expect(usage.locator("li")).toHaveCount(7);
+    await expect(usage).toContainText("#12 · Saved as Dive");
+    await expect(usage).toContainText("3 reps");
+    await expect(usage).toContainText("Holding");
+    await expect(usage).toContainText("left");
+    await expect(usage).toContainText("Team <em>Red</em>");
+    await expect(usage.locator("em")).toHaveCount(0);
+    await expect(usage).toContainText("Tuesday Indy");
+    await expect(usage).toContainText("Friday <em>Gold</em>");
+    await expect(usage).toContainText("12 pers · ZIP →");
+    await expect(usage).toContainText("11 pers · HAG →");
+    await expect(usage).not.toContainText("Ghost");
+    await expect(usage).not.toContainText("Deleted");
+    await page.locator(".command-palette").screenshot({ path: info.outputPath("preview.png") });
+    await input.press("Escape");
+    await page.setViewportSize({ width: 390, height: 760 });
+    await input.press("Alt+Enter");
+    await expect(usage.locator(".command-usage-list")).toHaveJSProperty("open", false);
+    await expect(list.getByRole("option").first()).toBeInViewport();
+    await page.locator(".command-palette").screenshot({ path: info.outputPath("preview-mobile.png") });
+    await usage.locator(".command-usage-list > summary").click();
+    await expect(usage.locator(".command-usage-list")).toHaveJSProperty("open", true);
+    await expect(usage.locator("li").first()).toBeInViewport();
+    expect(await panel.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+    await input.press("Escape");
+    await page.evaluate(() => {
+      activeScriptSaveId = "a";
+      activeWristbandSaveId = "w";
+      script = [];
+      wristbandCards = [];
+      callSheet = {};
+      storageManager.set(STORAGE_KEYS.GAME_PLAN_BOARDS, {});
+    });
+    await input.press("Alt+Enter");
+    await usage.locator(".command-usage-list > summary").click();
+    await expect(usage).toContainText("No linked placements found");
+    await expect(usage).not.toContainText("HAG");
+    await input.press("Escape");
+    await expect(panel).toBeEmpty();
+  });
+
+  test("explains a coach note match with an escaped excerpt", async ({ page }) => {
+    await page.evaluate(() => { plays.at(-1).notes = "Extra words ".repeat(16) + "<b>Railroad</b>"; });
+    const input = page.locator("#commandPaletteInput");
+    await input.fill("railroad");
+    const result = page.locator("#commandPaletteResults [aria-selected=true]");
+    await expect(result.locator("mark")).toHaveText("Railroad");
+    await expect(result).toContainText("Notes · …");
+    await expect(result.locator("b")).toHaveCount(0);
+    await input.press("Alt+Enter");
+    await expect(page.locator("#commandPreview dd mark")).toHaveText("Railroad");
+  });
+
+  test("a late diagram cannot replace the newly selected play preview", async ({ page }) => {
+    await page.evaluate(() => {
+      const canvas = document.createElement("canvas");
+      const url = canvas.toDataURL();
+      window.playImages.hasPublishedDiagramForPlay = () => true;
+      window.ensurePlayImageUrl = (play) => play.id === "target"
+        ? new Promise((resolve) => { window.releaseSearchDiagram = () => resolve(url); })
+        : Promise.resolve(url);
+    });
+    const input = page.locator("#commandPaletteInput");
+    await input.fill("Glitch");
+    await input.press("Alt+Enter");
+    await input.press("Escape");
+    await input.fill("Glitch Fake 2");
+    await input.press("Alt+Enter");
+    await page.evaluate(() => window.releaseSearchDiagram());
+    const diagram = page.locator("#commandPreview img");
+    await expect(diagram).toHaveCount(1);
+    await expect(diagram).toBeVisible();
+    await expect(diagram).toHaveAttribute("alt", "Play diagram for Glitch Fake 2");
+  });
+
+  test("highlighting preserves accents and literal punctuation and returns to a later result", async ({ page }) => {
+    await page.evaluate(() => { plays.at(-1).play = "Café <b>+[Cut]</b>"; });
+    const input = page.locator("#commandPaletteInput");
+    const list = page.locator("#commandPaletteResults");
+    await input.fill("cafe +[cut]");
+    const title = list.locator(".command-palette-result-title").first();
+    await expect(title).toHaveText("Open Café <b>+[Cut]</b>");
+    await expect(title.locator("mark")).toHaveText(["Café", "+[Cut]"]);
+    await expect(title.locator("b")).toHaveCount(0);
+    await input.fill("Glitch");
+    await page.locator("#commandMore").click();
+    const selected = list.locator('[aria-selected="true"]');
+    const original = await selected.textContent();
+    await input.press("Alt+Enter");
+    await page.locator("[data-command-back]").click();
+    expect(await selected.textContent()).toBe(original);
+    await expect(selected).toBeInViewport();
+  });
+
   test("suggests spelling, opens play actions and rejects a stale selection", async ({ page }, info) => {
     const input = page.locator("#commandPaletteInput");
     const list = page.locator("#commandPaletteResults");
@@ -259,7 +376,7 @@ test.describe("Universal search", () => {
     await expect(list.getByRole("option")).toHaveCount(0);
     await page.locator("#commandExamples").getByText("Glitch", { exact: true }).click();
     await expect(input).toHaveValue("Glitch");
-    await list.getByRole("button", { name: "Actions for Glitch", exact: true }).click();
+    await list.getByRole("button", { name: "Preview and actions for Glitch", exact: true }).click();
     await expect(list).toContainText("Place Glitch on Call Sheet");
     await input.press("Escape");
     await expect(input).toBeFocused();

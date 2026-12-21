@@ -1,6 +1,6 @@
 # How BCOffense labels a play
 
-Updated for v2261. Use this guide when a call looks assigned somewhere unexpected.
+Updated for v2262. Use this guide when a call looks assigned somewhere unexpected.
 
 ## What counts as a duplicate?
 
@@ -35,7 +35,9 @@ Search rechecks the selected saved document before switching tabs and after draf
 - Combine `12 personnel`, `pre-shift Hag`, `PA` (Play Action), `shot play`, `2-minute` or `high red zone` with a call name. These phrases check the Play Editor fields. Use double quotes around a phrase such as `"shot play"` to search literal text, including notes.
 - Try `3rd & short pers:12`, `formation:Rex motion:Odell`, `situation:"Shot Play"`, `zone:"High Red Zone"` or `pre:Hag`. A Pre-Shift search finds plays with that option in the editor. It does not assign the shift.
 - Use `in:plan` for placements on the active opponent board, including Holding, and `in:sheet` for the current Call Sheet. Combining the two requires the same source and personnel package in both. Placement filters do not check which Pre-Shift was selected.
-- Use the play’s **•••** button or **Alt/Option + Enter** for actions. Adding to Script uses the matched personnel package. The Game Plan and Call Sheet quick actions are available for primary packages. Use the destination’s personnel controls for alternate versions.
+- Choose **Preview** or press **Alt/Option + Enter** to see the full call for the matching personnel version. Matching words are highlighted. Coaches can check the diagram when available and see Pre-Shift options separately from the call. **Results** or **Escape** returns to the selected play.
+- **Where used** shows linked placements for all personnel in the current opponent’s Game Plan, current Call Sheet, practices and wristbands. Expand it on phones. The count is placements, so a three-rep row counts once. Open editors take precedence over their saved copies. Each linked row shows its selected starting shift when present. A same-name call or a preferred situation alone never proves placement.
+- Actions appear alongside the preview. Adding to Script uses the matched personnel package. The Game Plan and Call Sheet quick actions are available for primary packages. Use the destination’s personnel controls for alternate versions.
 - Search suggestions are optional. A spelling suggestion never changes the query until you select it.
 
 ## Pre-Shift

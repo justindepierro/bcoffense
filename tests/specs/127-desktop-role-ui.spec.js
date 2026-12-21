@@ -133,8 +133,22 @@ test("Managed study grants expose only permitted visible play and study commands
   await expect(palette(page).locator('[data-command-scope="Practices"], [data-command-scope="Wristbands"]')).toHaveCount(0);
   await query(page).fill("in:plan");
   await expect(palette(page).getByRole("option")).toHaveCount(0);
+  await page.evaluate(() => {
+    const play = plays.find((candidate) => candidate.play === "Audit Counter");
+    play.notes = "Private coaching excerpt";
+    play.preShifts = "Private coaching shift";
+  });
+  await query(page).fill("Private coaching");
+  await expect(command(page, "Open Audit Counter")).toHaveCount(0);
   await query(page).fill("Audit Counter");
   await expect(command(page, "Open Audit Counter")).toBeVisible();
+  await query(page).press("Alt+Enter");
+  const preview = page.locator("#commandPreview");
+  await expect(preview).toContainText("Audit Counter");
+  await expect(preview.locator(".command-usage")).toHaveCount(0);
+  await expect(preview).not.toContainText("Pre-Shift");
+  await expect(preview).not.toContainText("Private coaching");
+  await query(page).press("Escape");
   await query(page).fill("Audit Specialty");
   await expect(command(page, "Open Audit Specialty")).toHaveCount(0, { timeout: 3000 });
   await expectCommand(page, "Practice Script: Save", false);
@@ -288,8 +302,22 @@ test("Player can search accessible study content without staff commands", async 
   await expect(palette(page).locator('[data-command-scope="Practices"], [data-command-scope="Wristbands"]')).toHaveCount(0);
   await query(page).fill("in:plan");
   await expect(palette(page).getByRole("option")).toHaveCount(0);
+  await page.evaluate(() => {
+    const play = plays.find((candidate) => candidate.play === "Audit Counter");
+    play.notes = "Private coaching excerpt";
+    play.preShifts = "Private coaching shift";
+  });
+  await query(page).fill("Private coaching");
+  await expect(command(page, "Open Audit Counter")).toHaveCount(0);
   await query(page).fill("Audit Counter");
   await expect(command(page, "Open Audit Counter")).toBeVisible();
+  await query(page).press("Alt+Enter");
+  const preview = page.locator("#commandPreview");
+  await expect(preview).toContainText("Audit Counter");
+  await expect(preview.locator(".command-usage")).toHaveCount(0);
+  await expect(preview).not.toContainText("Pre-Shift");
+  await expect(preview).not.toContainText("Private coaching");
+  await query(page).press("Escape");
   for (const name of ["Print and Export Studio", "Wristband Quick Search", "Script Day Templates", "Playbook Data Health"]) {
     await expectCommand(page, name, false);
   }

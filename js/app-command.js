@@ -419,28 +419,33 @@ function _commandLocations(name, fresh = false) {
     if (!locations.has(source)) locations.set(source, new Map());
     const versions = locations.get(source);
     if (!versions.has(key)) versions.set(key, new Set());
-    versions.get(key).add(label);
+    versions.get(key).add((name === "plan" ? "Plan · " : "Sheet · ") + label);
   };
+  _visitCommandPlacements(name, fresh, add);
+  return locations;
+}
+
+function _visitCommandPlacements(name, fresh, add) {
   if (name === "plan" && _canShowCommandTab("gameplan")) {
     const board = fresh ? _gpLoadBoards()?.[_gpActiveOpponentKey()] : _commandBoard();
     if (board?.assignments) {
       for (const box of _gpGetBoardBoxes(board, { includeHidden: true })) {
         const rows = board.assignments[box.id];
-        if (Array.isArray(rows)) rows.forEach((row) => add(row, "Plan · " + box.label));
+        if (Array.isArray(rows)) rows.forEach((row, i) => add(row, box.label, i));
       }
     }
   }
   if (name === "sheet" && _canShowCommandTab("callsheet")) {
     const context = getWorkingSheetLocationsContext();
-    for (const cat of context?.categories || []) {
+    if (!context) return false;
+    for (const cat of context.categories || []) {
       const name = context.settings?.customNames?.[cat.id] || cat.name;
       for (const side of ["left", "right"]) {
         const rows = context.sheet?.[cat.id]?.[side];
-        if (Array.isArray(rows)) rows.forEach((row) => add(row, "Sheet · " + name + " · " + side));
+        if (Array.isArray(rows)) rows.forEach((row, i) => add(row, name + " · " + side, i));
       }
     }
   }
-  return locations;
 }
 
 function _commandVariantMatches(entry, query, study) {
@@ -775,7 +780,7 @@ function _buildCommandPlayItems(parsed, searchablePlays, study) {
     const title = _getCommandPlayTitle(play);
     const where = locations.flatMap((name) => [..._commandIndex[name].get(play).get(entry.call.personnelVariantId || "base")]);
     const subtitle = [...where, entry.subtitle].filter(Boolean).join(" · ");
-    const match = { play, title, subtitle, snapshot: entry.snapshot, locations, where,
+    const match = { play, title, subtitle, call: entry.call, snapshot: entry.snapshot, locations, where,
       opponent: locations.includes("plan") ? _commandIndex.opponent : null, personnel: entry.call.personnel,
       variant: entry.call.personnelVariantId || "base" };
     matches.push({ kind: "Play", title: "Open " + title, subtitle, priority,
@@ -793,6 +798,9 @@ function _buildCommandPaletteItems(rawQuery, searchablePlays, scopes) {
   const intent = query.match(/^(?:add|place) (.+?) (?:to|on) (?:the )?(script|practice|game plan|call sheet)$/);
   const lookup = intent?.[1] || query.replace(/^(?:open|copy)\s+/, "");
   const parsed = _commandParseQuery(lookup, study);
+  _commandIndex.highlights = [...parsed.terms, ...parsed.downs, ...parsed.distances,
+    ...parsed.fields.filter(([key]) => key !== "location").map(([key, value]) =>
+      key === "type" ? canonicalPlayType(value) : Object.hasOwn(PLAY_PREFERENCES, key) ? playPreferenceLabel(key, value) : value)];
   // A numbered lookup in All refers to a visible wristband cell. Notes and
   // names containing the same number are searchable in their own scopes.
   const numbered = _commandScope === "All" && tokens.some((token) => /^#[a-z]?\d+$/.test(token));
@@ -888,6 +896,199 @@ function _renderCommandExamples(input, count, scopes) {
     `<button type="button" data-command-example="${_commandEscape(text)}">${_commandEscape(text)}</button>`).join("");
 }
 
+// Match plain text before escaping it, so a term can never split an HTML entity.
+// Map folded letters back to the original call for accent-insensitive matches.
+function _commandHighlighter(terms) {
+  const needles = [...new Set(terms.map(_normalizeCommandText).filter(Boolean))]
+    .sort((a, b) => b.length - a.length).slice(0, 24);
+  if (!needles.length) return _commandEscape;
+  const pattern = new RegExp(needles.map((term) => term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|"), "gu");
+  return (value) => {
+    const text = String(value ?? "");
+    const folded = text.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+    let offset = 0;
+    let out = "";
+    let positions;
+    for (const hit of folded.matchAll(pattern)) {
+      if (!positions && folded.length !== text.length) {
+        positions = [];
+        let index = 0;
+        for (const char of text) {
+          const size = char.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase().length;
+          for (let i = 0; i < size; i++) positions.push(index);
+          index += char.length;
+        }
+        positions.push(text.length);
+      }
+      const start = positions?.[hit.index] ?? hit.index;
+      const end = positions?.[hit.index + hit[0].length] ?? hit.index + hit[0].length;
+      if (start < offset || end <= start) continue;
+      out += _commandEscape(text.slice(offset, start)) + "<mark>" + _commandEscape(text.slice(start, end)) + "</mark>";
+      offset = end;
+    }
+    return out + _commandEscape(text.slice(offset));
+  };
+}
+
+// Explain an otherwise invisible match on the displayed page only. Never
+// project coach notes into the study search surface.
+function _commandMatchContext(match, terms) {
+  if (!match || !terms.length || _isPlayerPlaybookViewer() ||
+      !_canShowCommandAction("openPlaybookDataHealth", "playbook")) return "";
+  const visible = _normalizeCommandText(match.title + " " + match.subtitle);
+  const hidden = terms.map(_normalizeCommandText).filter((term) => term && !visible.includes(term));
+  if (!hidden.length) return "";
+  const fields = {
+    protection: "Protection", lineCall: "Line call", shift: "Shift", oneWord: "One word",
+    formTag1: "Formation tag", formTag2: "Formation tag", playTag1: "Play tag", playTag2: "Play tag",
+    playFamily: "Family", series: "Series", practiceCoverage: "Coverage", notes: "Notes",
+  };
+  for (const [key, label] of Object.entries(fields)) {
+    const value = String(match.call[key] || "").trim();
+    if (!value) continue;
+    const text = _normalizeCommandText(value);
+    const term = hidden.find((word) => text.includes(word));
+    if (!term) continue;
+    const start = Math.max(0, text.indexOf(term) - 24);
+    const end = start + Math.max(82, term.length + 24);
+    return label + " · " + (start ? "…" : "") + value.slice(start, end) + (end < value.length ? "…" : "");
+  }
+  return "";
+}
+
+// Read live editors separately from saved copies. An open editor takes
+// precedence over its library record, including unsaved removals.
+function _commandUsage(match) {
+  const groups = [];
+  const scopes = _commandScopes();
+  const source = match.play;
+  const scan = (name, visit) => {
+    const rows = [];
+    try {
+      const available = visit((row, label, shift, variant = getRequestedPersonnelVariantId(row)) => {
+        if (!row || row.isBlank || resolveWorkflowPlay(row) !== source) return;
+        const option = getPlayPersonnelVariant(source, variant);
+        const savedPackage = getPlayPersonnelVariant(row, variant);
+        const personnel = (variant === "base" && (row.scriptPersonnelOverride || row.gamePlanPersonnelOverride)) ||
+          savedPackage?.personnel || option?.personnel || row.personnel;
+        if (row.play && row.play !== source.play) label += " · Saved as " + row.play;
+        const detail = [personnel && personnel + " pers", variant !== "base" && !option && "Saved package",
+          shift && preShiftPrefix(shift)].filter(Boolean).join(" · ");
+        rows.push({ label, detail, selected: variant === match.variant });
+      });
+      if (available === false) return groups.push({ name, unavailable: true, rows: [] });
+    } catch {
+      groups.push({ name, unavailable: true, rows: [] });
+      return;
+    }
+    if (rows.length) groups.push({ name, rows: rows.sort((a, b) => Number(b.selected) - Number(a.selected)) });
+  };
+  for (const [key, title] of [["plan", "Game Plan"], ["sheet", "Call Sheet"]]) {
+    if (!_canShowCommandTab(key === "plan" ? "gameplan" : "callsheet")) continue;
+    const opponent = key === "plan" && _gpActiveOpponentKey();
+    const heading = opponent && opponent !== "__unassigned__" ? title + " · " + opponent : title;
+    scan(heading, (add) => _visitCommandPlacements(key, true, (row, label, i) =>
+      add(row, label + " · " + (i + 1), row?.cellPreShift, _gpAssignmentVariantId(row))));
+  }
+  function practice(rows, add) {
+    let period = "";
+    rows.forEach((row, i) => {
+      if (row?.isSeparator) { period = row.label || ""; return; }
+      if (!row) return;
+      const reps = getScriptRepCount(row);
+      add(row, [period, "Row " + (i + 1), reps + (reps === 1 ? " rep" : " reps")].filter(Boolean).join(" · "), row.scriptPreShift);
+    });
+  }
+  function wristband(record, add) {
+    record.cards.forEach((card, index) => {
+      for (const { play, custom, cellIdx } of getWristbandRecordCells(record, index)) {
+        const number = getWristbandRecordCellNumber(record, index, cellIdx);
+        add(play, (card?.name || "Card " + (index + 1)) + " · #" + number,
+          custom?.playPreShift, getWristbandVariantId(play, custom));
+      }
+    });
+  }
+  if (scopes.includes("Practices")) {
+    scan("Current practice", (add) => practice(script, add));
+    try {
+      for (const doc of getActiveSavedScripts({ repair: false, throwOnError: true })) {
+        if (activeScriptSaveId != null && String(activeScriptSaveId) === String(doc.id)) continue;
+        scan(["Practice", doc.name, doc.date].filter(Boolean).join(" · "), (add) => practice(doc.plays, add));
+      }
+    } catch { groups.push({ name: "Saved practices", unavailable: true, rows: [] }); }
+  }
+  if (scopes.includes("Wristbands")) {
+    scan("Current wristband", (add) => wristband(getOpenWristbandRecord(), add));
+    try {
+      for (const doc of storageManager.get(STORAGE_KEYS.SAVED_WRISTBANDS, [], { throwOnError: true })) {
+        if (activeWristbandSaveId != null && String(activeWristbandSaveId) === String(doc?.id)) continue;
+        scan("Wristband · " + (doc?.title || "Untitled"), (add) => wristband(doc, add));
+      }
+    } catch { groups.push({ name: "Saved wristbands", unavailable: true, rows: [] }); }
+  }
+  return groups;
+}
+
+function _commandWhereUsed(match) {
+  const groups = _commandUsage(match);
+  const count = groups.reduce((sum, group) => sum + group.rows.length, 0);
+  const rows = groups.map(({ name, rows, unavailable }) => {
+    if (unavailable) return `<p>${_commandEscape(name)} unavailable</p>`;
+    return `<details ${rows.length <= 4 ? "open" : ""}>
+      <summary>${_commandEscape(name)} <span>${rows.length}</span></summary>
+      <ul>${rows.map(({ label, detail, selected }) =>
+        `<li><span>${_commandEscape(label)}</span><small class="${selected ? "is-match" : ""}">${_commandEscape(detail)}</small></li>`).join("")}</ul>
+      </details>`;
+  }).join("");
+  return `<section class="command-usage" aria-label="Where used">
+    <details class="command-usage-list" ${matchMedia("(max-width: 740px)").matches ? "" : "open"}>
+    <summary>Where used <span>${count}</span></summary>
+    <p>All personnel · Current opponent, Call Sheet, practices and wristbands</p>
+    ${rows || "<p>No linked placements found.</p>"}</details></section>`;
+}
+
+function _renderCommandPreview(match, highlight) {
+  const panel = document.getElementById("commandPreview");
+  panel.hidden = !match;
+  panel.replaceChildren();
+  if (!match) return;
+  const { call, play } = match;
+  const staff = !_isPlayerPlaybookViewer() && _canShowCommandAction("openPlaybookDataHealth", "playbook");
+  const template = document.createElement("template");
+  template.innerHTML = getFullCall(call);
+  const fullCall = template.content.textContent.trim() || match.title;
+  const fields = [["One word", call.oneWord], ["Concept", call.basePlay]];
+  if (staff) {
+    const context = _commandMatchContext(match, _commandIndex.highlights || []);
+    if (context) fields.push(["Matched", context]);
+    const downs = playPreferenceLabels("preferredDown", call.preferredDown)
+      .map((value) => ["", "1st", "2nd", "3rd", "4th"][value] || value);
+    fields.push(["Down & distance", [downs.join(" / "), call.preferredDistance].filter(Boolean).join(" · ")],
+      ["Situation", call.preferredSituation], ["Field", [call.preferredFieldPosition, call.preferredHash].filter(Boolean).join(" · ")],
+      ["Pre-Shift options", playGroupNames(play.preShifts, "preShifts").map(preShiftPrefix)]);
+  }
+  panel.innerHTML = `<header><div>${[call.type, call.personnel && call.personnel + " personnel"].filter(Boolean).map(highlight).join(" · ")}</div>
+    <h3>${highlight(fullCall)}</h3></header>
+    <dl>${fields.filter(([, value]) => Array.isArray(value) ? value.length : value).map(([label, value]) =>
+      `<dt>${label}</dt><dd>${Array.isArray(value)
+        ? value.map((choice) => `<span class="command-shift">${highlight(choice)}</span>`).join(" ")
+        : highlight(value)}</dd>`).join("")}</dl>
+    ${staff ? _commandWhereUsed(match) : ""}`;
+  panel.scrollTop = 0;
+  panel.parentElement.scrollTop = 0;
+  if (staff && window.playImages?.hasPublishedDiagramForPlay?.(play)) {
+    const image = document.createElement("img");
+    image.alt = "Play diagram for " + match.title;
+    image.hidden = true;
+    image.onload = () => { image.hidden = false; };
+    panel.querySelector("header").after(image);
+    ensurePlayImageUrl(play).then((url) => {
+      if (url && image.isConnected && _commandActionMatch === match &&
+          _commandPaletteOwner === getCurrentAuthUser() && _commandMatchCurrent(match)) image.src = url;
+    }).catch(() => image.remove());
+  }
+}
+
 function _renderCommandPaletteResults() {
   const input = document.getElementById("commandPaletteInput");
   const results = document.getElementById("commandPaletteResults");
@@ -906,8 +1107,14 @@ function _renderCommandPaletteResults() {
   document.getElementById("commandScopes").innerHTML = _commandActionMatch
     ? '<button type="button" data-command-back>← Results</button><strong>Play actions</strong>'
     : scopes.map((name) => `<button type="button" aria-pressed="${name === _commandScope}" data-command-scope="${name}">${name}</button>`).join("");
+  const terms = _commandIndex.highlights || [];
+  const highlight = _commandHighlighter(terms);
+  for (const item of _commandPaletteItems) {
+    item.context = _commandMatchContext(item.match, terms);
+  }
+  _renderCommandPreview(_commandActionMatch, highlight);
   _renderCommandExamples(input, count, scopes);
-  meta.textContent = home ? scopes.includes("Plays") ? "Quick access" : "Type to search app commands" :
+  meta.textContent = _commandActionMatch ? count + " actions" : home ? scopes.includes("Plays") ? "Quick access" : "Type to search app commands" :
     (count < all.length ? count + " of " : "") + all.length + (all.length === 1 ? " result" : " results") + _commandIndex.distanceHint;
   if (!count) {
     results.innerHTML = '<div class="command-palette-empty"><strong>No matches</strong><br>' +
@@ -921,25 +1128,43 @@ function _renderCommandPaletteResults() {
       <button id="commandPaletteResult-${index}" class="command-palette-result" type="button"
         role="option" aria-selected="${index === _commandPaletteActiveIndex}" data-command-index="${index}">
         <span class="command-palette-result-main">
-          <span class="command-palette-result-title">${_commandEscape(item.title)}</span>
-          <span class="command-palette-result-subtitle">${_commandEscape(item.subtitle || "")}</span>
+          <span class="command-palette-result-title">${highlight(item.title)}</span>
+          <span class="command-palette-result-subtitle">${highlight(item.subtitle || "")}</span>
+          ${item.context ? `<span class="command-palette-result-subtitle">${highlight(item.context)}</span>` : ""}
         </span>
         <span class="command-palette-result-kind">${item.kind}</span>
       </button>
       ${item.match ? `<button type="button" class="command-actions" data-command-actions="${index}"
-        aria-label="Actions for ${_commandEscape(item.match.title)}" title="Play actions">•••</button>` : ""}
+        aria-label="Preview and actions for ${_commandEscape(item.match.title)}" title="Preview and play actions">Preview</button>` : ""}
     </div>`).join("");
   results.scrollTop = 0;
   input.setAttribute("aria-activedescendant", "commandPaletteResult-" + _commandPaletteActiveIndex);
 }
 
 function _commandRefresh(match = null) {
+  if (match && !_commandMatchCurrent(match)) {
+    _commandIndex = _commandSearchIndex();
+    showToast("The play or its placement changed. Review the results again.", { type: "warning" });
+    match = null;
+  }
+  if (match) {
+    _commandIndex.returnTo = { play: match.play, limit: _commandLimit };
+  }
   _commandActionMatch = match;
   _commandPaletteActiveIndex = 0;
   _commandLimit = COMMAND_PALETTE_LIMIT;
   _renderCommandPaletteResults();
   const input = document.getElementById("commandPaletteInput");
   if (document.activeElement !== input) input.focus();
+}
+
+function _commandBackToResults() {
+  const previous = _commandIndex.returnTo;
+  _commandActionMatch = null;
+  _commandLimit = previous?.limit || COMMAND_PALETTE_LIMIT;
+  _renderCommandPaletteResults();
+  document.getElementById("commandPaletteInput").focus();
+  _setCommandPaletteActiveIndex(_commandPaletteItems.findIndex((item) => item.match?.play === previous?.play));
 }
 
 function _setCommandPaletteActiveIndex(nextIndex) {
@@ -1083,6 +1308,7 @@ function closeCommandPalette(options = {}) {
   _commandIndex = null;
   _commandExpiry = setTimeout(() => { _commandReuse = null; }, 120000);
   document.getElementById("commandExamples").replaceChildren();
+  _renderCommandPreview(null);
   _commandActionMatch = null;
   document.getElementById("commandPaletteResults").replaceChildren();
   _commandPaletteHideTimer = setTimeout(() => {
@@ -1097,11 +1323,11 @@ function closeCommandPalette(options = {}) {
 }
 
 function _handleCommandPaletteKeydown(e) {
-  if (e.isComposing || e.target.closest("[data-command-actions]")) return;
+  if (e.isComposing || (e.target.closest("[data-command-actions]") && e.key !== "Escape")) return;
   if (e.key === "Escape" && _commandActionMatch) {
     e.preventDefault();
     e.stopPropagation();
-    _commandRefresh();
+    _commandBackToResults();
     return;
   }
   if (e.key === "Enter" && e.altKey && _commandPaletteItems[_commandPaletteActiveIndex]?.match) {
@@ -1141,6 +1367,7 @@ document.addEventListener("DOMContentLoaded", () => {
   document.getElementById("commandScopes").addEventListener("click", (event) => {
     const button = event.target.closest("button");
     if (!button) return;
+    if (button.hasAttribute("data-command-back")) return _commandBackToResults();
     if (button.dataset.commandScope) _commandScope = button.dataset.commandScope;
     _commandRefresh();
   });
@@ -1156,6 +1383,9 @@ document.addEventListener("DOMContentLoaded", () => {
     _renderCommandPaletteResults();
     input.focus();
     _setCommandPaletteActiveIndex(_commandPaletteActiveIndex);
+  });
+  document.getElementById("commandPreview").addEventListener("keydown", (event) => {
+    if (event.key === "Escape") _handleCommandPaletteKeydown(event);
   });
   input.addEventListener("keydown", _handleCommandPaletteKeydown);
   results.addEventListener("keydown", _handleCommandPaletteKeydown);
