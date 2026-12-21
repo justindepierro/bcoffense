@@ -19,8 +19,11 @@ the renderer. It guarantees these values:
 - Smart Fit defaults to on and can be disabled for the original layout
 
 Both paths use the same page renderer in `_csPreparePrintJob()`. Smart Fit
-measures each selected side at the printable size after margins, balances
-whole categories in order, then scales that side independently. Both call
+measures each selected side at the printable size after margins. It places
+tall categories first in the columns with the most free space and keeps
+the original order within each column. Categories taller than the usable
+page continue left to right with a repeated header. Each split keeps both
+hashes together and moves complete rows. Scaling is per side. Both call
 layouts allow long text to wrap. The preview reports each scale and warns
 when a side drops below 75%. For denser sheets, try larger paper.
 

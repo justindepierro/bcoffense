@@ -197,6 +197,39 @@ test("Call Sheet options and preview agree with the printed job and return focus
   await expect(actions(page, "callsheet")).toBeFocused();
 });
 
+test("Smart Fit assigns the next category to the column with the most room", async ({ page }) => {
+  await seedCallSheet(page);
+  const result = await page.evaluate(() => {
+    const sheet = document.createElement("section");
+    sheet.className = "cs-fit-measure";
+    sheet.innerHTML = renderCallSheetPrintPage("front", {
+      columns: 3, orientClass: "print-portrait", colsClass: "print-cs-cols-3",
+      printOptions: getCallSheetDisplayOptions(), printJob: { columns: 3 },
+    });
+    document.body.appendChild(sheet);
+    try {
+      const columns = [...sheet.querySelectorAll(".print-column")];
+      const cards = [...sheet.querySelectorAll(".print-category")];
+      const heights = [300, 280, 265, 100, 90, 50, 25];
+      cards.forEach((card, i) => {
+        if (i >= heights.length) card.remove();
+        else card.style.height = heights[i] + "px";
+      });
+      const pack = _csPrintColumnPacker(sheet, 900);
+      return [1, 2].map(() => {
+        pack();
+        return columns.map((column) => [...column.children].map((item) => cards.indexOf(item)));
+      });
+    } finally {
+      sheet.remove();
+    }
+  });
+  // The last card returns to the initially tallest column after the
+  // second and third columns take the 90px and 100px categories.
+  const layout = [[0, 5, 6], [1, 4], [2, 3]];
+  expect(result).toEqual([layout, layout]);
+});
+
 for (const [paperSize, short, long] of [["letter", 612, 792], ["legal", 612, 1008], ["tabloid", 792, 1224]]) {
   for (const orientation of ["portrait", "landscape"]) {
     test(`Call Sheet Smart Fit keeps dense sides on ${paperSize} ${orientation}`, async ({ page }, testInfo) => {
@@ -210,6 +243,7 @@ for (const [paperSize, short, long] of [["letter", 612, 792], ["legal", 612, 100
           formation: "Trips", personnel: "11", type: "Pass", cellPreShift: "Hag",
         }));
         callSheet["2nd-medium"].left = calls("FRONT", 100);
+        callSheet["2nd-medium"].right = calls("PAIR", 100);
         callSheet["3rd-medium"].right = calls("OTHER", 30);
         callSheet.openers.right = calls("BACK", 90);
         _csRunPrint(job);
@@ -230,7 +264,7 @@ for (const [paperSize, short, long] of [["letter", 612, 792], ["legal", 612, 100
               print((pdf.page(at:i)?.string ?? "").filter { !$0.isWhitespace })
             }
           `, testInfo.outputPath("dense.pdf")], { encoding: "utf8" }).trim().split("\n");
-          for (const [side, prefix, count] of [[0, "FRONT", 100], [0, "OTHER", 30], [1, "BACK", 90]]) {
+          for (const [side, prefix, count] of [[0, "FRONT", 100], [0, "PAIR", 100], [0, "OTHER", 30], [1, "BACK", 90]]) {
             for (let i = 0; i < count; i++) expect(text[side]).toContain(prefix + (1000 + i));
           }
         }
@@ -238,6 +272,26 @@ for (const [paperSize, short, long] of [["letter", 612, 792], ["legal", 612, 100
         await expect(sides).toHaveCount(2);
         await expect(sides.first()).toContainText("FRONT1099");
         await expect(sides.last()).toContainText("BACK1089");
+        const positions = await sides.first().evaluate((side) => {
+          const groups = [...side.querySelectorAll(".print-category")].filter((card) => card.textContent.includes("FRONT"));
+          return groups.map((card) => {
+            const hashes = [...card.querySelectorAll(".print-hash-column")];
+            const ids = (el, prefix) => Array.from(el.textContent.matchAll(new RegExp(prefix + "([0-9]+)", "g")), (match) => Number(match[1]));
+            return { left: ids(hashes[0], "FRONT"), right: ids(hashes[1], "PAIR"),
+              x: card.getBoundingClientRect().left, title: card.querySelector(".print-category-header").textContent };
+          });
+        });
+        for (const key of ["left", "right"]) {
+          expect(positions.flatMap((group) => group[key])).toEqual(Array.from({ length: 100 }, (_, i) => 1000 + i));
+        }
+        if (paperSize === "letter") expect(positions.length).toBeGreaterThan(1);
+        positions.forEach((group, i) => {
+          expect(group.left).toEqual(group.right);
+          if (i) {
+            expect(group.x).toBeGreaterThan(positions[i - 1].x);
+            expect(group.title).toContain("cont.");
+          }
+        });
         expect(await sides.evaluateAll((pages) => pages.every((sheet) => {
           const bounds = sheet.getBoundingClientRect();
           return [...sheet.querySelectorAll(".print-category, .print-play-text")].every((node) => {

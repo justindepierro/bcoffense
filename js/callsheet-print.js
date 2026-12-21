@@ -120,7 +120,7 @@ function _csDescribePrintSelection(opts = {}) {
 }
 
 function _csPrintLayoutWarning(printJob) {
-  if (printJob.smartFit) return "Smart Fit keeps each side on one page. Long calls wrap as needed. Match paper and orientation at 100% scale.";
+  if (printJob.smartFit) return "Smart Fit balances columns on one page per side. Oversized categories continue in another column. Match paper and orientation at 100% scale.";
   return printJob.callLayout === "wrap"
     ? "Wrapped calls can increase page count. Check the browser print preview, especially before two-sided printing."
     : "Compact printing can cut off long calls. Choose Wrap calls to print the full call.";
@@ -281,38 +281,74 @@ async function openCallSheetPrintModal() {
   });
 }
 
-// Calculate the smallest possible tallest column without changing category
-// order or splitting a category. Heights include wrapped calls and notes.
-function _csBalancePrintColumns(content) {
-  const columns = [...content.querySelectorAll(".print-column")];
-  const cards = [...content.querySelectorAll(".print-category")];
-  if (cards.length <= columns.length) return;
-  const gap = parseFloat(getComputedStyle(columns[0]).rowGap) || 0;
-  const heights = cards.map((card) => Math.ceil(card.getBoundingClientRect().height) + gap);
-  let low = Math.max(...heights);
-  let high = heights.reduce((sum, height) => sum + height, 0);
-  while (low < high) {
-    const limit = Math.floor((low + high) / 2);
-    let count = 1;
-    let used = 0;
-    for (const height of heights) {
-      if (used + height > limit) { count++; used = 0; }
-      used += height;
-    }
-    if (count <= columns.length) high = limit;
-    else low = limit + 1;
-  }
-  let column = 0;
+// Only an oversized category continues across columns. Split at whole rows
+// so the two hashes stay paired, including intentional blanks and spacers.
+function _csPrintCategoryParts(card, columnCount, pageHeight) {
+  const height = card.getBoundingClientRect().height;
+  if (height <= pageHeight) return [card];
+  const hashes = [...card.querySelectorAll(".print-hash-column")];
+  const rows = hashes.map((hash) => [...hash.children]);
+  const count = rows[0].length;
+  const parts = Math.min(columnCount, Math.ceil(height / pageHeight), count);
+  if (parts < 2) return [card];
+
+  const weights = rows[0].map((_, index) =>
+    Math.max(...rows.map((column) => column[index].getBoundingClientRect().height)));
+  const total = weights.reduce((sum, weight) => sum + weight, 0);
+  const result = [];
+  let start = 0;
   let used = 0;
-  cards.forEach((card, i) => {
-    // Leave at least one category for every remaining column.
-    if (used + heights[i] > low || cards.length - i < columns.length - column) {
-      column++;
-      used = 0;
+  for (let part = 1; part <= parts; part++) {
+    let end = start;
+    do {
+      used += weights[end++];
+    } while (end < count - (parts - part) && (part === parts || used < total * part / parts));
+    // Keep a divider with the following call where possible.
+    if (end < count && end > start + 1 && rows.some((column) =>
+      column[end - 1].classList.contains("print-play--divider"))) used -= weights[--end];
+    const block = part === 1 ? card : card.cloneNode(true);
+    if (part > 1) {
+      block.querySelector(".print-cat-note")?.remove();
+      block.querySelector(".print-category-header").append(" (cont. " + part + "/" + parts + ")");
     }
-    columns[column].appendChild(card);
-    used += heights[i];
-  });
+    block.querySelector(".print-plays-grid").style.setProperty("--cs-hash-row-count", end - start);
+    block.querySelectorAll(".print-hash-column").forEach((hash, i) => {
+      hash.replaceChildren(...rows[i].slice(start, end));
+    });
+    result.push(block);
+    start = end;
+  }
+  card.after(...result.slice(1));
+  return result;
+}
+
+// Retain the original order separately. Each width trial must start from
+// identical inputs even though the previous trial moved the printed cards.
+function _csPrintColumnPacker(content, pageHeight) {
+  const columns = [...content.querySelectorAll(".print-column")];
+  if (!columns.length) return () => {};
+  const gap = parseFloat(getComputedStyle(columns[0]).rowGap) || 0;
+  const groups = [...content.querySelectorAll(".print-category")].map((card) =>
+    _csPrintCategoryParts(card, columns.length, pageHeight));
+  return () => {
+    const loads = columns.map(() => 0);
+    const measured = groups.map((parts) => {
+      const heights = parts.map((part) => part.getBoundingClientRect().height + gap);
+      return { parts, heights, total: heights.reduce((sum, h) => sum + h, 0) };
+    });
+    // Reserve space for the tallest categories first. Smaller categories fill
+    // the gaps. Continuations read left to right across the roomiest columns.
+    for (const group of [...measured].sort((a, b) => b.total - a.total)) {
+      group.destinations = columns.map((_, i) => i)
+        .sort((a, b) => loads[a] - loads[b])
+        .slice(0, group.parts.length)
+        .sort((a, b) => a - b);
+      group.destinations.forEach((column, i) => { loads[column] += group.heights[i]; });
+    }
+    for (const { parts, destinations } of measured) {
+      parts.forEach((card, i) => columns[destinations[i]].appendChild(card));
+    }
+  };
 }
 
 function _csFitPrintPage(sheet, job) {
@@ -333,12 +369,14 @@ function _csFitPrintPage(sheet, job) {
   sheet.style.setProperty("--cs-fit-top", margin / height * 100 + "%");
   sheet.dataset.paperWidth = String(width * 96);
 
+  content.style.width = availableWidth + "px";
+  const pack = _csPrintColumnPacker(content, availableHeight);
   // A smaller scale also makes each column wider in layout pixels. Reflow
   // at every candidate width so long calls can reclaim their extra lines.
   const measure = (percent) => {
     const scale = percent / 100;
     content.style.width = Math.floor(availableWidth / scale) + "px";
-    _csBalancePrintColumns(content);
+    pack();
     return content.scrollHeight * scale <= availableHeight - 3 &&
       content.scrollWidth * scale <= availableWidth + 0.5;
   };
