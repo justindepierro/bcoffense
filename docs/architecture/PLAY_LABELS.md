@@ -1,6 +1,6 @@
 # How BCOffense labels a play
 
-Updated for v2257. Use this guide when a call looks assigned somewhere unexpected.
+Updated for v2258. Use this guide when a call looks assigned somewhere unexpected.
 
 ## What counts as a duplicate?
 
@@ -14,6 +14,10 @@ Updated for v2257. Use this guide when a call looks assigned somewhere unexpecte
 Saving a linked play updates the working Script. Reps, assignments, practice notes, call overrides and Pre-Shifts stay with the rep. Opening the Call Sheet or Game Plan refreshes linked calls while retaining cell formatting, notes, board flags and manual number links. A repeated refresh skips unchanged rows. Saved practice files and Wristband call names keep their wording.
 
 If you remove an approved personnel package, existing calls keep the saved version where available. Plan Health flags the unavailable package. Open the personnel control to choose a replacement. Changing packages retires the previous number link on that placement. Review the new number before printing. A missing or ambiguous source link cannot update a saved call automatically.
+
+Use **Playbook → Data Health → Saved Calls → Check saved calls** to compare active saved practices, saved wristbands, the current Call Sheet and all opponent boards with the Play Editor. Expand a document to see the locations and differences. Arrows show the saved field first and its current value second. Removed Pre-Shifts, unavailable packages and unresolved source links need manual review. Older wording can be intentional. Check the named placement before printing.
+
+The scan reads local records on demand and leaves documents and the health score unchanged. It excludes unsaved Script and Wristband drafts, archived snapshots, deleted practices and historical versions. It compares the underlying call fields for the selected package, ignoring notes, display overrides and manual tags.
 
 ## Search for a call
 

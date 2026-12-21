@@ -9892,3 +9892,23 @@ body.shell-phone:has(#playbook.pb-filter-open) :is(.quick-tools, .mobile-primary
     background: var(--pb-card-type, var(--color-primary));
   }
 }
+
+.pb-saved-results {
+  display: grid;
+  gap: var(--space-xs);
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+
+.pb-saved-results summary {
+  cursor: pointer;
+  font-weight: 700;
+}
+
+.pb-saved-results ul {
+  margin-top: var(--space-sm);
+}
+
+.pb-saved-results li span {
+  white-space: normal;
+}

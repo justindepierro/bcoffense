@@ -702,3 +702,105 @@ function _pbHealthAnalyze() {
     score,
   };
 }
+
+// Compare the saved version with the same approved version today. A missing
+// link never authorizes guessing by name or substituting the primary call.
+function _pbSavedCallReview(row, variant, shift) {
+  const source = resolveWorkflowPlay(row);
+  if (!source) return { saved: row, reasons: ["No unique Playbook match"] };
+  const reasons = [];
+  const saved = variant === "base" || !getPlayPersonnelVariant(row, variant)
+    ? row : getEffectivePlayVariant(row, variant);
+  if (shift && !isAvailablePreShift(row, shift, "")) {
+    reasons.push("Pre-Shift “" + shift + "” removed");
+  }
+  if (variant !== "base" && !getPlayPersonnelVariant(source, variant)) {
+    reasons.push("Personnel package unavailable · " + (getPlayPersonnelVariant(row, variant)?.personnel || variant));
+    return { saved, reasons };
+  }
+  const current = variant === "base" ? source : getEffectivePlayVariant(source, variant);
+  const compare = { normalizeCase: true };
+  for (const key of WORKFLOW_CALL_FIELDS) {
+    if (normalizePlayIdentityValue(saved[key], compare) === normalizePlayIdentityValue(current[key], compare)) continue;
+    reasons.push(_pbHealthFieldLabel(key) + " · " + (_pbHealthDisplayValue(saved[key]) || "—") +
+      " → " + (_pbHealthDisplayValue(current[key]) || "—"));
+  }
+  return { saved, reasons };
+}
+
+// Run only on request. Avoid document loaders that refresh, repair or save.
+function _pbScanSavedCalls() {
+  const groups = [];
+  const skipped = [];
+  let total = 0;
+  let flagged = 0;
+  function scan(label, read) {
+    try {
+      read();
+    } catch {
+      skipped.push(label);
+    }
+  }
+  function documentRows(title) {
+    const rows = [];
+    return (location, row, shift, variant = getRequestedPersonnelVariantId(row)) => {
+      if (!row || row.isSeparator || row.isBlank || row._blank || row._divider) return;
+      const selected = String(shift || "").trim();
+      const { saved, reasons } = _pbSavedCallReview(row, variant, selected);
+      total++;
+      if (!reasons.length) return;
+      flagged++;
+      if (!rows.length) groups.push({ title, rows });
+      rows.push({ location, saved, selected, reasons });
+    };
+  }
+  scan("Saved practices", () => {
+    for (const practice of getActiveSavedScripts({ repair: false, throwOnError: true })) {
+      const add = documentRows(["Practice", practice.name, practice.date].filter(Boolean).join(" · "));
+      practice.plays.forEach((row, i) => add("Row " + (i + 1), row, row?.scriptPreShift));
+    }
+  });
+  scan("Wristbands", () => {
+    for (const band of storageManager.get(STORAGE_KEYS.SAVED_WRISTBANDS, [], { throwOnError: true })) {
+      if (!Array.isArray(band?.cards)) {
+        skipped.push(band?.title || "Untitled wristband");
+        continue;
+      }
+      const add = documentRows("Wristband · " + (band.title || "Untitled"));
+      band.cards.forEach((card, index) => {
+        for (const { play, custom, cellIdx } of getWristbandRecordCells(band, index)) {
+          const number = getWristbandRecordCellNumber(band, index, cellIdx);
+          add("Card " + (index + 1) + " · #" + number, play, custom?.playPreShift, getWristbandVariantId(play, custom));
+        }
+      });
+    }
+  });
+  scan("Call Sheet", () => {
+    const { sheet, categories, settings, label, unavailable } = _pbAuditSheet();
+    if (unavailable) return skipped.push("Call Sheet");
+    const add = documentRows(label);
+    const names = new Map(categories.map((cat) => [cat.id, settings.customNames?.[cat.id] || cat.name]));
+    for (const [id, category] of Object.entries(sheet)) {
+      for (const side of ["left", "right"]) {
+        category?.[side]?.forEach((row, i) =>
+          add((names.get(id) || id) + " · " + side + " " + (i + 1), row, row?.cellPreShift, String(row?.personnelVariantId || "").trim() || "base"));
+      }
+    }
+  });
+  scan("Game Plans", () => {
+    const boards = storageManager.get(STORAGE_KEYS.GAME_PLAN_BOARDS, {}, { throwOnError: true });
+    for (const [key, board] of Object.entries(boards)) {
+      if (!board?.assignments) {
+        skipped.push("Game Plan · " + key);
+        continue;
+      }
+      const add = documentRows("Game Plan · " + (key === "__unassigned__" ? "Unassigned" : key));
+      const boxes = _gpGetBoardBoxes(board, { includeHidden: true });
+      for (const [id, rows] of Object.entries(board.assignments || {})) {
+        const label = boxes.find((box) => box.id === id)?.label || id;
+        rows.forEach((row, i) => add(label + " · " + (i + 1), row, row?.cellPreShift, _gpAssignmentVariantId(row)));
+      }
+    }
+  });
+  return { groups, skipped, total, flagged };
+}

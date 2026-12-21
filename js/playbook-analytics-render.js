@@ -455,6 +455,15 @@ function renderPlaybookDataHealth(snapshot) {
         <button type="button" class="btn btn-sm" data-action="reviewHealthClassifications" data-arg="Aliases">Aliases (${audit.rows.filter((row) => row.aliases.length).length})</button>
       </div>
     </section>
+    <section class="pb-health-section pb-saved-calls">
+      <div class="pb-health-section-head">
+        <h4>Saved Calls</h4>
+        <button type="button" class="btn btn-sm" data-action="reviewSavedPlaybookCalls">Check saved calls</button>
+      </div>
+      <p class="pb-audit-note">Compare saved practices, wristbands, the current Call Sheet and all Game Plan boards with the Play Editor. Older wording may be intentional. This check leaves documents and the health score unchanged.</p>
+      <div role="status"></div>
+      <div class="pb-saved-results"></div>
+    </section>
     <div class="pb-health-guidance">
       ${issueCount === 0
       ? "No additional issues in the checks below."
@@ -596,4 +605,23 @@ function openPlaybookSanitizeIssue(encodedPayload) {
 function openPlaybookHealthCleanup() {
   closePlaybookDataHealth();
   openPlaybookSanitize();
+}
+
+function reviewSavedPlaybookCalls() {
+  const section = document.querySelector("#playbookDataHealthBody .pb-saved-calls");
+  if (!section || !isActionAllowedForRole("openPlaybookDataHealth")) return;
+  const { groups, skipped, total, flagged } = _pbScanSavedCalls();
+  section.querySelector('[role="status"]').textContent =
+    (total ? flagged + " of " + total + " placements to review." : "No placements checked.") +
+    (skipped.length ? " Incomplete check · Could not finish " + skipped.join(", ") + "." : "");
+  section.querySelector(".pb-saved-results").innerHTML = groups.map(({ title, rows }) => `
+    <details class="pb-health-group">
+      <summary>${escapeHtml(title)} · ${rows.length} to review</summary>
+      <ul>${rows.map(({ location, saved, selected, reasons }) => `
+        <li>
+          <strong>${escapeHtml(location)} · ${escapeHtml([preShiftPrefix(selected), _pbHealthPlayTitle(saved)].filter(Boolean).join(" "))}</strong>
+          ${reasons.map((reason) => `<span>${escapeHtml(reason)}</span>`).join("")}
+        </li>`).join("")}
+      </ul>
+    </details>`).join("");
 }

@@ -494,3 +494,69 @@ test("Exact call comparisons distinguish motion, tags and protection but ignore 
     return [_pbHealthExactKey, callSheetCountKey].map((key) => new Set(rows.map((row) => key(row))).size);
   })).toEqual([4, 4]);
 });
+
+test("Saved Calls checks editor changes across documents without rewriting placements", async ({ page }) => {
+  await page.evaluate(() => {
+    const live = plays[0];
+    live.preShifts = ["Zip"];
+    live.personnelVariants = [{ id: "big", personnel: "12", overrides: { formation: "Heavy" } }];
+    const old = { ...live, formation: "Rex", preShifts: ["Hag", "Zip"] };
+    const rep = { ...createScriptPlayFromPlaybook(old), scriptPreShift: "Hag", notes: "Keep" };
+    const other = { ...live, id: "deleted-source" };
+    storageManager.set(STORAGE_KEYS.SAVED_SCRIPTS, [
+      { id: "a", name: "Tuesday <em>test</em>", plays: [{ isSeparator: true }, rep, { ...live, notes: "Local", scriptPreShift: " ZIP " }] },
+      { id: "b", name: "Deleted", deletedAt: "2026-01-01", plays: [rep] },
+    ]);
+    storageManager.set(STORAGE_KEYS.SAVED_WRISTBANDS, [{
+      id: "w", title: "Friday", cards: [{ data: [old, old, live] }],
+      cellStyles: { "0-0": { personnelVariantId: "big" }, "0-1": { playPreShift: "Hag", personnelVariantId: "gone" },
+        "0-2": { preShift: "Manual" } },
+    }]);
+    callSheetNeedsInit = false;
+    callSheet = { scout: { left: [{ _blank: true }, { ...live, cellPreShift: "HAG" }], right: [{ _divider: true }] } };
+    storageManager.set(STORAGE_KEYS.GAME_PLAN_BOARDS, {
+      Away: { assignments: { scout: [other, { ...live, personnel: "10" }] } },
+      Home: { assignments: { scout: [{ ...live, personnelVariantId: "gone" }] } },
+    });
+  });
+  const health = await openReport(page, "openPlaybookDataHealth", "Playbook Data Health");
+  const panel = section(health, "Saved Calls");
+  const snapshot = () => page.evaluate(() => JSON.stringify([plays, callSheet, ...[
+    STORAGE_KEYS.SAVED_SCRIPTS, STORAGE_KEYS.SAVED_WRISTBANDS, STORAGE_KEYS.GAME_PLAN_BOARDS,
+  ].map((key) => storageManager.get(key))]));
+  const before = await snapshot();
+  const check = panel.getByRole("button", { name: "Check saved calls" });
+  await check.click();
+  await expect(panel.getByRole("status")).toHaveText("6 of 9 placements to review.");
+  await expect(panel.locator("details")).toHaveCount(5);
+  await expect(panel.locator("em")).toHaveCount(0);
+  for (const summary of await panel.locator("summary").all()) await summary.click();
+  await expect(panel).toContainText("Row 2 · HAG →");
+  await expect(panel).toContainText("Rex → Trips");
+  await expect(panel).toContainText("Personnel package unavailable · gone");
+  await expect(panel).toContainText("Pre-Shift “HAG” removed");
+  await expect(panel).toContainText("No unique Playbook match");
+  await expect(panel).toContainText("10 → 11");
+  await check.click();
+  expect(await snapshot()).toBe(before);
+});
+
+test("Saved Calls reports incomplete reads and never guesses an ambiguous legacy source", async ({ page }) => {
+  const health = await openReport(page, "openPlaybookDataHealth", "Playbook Data Health");
+  const panel = section(health, "Saved Calls");
+  await page.evaluate(() => {
+    const legacy = { ...plays[0] };
+    delete legacy.id;
+    storageManager.set(STORAGE_KEYS.SAVED_WRISTBANDS, [
+      { title: "Unreadable" },
+      { title: "Good", cards: [{ data: [legacy, { ...plays[0], seasonMediaIsolated: true, mediaId: plays[0].id }] }] },
+    ]);
+  });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await panel.getByRole("button", { name: "Check saved calls" }).click();
+  await expect(panel.getByRole("status")).toContainText("Incomplete check");
+  await expect(panel.getByRole("status")).toContainText("Unreadable");
+  await panel.locator("summary").filter({ hasText: "Good" }).click();
+  await expect(panel.getByText("No unique Playbook match", { exact: true })).toHaveCount(2);
+  expect(await panel.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+});

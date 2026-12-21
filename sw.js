@@ -10,7 +10,7 @@
  *   - Stale-while-revalidate for other same-origin assets
  */
 
-const CACHE_NAME = "bcoffense-v2257";
+const CACHE_NAME = "bcoffense-v2258";
 
 const NETWORK_FIRST_PATTERNS = [
   /\/index\.html$/,

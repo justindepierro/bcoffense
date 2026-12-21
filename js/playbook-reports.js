@@ -992,7 +992,7 @@ function _pbAuditSheet() {
     const { nextFront, nextBack } = buildCallSheetCategoryLists(settings);
     return { sheet: sheet || {}, categories: [...nextFront, ...nextBack], settings, label: sheet ? "Saved Call Sheet" : "No saved Call Sheet" };
   } catch {
-    return { sheet: {}, categories: [], settings: {}, label: "Call Sheet unavailable · placements skipped" };
+    return { sheet: {}, categories: [], settings: {}, unavailable: true, label: "Call Sheet unavailable · placements skipped" };
   }
 }
 
