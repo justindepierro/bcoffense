@@ -1910,6 +1910,13 @@ function getPlayPersonnelOptions(play) {
   return options;
 }
 
+// Read the saved selection even after withdrawal. Approval checks must
+// validate it separately against the current Playbook definition.
+function getRequestedPersonnelVariantId(play) {
+  return String(play?.scriptPersonnelVariantId || "").trim() ||
+    String(play?.personnelVariantId || "").trim() || "base";
+}
+
 function getPlayPersonnelVariant(play, variantId = "base") {
   const requested = normalizePersonnelVariantText(variantId) || "base";
   return getPlayPersonnelOptions(play).find((option) => option.id === requested) || null;

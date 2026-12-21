@@ -1783,7 +1783,8 @@ function handleFileUpload(event) {
 
         const callCounts = new Map();
         for (const play of parsed) {
-          const key = _mFullKey(play);
+          if (!String(play?.play || "").trim()) continue;
+          const key = workflowCallKey(play);
           callCounts.set(key, (callCounts.get(key) || 0) + 1);
         }
         const duplicateGroups = [...callCounts.values()].filter((count) => count > 1).length;

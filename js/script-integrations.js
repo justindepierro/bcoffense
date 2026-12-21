@@ -2,26 +2,6 @@
    Practice Script — outbound Game Plan and Wristband integrations
    ========================================================================= */
 
-const SCRIPT_WRISTBAND_IDENTITY_FIELDS = [
-  "type",
-  "scriptPreShift",
-  "personnel",
-  "formation",
-  "formTag1",
-  "formTag2",
-  "under",
-  "back",
-  "shift",
-  "motion",
-  "protection",
-  "lineCall",
-  "play",
-  "playTag1",
-  "playTag2",
-  "basePlay",
-  "oneWord",
-];
-
 function _scriptIntegrationPlaySnapshot(scriptPlay) {
   const playbookPlay = resolveWorkflowPlay(scriptPlay);
   const snapshot = {
@@ -56,7 +36,7 @@ function _getScriptIntegrationSource() {
 
 function _scriptCallSheetHandoffPlay(play) {
   const { scriptPreShift, ...base } = play;
-  const call = { ...base, personnelVariantId: getScriptPersonnelVariantId(play) };
+  const call = { ...base, personnelVariantId: getRequestedPersonnelVariantId(play) };
   if (scriptPreShift) call.cellPreShift = scriptPreShift;
   else delete call.cellPreShift;
   return call;
@@ -178,23 +158,22 @@ async function sendScriptToGamePlan(trigger = document.activeElement) {
   if (typeof showTab === "function") showTab("gameplan");
 }
 
+// Compare the numbered call, independent of rep IDs, coaching notes and
+// changes to the linked Playbook wording. Keep practice-only tags distinct.
 function _scriptIntegrationCallIdentity(play) {
-  if (typeof getPlayCompareKey === "function") {
-    return getPlayCompareKey(play, SCRIPT_WRISTBAND_IDENTITY_FIELDS);
-  }
-  if (typeof getPlayIdentityKey === "function") {
-    return getPlayIdentityKey(play, SCRIPT_WRISTBAND_IDENTITY_FIELDS, {
-      canonical: true,
-    });
-  }
-  return [
-    play.type,
-    play.personnel,
-    play.formation,
-    play.play,
-    play.playTag1,
-    play.playTag2,
-  ].join("|");
+  const source = workflowLocationKey(play) ||
+    [play.seasonMediaIsolated === true, workflowCallKey(play)];
+  const tags = (value) => getSharedCustomTagEntries(value)
+    .map((entry) => formatSharedCustomTagEntryText(entry).trim().toLowerCase());
+  return JSON.stringify([
+    source, getRequestedPersonnelVariantId(play), preShiftPrefix(play.scriptPreShift),
+    tags(play.scriptFormationTags), tags(play.scriptBackTags),
+    normalizeScriptPersonnelOverride(play.scriptPersonnelOverride),
+  ]);
+}
+
+function uniqueScriptWristbandCalls(rows) {
+  return _uniqueScriptIntegrationPlays(rows.map(getScriptDisplayPlay), _scriptIntegrationCallIdentity);
 }
 
 function _scriptWristbandCardName(baseName, cardNumber, cardCount) {
@@ -233,14 +212,14 @@ async function sendScriptToWristband(trigger = document.activeElement) {
     showToast("Add plays to the Script first.", { type: "warning" });
     return;
   }
-  const wristbandPlays = source.plays.map(getScriptDisplayPlay);
-  const uniquePlays = _uniqueScriptIntegrationPlays(wristbandPlays, _scriptIntegrationCallIdentity);
+  const uniquePlays = uniqueScriptWristbandCalls(source.plays);
   const repeatedCount = source.plays.length - uniquePlays.length;
   const user = getCurrentAuthUser();
   const sourceState = JSON.stringify(source);
   const wristbandState = _gpWristbandTransferFingerprint();
+  const preventDuplicates = wbPreventDuplicates;
   const checkTransferContext = () => {
-    if (user !== getCurrentAuthUser() || sourceState !== JSON.stringify(_getScriptIntegrationSource()) ||
+    if (user !== getCurrentAuthUser() || preventDuplicates !== wbPreventDuplicates || sourceState !== JSON.stringify(_getScriptIntegrationSource()) ||
         wristbandState !== _gpWristbandTransferFingerprint()) {
       showToast("The Practice Script or Wristband changed. Review the transfer again.", { type: "warning" });
       return false;
@@ -266,6 +245,7 @@ async function sendScriptToWristband(trigger = document.activeElement) {
   const scriptName =
     document.getElementById("scriptName")?.value || "Practice Script";
   let added = 0;
+  let alreadyPresent = 0;
 
   if (mode === "option1") {
     const reusableStarter =
@@ -326,6 +306,15 @@ async function sendScriptToWristband(trigger = document.activeElement) {
       { length: existingCards },
       (_, offset) => (currentCardIndex + offset) % existingCards,
     );
+    const existing = preventDuplicates
+      ? new Set(_gpVisibleWristbandCalls(cardOrder).map(_scriptIntegrationCallIdentity))
+      : new Set();
+    const missing = uniquePlays.filter((play) => !existing.has(_scriptIntegrationCallIdentity(play)));
+    alreadyPresent = uniquePlays.length - missing.length;
+    if (!missing.length) {
+      showToast("All selected calls are already on the Wristband.", { type: "info" });
+      return;
+    }
     const emptyCells = wristbandCards.length
       ? cardOrder.reduce(
           (total, cardIndex) => total + getWristbandEmptyCellIndexes(cardIndex).length,
@@ -339,12 +328,12 @@ async function sendScriptToWristband(trigger = document.activeElement) {
       return;
     }
     const shouldContinue = await _confirmScriptWristbandTrim(
-      uniquePlays.length,
+      missing.length,
       emptyCells,
       trigger,
     );
     if (!shouldContinue || !checkTransferContext()) return;
-    const playsToAdd = uniquePlays.slice(0, emptyCells);
+    const playsToAdd = missing.slice(0, emptyCells);
 
     mutateWristbandState(() => {
       if (wristbandCards.length === 0) {
@@ -389,7 +378,9 @@ async function sendScriptToWristband(trigger = document.activeElement) {
     );
   }
   showToast(
-    `Sent ${added} Script play${added === 1 ? "" : "s"} to the Wristband${repeatedCount ? ` (${repeatedCount} repeat${repeatedCount === 1 ? "" : "s"} skipped)` : ""}.`,
+    `Sent ${added} Script play${added === 1 ? "" : "s"} to the Wristband.` +
+      (repeatedCount ? ` ${repeatedCount} repeat${repeatedCount === 1 ? "" : "s"} skipped.` : "") +
+      (alreadyPresent ? ` ${alreadyPresent} already on the Wristband.` : ""),
     { type: "success", duration: 4000, actionLabel: "→ Wristband", action: () => showTab("wristband") },
   );
 }

@@ -1627,7 +1627,7 @@ function findPlayOnWristband(play) {
   // A repaired link outranks even an earlier same-source cell. Only try
   // unique legacy wording after checking the entire band for durable links.
   const sourceId = getStablePlaySourceId(play);
-  const variant = play.scriptPersonnelVariantId || play.personnelVariantId || "base";
+  const variant = getRequestedPersonnelVariantId(play);
   let sourceNumber = null;
   const textMatches = [];
   const normalizeWristbandLabel = (value) => typeof normalizePlayCompareValue === "function"

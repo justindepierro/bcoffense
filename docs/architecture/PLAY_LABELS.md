@@ -1,6 +1,13 @@
 # How BCOffense labels a play
 
-Updated for v2256. Use this guide when a call looks assigned somewhere unexpected.
+Updated for v2257. Use this guide when a call looks assigned somewhere unexpected.
+
+## What counts as a duplicate?
+
+- **Playbook Health and the CSV import summary** compare the full call, including motion, protection, line call, tags and tempo. Differences in practice notes or preferred downs alone still produce a match for review. Review the coaching details before combining rows.
+- **Script** keeps every practice rep. The On badge needs a unique Playbook match and the selected personnel package. An ambiguous older row cannot mark every same-name play.
+- **Script to Wristband** and **Create from Script** count a repeated call once. Different source plays, seasons, personnel packages, starting shifts and practice formation or back tags stay separate. With Prevent Duplicates on, **Fill empty cells** also skips matching calls already visible on a card. Turn it off to place another copy. Building a new card always starts a separate set.
+- **Call Sheet Index Cards** keep separate linked sources and tagged calls. Existing cards still recognize older saved keys and formatting. If a legacy key could refer to multiple sources after a refresh, review that card before printing.
 
 ## After a Play Editor change
 
@@ -247,6 +254,6 @@ The editor shows preference matches for the active Call Sheet rules. It does not
 
 ## Boundaries and regression checks
 
-Keep search, similarity reports, import repair and automatic placement separate from evidence of membership. Auto-fill deduplicates by source and personnel version, falling back to `csPlayKey` for unresolved legacy calls. `_gpPlaySignature` still underlies board selection and some transfer operations. Neither proves which current Playbook row owns a historical placement. Changes to those write paths need separate duplicate, save, undo and restore tests. This pass does not rewrite existing assignments.
+Keep search, similarity reports, import repair and automatic placement separate from evidence of membership. Call Sheet auto-fill compares source, personnel version and Pre-Shift. It uses the full call for unresolved legacy copies. Board controls and older Index Cards can still reference content signatures. A signature alone cannot prove which current Playbook row owns a historical placement.
 
 Run [identity cases](../../tests/gameplan-playbook-filter-contract.test.mjs) and the desktop specs for [teaching and cross-screen labels](../../tests/specs/153-desktop-play-readiness.spec.js), [coverage](../../tests/specs/60-desktop-gameplan-smart.spec.js), [wristband repair](../../tests/specs/144-desktop-script-wristband-controls.spec.js) and [board plus tag filters](../../tests/specs/101-desktop-playbook-filters.spec.js). Keep a same-name pair with different IDs, an old renamed copy, a missing source, ambiguous legacy copies, an isolated season, two personnel versions and a Holding-only call in the test set.

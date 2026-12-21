@@ -3433,7 +3433,7 @@ test("Index Card refresh aliases remain retryable after settings and library wri
     const oldPlay = { playbookId: "linked-play", play: "Before" };
     callSheet["2nd-medium"].left = [oldPlay];
     const card = _csNewCard("Card");
-    card.front = [{ id: "bucket", categoryId: "2nd-medium", hash: "left", playKeys: [_csIndexIdentity(oldPlay)] }];
+    card.front = [{ id: "bucket", categoryId: "2nd-medium", hash: "left", playKeys: [_csLegacyIndexIdentity(oldPlay)] }];
     card.libraryId = "linked-card";
     callSheetSettings.indexCards = [card];
     _csIndexCardId = card.id;
@@ -3506,7 +3506,7 @@ test("ambiguous refreshed Index Card identities are not reassigned to another pl
     const second = { playbookId: "second", formation: "Trips", play: "Power" };
     callSheet["2nd-medium"].left = [first, second];
     const card = _csNewCard("Card");
-    card.front = [{ id: "bucket", categoryId: "2nd-medium", hash: "left", playKeys: [_csIndexIdentity(first)] }];
+    card.front = [{ id: "bucket", categoryId: "2nd-medium", hash: "left", playKeys: [_csLegacyIndexIdentity(first)] }];
     callSheetSettings.indexCards = [card];
     plays = [{ id: "first", formation: "Trips", play: "Power A" }, { id: "second", formation: "Trips", play: "Power B" }];
     refreshCallSheetFromPlaybook();
@@ -3622,7 +3622,7 @@ test("structural rows are excluded from play-use and duplicate indexes", async (
     callSheet["2nd-medium"].left = [{ _blank: true }, { _divider: true, label: "A" }];
     callSheet["2nd-long"].left = [{ _divider: true, label: "B" }];
     callSheet["2nd-medium"].right = [{ play: "Real call" }];
-    const emptyKey = csPlayKey({});
+    const emptyKey = callSheetCountKey({});
     return {
       used: getCallSheetUsedPlayKeys().has(emptyKey),
       duplicate: buildDuplicateMap()[emptyKey] || 0,
@@ -3831,4 +3831,49 @@ test("Index Card planning leaves restricted, unmatched and overflow calls off th
   expect(result[0]).toMatchObject({ count: 6, skipped: 2 });
   expect(result[0].ids).not.toContain("must-haves");
   expect(result[1]).toEqual({ count: 1, skipped: 7, ids: ["base-pass"] });
+});
+
+test("Index Card identities separate lookalikes and preserve the selected source across edits", async ({ page }) => {
+  const result = await page.evaluate(() => {
+    const first = { id: "first", formation: "Rex", play: "Glitch", personnel: "11" };
+    const second = { ...first, id: "second" };
+    const isolated = { ...first, seasonMediaIsolated: true, mediaId: first.id };
+    const shifted = { ...first, cellPreShift: "Hag" };
+    const heavy = { ...first, personnelVariantId: "heavy" };
+    const rows = [first, second, isolated, shifted, heavy, { ...first, notes: "Same call" }];
+    callSheet["2nd-medium"].left = rows;
+    const bucket = { id: "bucket", categoryId: "2nd-medium", hash: "left" };
+    const scoped = { ...bucket, playKeys: [_csIndexIdentity(second)] };
+    const visible = _csBucketRows(bucket).map(({ play }) => play.id);
+    const before = _csBucketRows(scoped).map(({ play }) => play.id);
+    const card = _csNewCard("Linked");
+    card.front = [scoped];
+    callSheetSettings.indexCards = [card];
+    callSheet["2nd-medium"].left = [second, first];
+    plays = [{ ...second, play: "New name" }, first];
+    invalidateFilterCache();
+    refreshCallSheetFromPlaybook();
+    const after = _csBucketRows(scoped).map(({ play }) => play.id);
+    return { visible, before, after };
+  });
+  expect(result).toEqual({ visible: ["first", "second", "first", "first", "first"], before: ["second"], after: ["second"] });
+});
+
+test("Index Card reads stored wording aliases and exclusions without rewriting them", async ({ page }) => {
+  expect(await page.evaluate(() => {
+    const old = { playbookId: "old", formation: "Trips", play: "Counter", cellPreShift: "Hag" };
+    const current = { ...old, play: "Counter Updated" };
+    const excluded = { playbookId: "hide", play: "Mesh" };
+    const legacy = _csLegacyIndexIdentity(old);
+    const bucket = {
+      id: "bucket", categoryId: "2nd-medium", hash: "left",
+      playKeys: [legacy, _csLegacyIndexIdentity(excluded)], excludedPlayKeys: [_csLegacyIndexIdentity(excluded)],
+      family: { ["play:" + legacy]: { compact: true } },
+      identityAliases: [{ key: legacy, sourceId: "old", identities: [legacy, _csLegacyIndexIdentity(current)] }],
+    };
+    callSheet["2nd-medium"].left = [excluded, { ...current, playbookId: "lookalike" }, current];
+    const before = JSON.stringify(bucket);
+    const rows = _csBucketRows(bucket);
+    return [rows.map((row) => row.play.playbookId), _csIndexCompact(bucket, rows[0]), JSON.stringify(bucket) === before];
+  })).toEqual([["old"], true, true]);
 });

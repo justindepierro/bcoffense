@@ -484,12 +484,12 @@ function readWristbandPracticeSource(link = null) {
     const record = getActiveSavedScripts({ repair: false }).find(({ id }) => String(id) === String(scriptId));
     return record ? {
       label: record.name || "Saved Practice",
-      plays: (record.plays || []).filter((play) => play && !play.isSeparator).map(getScriptDisplayPlay),
+      plays: uniqueScriptWristbandCalls((record.plays || []).filter((play) => play && !play.isSeparator)),
     } : null;
   }
   return {
     label: document.getElementById("scriptName")?.value.trim() || "Practice Script",
-    plays: script.filter((play) => play && !play.isSeparator).map(getScriptDisplayPlay),
+    plays: uniqueScriptWristbandCalls(script.filter((play) => play && !play.isSeparator)),
   };
 }
 
@@ -582,8 +582,7 @@ function readWristbandLinkedSource(source) {
     const practice = readWristbandPracticeSource(source);
     return practice && {
       ...practice,
-      matches: (left, right) => gamePlanTransferCallsMatch(left, right) &&
-        _scriptIntegrationCallIdentity(left) === _scriptIntegrationCallIdentity(right),
+      matches: (left, right) => _scriptIntegrationCallIdentity(left) === _scriptIntegrationCallIdentity(right),
     };
   }
   const board = _gpReadWristbandTransferSource(source);

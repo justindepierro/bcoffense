@@ -62,34 +62,23 @@ function updateAvailableActionsUI(filteredCount, pageEntries) {
   }
 }
 
-function getAvailableLegacyCallKey(play, variantId) {
-  return JSON.stringify([play.formation || "", play.protection || "", play.play || "", variantId]);
-}
-
 function syncAvailableScriptPresence() {
   const rows = document.querySelectorAll("#availablePlays .script-library-row");
   if (!rows.length) return;
 
-  const linkedCalls = new Set();
-  const legacyCalls = new Set();
+  // Mark the source and package, regardless of how many reps or starting
+  // shifts use it. Ambiguous legacy wording cannot mark several rows.
+  const linkedCalls = new Map();
   for (const item of script) {
-    if (item.isSeparator) continue;
-    const variantId = getScriptPersonnelVariantId(item);
-    if (item.playbookId || item.sourcePlayId || item.originalPlayId || item.seasonMediaIsolated) {
-      linkedCalls.add(JSON.stringify([getStablePlaySourceId(item), variantId]));
-    } else {
-      // Older scripts can have a generated row ID without a Playbook link.
-      legacyCalls.add(getAvailableLegacyCallKey(item, variantId));
-    }
+    const call = resolveScriptPracticeCall(item);
+    if (!call) continue;
+    if (!linkedCalls.has(call.source)) linkedCalls.set(call.source, new Set());
+    linkedCalls.get(call.source).add(call.variant);
   }
 
   for (const row of rows) {
     const play = plays[Number(row.dataset.idx)];
-    const variantId = row.dataset.personnelVariantId;
-    const onScript = Boolean(play && (
-      linkedCalls.has(JSON.stringify([getStablePlaySourceId(play), variantId])) ||
-      legacyCalls.has(getAvailableLegacyCallKey(play, variantId))
-    ));
+    const onScript = !!linkedCalls.get(play)?.has(row.dataset.personnelVariantId);
     row.classList.toggle("in-script", onScript);
     row.querySelector(".in-script-badge").hidden = !onScript;
   }

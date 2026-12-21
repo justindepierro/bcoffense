@@ -1027,7 +1027,7 @@ function getWristbandEffectiveCellPlay(play, custom, sourcePlay = null) {
 // A cell selection outranks an incoming Script version. Keep the number
 // tied to that version even if its Playbook definition has been removed.
 function getWristbandVariantId(play, custom) {
-  return String(custom?.personnelVariantId || play.scriptPersonnelVariantId || play.personnelVariantId || "base").trim();
+  return String(custom?.personnelVariantId || "").trim() || getRequestedPersonnelVariantId(play);
 }
 
 // Read-only projection for counts, exports and handoffs. Retain the card's

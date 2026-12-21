@@ -178,9 +178,7 @@ for (const [path, start, end] of [
   assert(first >= 0 && last > first, `Missing test section ${start}`);
   vm.runInContext(file.slice(first, last), context);
 }
-context.csPlayKey = (play) => context.getPlayCompareKey(play, "core");
-context._gpPlaySignature = context.csPlayKey;
-context._scriptIntegrationCallIdentity = context.csPlayKey;
+context._gpPlaySignature = (play) => context.getPlayCompareKey(play, "gameplan");
 context._gpAssignmentVariantId = () => "base";
 context._gpActiveOpponentKey = () => "opponent";
 context._gpLoadBoards = () => ({ opponent: structuredClone(context.board) });

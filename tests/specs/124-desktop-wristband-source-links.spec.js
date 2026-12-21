@@ -239,3 +239,89 @@ test("sending a selected Script period fills only unreserved Wristband slots", a
   }))).toEqual({ reserved: null, calls: [[tracked.id, "21"], [stale.id, "11"]] });
   await page.screenshot({ path: testInfo.outputPath("script-period-fills-open-slots.png"), animations: "disabled", scale: "css" });
 });
+
+test("Script and Wristband count exact calls once without losing lookalikes, shifts or reps", async ({ page }) => {
+  await startClassic(page);
+  const result = await page.evaluate(async (first) => {
+    plays = [first, { ...first, id: "other", mediaId: "play:other" },
+      { ...first, id: "season", seasonMediaIsolated: true, mediaId: first.id }];
+    invalidateFilterCache();
+    const rep = (i, fields = {}) => ({ ...createScriptPlayFromPlaybook(plays[i]), ...fields });
+    script = [
+      rep(0), rep(0, { notes: "another period", reps: 3 }), rep(1), rep(2),
+      rep(0, { scriptPreShift: "Hag" }), rep(0, { scriptPreShift: " HAG " }),
+      rep(0, { scriptPreShift: "Zip" }), rep(0, { scriptPersonnelVariantId: "audit-heavy" }),
+      rep(0, { scriptFormationTags: "Nasty" }),
+    ];
+    const original = JSON.stringify(script);
+    const outgoing = _getScriptIntegrationSource().plays.map(getScriptDisplayPlay);
+    const unique = _uniqueScriptIntegrationPlays(outgoing, _scriptIntegrationCallIdentity);
+    const prompt = showPrompt;
+    const choice = showChoice;
+    const confirm = confirmWristbandHandoffPersistence;
+    try {
+      showPrompt = async () => "Linked";
+      showChoice = async () => "option2";
+      confirmWristbandHandoffPersistence = async () => true;
+      await createWristbandCardFromScript();
+      const linked = readWristbandLinkedSource(wristbandCards[currentCardIndex]._source);
+      const cells = _gpVisibleWristbandCalls([currentCardIndex]);
+      const matches = linked.plays.map((play) => cells.filter((cell) => linked.matches(play, cell)).length);
+      const count = () => wristbandCards.reduce((n, card) => n + card.data.filter(Boolean).length, 0);
+      const created = count();
+      await sendScriptToWristband();
+      const repeated = count();
+      wbPreventDuplicates = false;
+      await sendScriptToWristband();
+      return { unique: unique.length, matches, created, repeated, allowed: count(), intact: original === JSON.stringify(script) };
+    } finally {
+      showPrompt = prompt;
+      showChoice = choice;
+      confirmWristbandHandoffPersistence = confirm;
+    }
+  }, tracked);
+  expect(result).toEqual({ unique: 7, matches: Array(7).fill(1), created: 7, repeated: 7, allowed: 14, intact: true });
+});
+
+test("Script presence respects seasons, unresolved IDs and ambiguous older calls", async ({ page }) => {
+  await goToTab(page, "script");
+  const result = await page.evaluate((first) => {
+    plays = [first, { ...first, id: "other" }, { ...first, seasonMediaIsolated: true, mediaId: first.id }];
+    invalidateFilterCache();
+    populateFilters();
+    const marked = (item) => {
+      script = [item];
+      renderAvailablePlays();
+      return [...document.querySelectorAll("#availablePlays .script-library-row.in-script")].map((row) => row.dataset.idx);
+    };
+    const { id, mediaId, ...legacy } = first;
+    return [marked(createScriptPlayFromPlaybook(first)), marked(legacy), marked({ ...first, id: "removed" }),
+      marked(createScriptPlayFromPlaybook(plays[2])), marked({ ...first, scriptPersonnelVariantId: "withdrawn" })];
+  }, tracked);
+  expect(result).toEqual([["0"], [], [], ["2"], []]);
+});
+
+test("Game Plan and Call Sheet agree on personnel, shifted calls, and same-name sources", async ({ page }) => {
+  const result = await page.evaluate((first) => {
+    plays = [first, { ...first, id: "other", mediaId: "play:other" },
+      { ...first, id: "season", seasonMediaIsolated: true, mediaId: first.id }];
+    invalidateFilterCache();
+    const calls = [
+      ...plays, { ...first, notes: "Repeated rep" },
+      { ...first, scriptPreShift: "Hag" }, { ...first, scriptPreShift: " hag " },
+      { ...first, scriptPreShift: "Zip" }, { ...first, scriptPersonnelVariantId: "audit-heavy" },
+      { ...first, scriptPersonnelVariantId: "audit-heavy", scriptPreShift: "Hag" },
+    ].map(_scriptCallSheetHandoffPlay);
+    const board = _gpCreateEmptyBoard();
+    const plan = _gpPlanIncomingCalls(board, calls, "Run");
+    board.assignments.Run = plan.byBox.Run;
+    return {
+      board: plan.count, retry: _gpPlanIncomingCalls(board, calls, "Run").count,
+      sheet: new Set(calls.map(callSheetCountKey)).size,
+      compact: new Set(calls.map(_csIndexIdentity)).size,
+      wristband: _gpUniqueWristbandCalls(calls).length,
+      withdrawn: _scriptCallSheetHandoffPlay({ ...first, scriptPersonnelVariantId: "retired" }).personnelVariantId,
+    };
+  }, tracked);
+  expect(result).toEqual({ board: 7, retry: 0, sheet: 7, compact: 7, wristband: 7, withdrawn: "retired" });
+});

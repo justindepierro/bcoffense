@@ -36,17 +36,39 @@ function _csIndexPlayKey(play, hash, index) {
   return [hash, play?.id || play?.playId || play?._id || "", play?.wristbandNumber || "", play?.personnel || "", play?.formation || "", play?.protection || "", play?.play || "", index].join("|");
 }
 function _csIndexIdentity(play) {
+  // A saved card can contain separate tagged calls from one source.
+  // Include the wording as well as the source, package and starting shift.
+  if (!getStablePlaySourceId(play)) return _csLegacyIndexIdentity(play);
+  return JSON.stringify([callSheetPlacementKey(play), workflowCallKey(play)]);
+}
+
+function _csLegacyIndexIdentity(play) {
   if (play?.cellPreShift) {
     const { cellPreShift, ...base } = play;
-    return JSON.stringify([_csIndexIdentity(base), preShiftPrefix(cellPreShift)]);
+    return JSON.stringify([_csLegacyIndexIdentity(base), preShiftPrefix(cellPreShift)]);
   }
   // Saved card aliases use the original content key across board revisions.
   if (typeof _gpPlaySignature === "function") return `${_gpPlaySignature(play)}::personnel=${_gpAssignmentVariantId(play)}`;
   if (typeof getPlayIdentityKey === "function") return getPlayIdentityKey(play, "callsheet-index", { trim: false });
   return [play?.personnel, play?.formation, play?.protection, play?.play, play?.personnelVariantId || "base"].map((value) => String(value || "").trim()).join("|");
 }
-function _csIndexBucketIdentity(bucket, play) {
+// Prior cards stored call wording in their membership and formatting keys.
+// Read that spelling only where the card actually references it.
+function _csStoredIndexIdentity(bucket, play) {
   const identity = _csIndexIdentity(play);
+  if (!getStablePlaySourceId(play) || _csSafeList(bucket?.playKeys).includes(identity) ||
+      _csSafeList(bucket?.excludedPlayKeys).includes(identity) || bucket?.family?.[`play:${identity}`]) return identity;
+  const old = _csLegacyIndexIdentity(play);
+  if (_csSafeList(bucket?.playKeys).includes(old) || _csSafeList(bucket?.excludedPlayKeys).includes(old) ||
+      bucket?.family?.[`play:${old}`] || _csSafeList(bucket?.identityAliases).some((entry) =>
+        entry?.sourceId === getStablePlaySourceId(play) &&
+        Boolean(entry.seasonMediaIsolated) === (play.seasonMediaIsolated === true) &&
+        _csSafeList(entry.identities).includes(old))) return old;
+  return identity;
+}
+
+function _csIndexBucketIdentity(bucket, play) {
+  const identity = _csStoredIndexIdentity(bucket, play);
   const sourceId = getStablePlaySourceId(play);
   if (!sourceId) return identity;
   const matches = _csSafeList(bucket?.identityAliases).filter((entry) =>
@@ -64,14 +86,16 @@ function _csIndexBucketIdentity(bucket, play) {
     const sides = side === "both" ? ["left", "right"] : [side];
     if (sides.some((hash) => _csSafeList(data?.[hash]).some((row) =>
       row && (row.seasonMediaIsolated === true) === (play.seasonMediaIsolated === true) &&
-      getStablePlaySourceId(row) === sourceId && _csIndexIdentity(row) === alias.currentCall))) {
+      getStablePlaySourceId(row) === sourceId && _csStoredIndexIdentity(bucket, row) === alias.currentCall))) {
       return identity;
     }
   }
   return alias.key;
 }
 function _csReconcileIndexCardRefresh(changes) {
-  const identityChanges = changes.filter(({ oldPlay, newPlay }) => _csIndexIdentity(oldPlay) !== _csIndexIdentity(newPlay));
+  const identityChanges = changes.filter(({ oldPlay, newPlay }) =>
+    _csIndexIdentity(oldPlay) !== _csIndexIdentity(newPlay) ||
+    _csLegacyIndexIdentity(oldPlay) !== _csLegacyIndexIdentity(newPlay));
   if (!identityChanges.length) return;
   const replacements = new Map(identityChanges.map(({ oldPlay, newPlay }) => [oldPlay, newPlay]));
   let ambiguous = false;
@@ -89,7 +113,7 @@ function _csReconcileIndexCardRefresh(changes) {
       rows.forEach((play) => {
         const key = _csIndexBucketIdentity(bucket, play);
         const next = replacements.get(play) || play;
-        const nextIdentity = _csIndexIdentity(next);
+        const nextIdentity = _csStoredIndexIdentity(bucket, next);
         const sourceId = getStablePlaySourceId(play);
         const sourceKey = `${play.seasonMediaIsolated === true ? "isolated" : "normal"}:${sourceId}`;
         if (!groups.has(key)) groups.set(key, []);
@@ -98,7 +122,7 @@ function _csReconcileIndexCardRefresh(changes) {
         destinations.get(nextIdentity).add(key);
       });
       groups.forEach((items, key) => {
-        const changedItems = items.filter((item) => item.next !== item.play && _csIndexIdentity(item.play) !== item.nextIdentity);
+        const changedItems = items.filter((item) => item.next !== item.play && _csStoredIndexIdentity(bucket, item.play) !== item.nextIdentity);
         if (!changedItems.length) return;
         const sourceKeys = new Set(items.map((item) => item.sourceKey));
         const nextIdentities = new Set(items.map((item) => item.nextIdentity));
@@ -126,14 +150,15 @@ function _csReconcileIndexCardRefresh(changes) {
           aliases.push(alias);
         }
         // Keep prior signatures so Call Sheet undo can still resolve the same card entry.
-        const identities = new Set([..._csSafeList(alias.identities), ...items.map((item) => _csIndexIdentity(item.play)), first.nextIdentity]);
+        const identities = new Set([..._csSafeList(alias.identities), ...items.map((item) => _csStoredIndexIdentity(bucket, item.play)), first.nextIdentity]);
         alias.identities = [...identities];
         bucket.identityAliases = aliases;
         if (family && Object.keys(family).length && !Object.prototype.hasOwnProperty.call(bucket.family, `play:${key}`)) {
           bucket.family[`play:${key}`] = { ...family };
           delete bucket.family[`play:${key}`]._stableKey;
         }
-        if (callSheetShiftKey(first.play) !== callSheetShiftKey(first.next)) {
+        if (callSheetShiftKey(first.play) !== callSheetShiftKey(first.next) ||
+            _gpAssignmentVariantId(first.play) !== _gpAssignmentVariantId(first.next)) {
           // Move the scoped key in place so its former value is free for
           // another placement. Keep historical identities for undo/redo.
           for (const field of ["playKeys", "excludedPlayKeys"]) {

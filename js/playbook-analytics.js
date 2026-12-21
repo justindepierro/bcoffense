@@ -115,19 +115,9 @@ function _pbHealthCompactNorm(value) {
 }
 
 function _pbHealthExactKey(play) {
-  const hasIdentity = ["formation", "play", "personnel", "type"].some(
-    (key) => _pbHealthNorm(play?.[key]),
-  );
-  if (!hasIdentity) return "";
-  if (typeof getPlayCompareKey === "function") {
-    return getPlayCompareKey(play, "tag");
-  }
-  if (typeof getPlayIdentityKey === "function") {
-    return getPlayIdentityKey(play, "tag", { canonical: true });
-  }
-  return ["formation", "play", "personnel", "type"]
-    .map((key) => _pbHealthNorm(play?.[key]))
-    .join("|");
+  // Compare the full call. Labels, notes and coaching preferences alone
+  // do not distinguish two calls. Unnamed rows need missing-field review.
+  return String(play?.play || "").trim() ? workflowCallKey(play) : "";
 }
 
 function _pbHealthNearKey(play) {
@@ -610,8 +600,8 @@ function _pbHealthAnalyzeCsvRecommendations(analysis) {
   if (analysis.exactGroups.length) {
     addRecommendation({
       priority: "Medium",
-      title: "Remove duplicate rows from the source CSV",
-      detail: `${analysis.exactGroups.length} exact duplicate group${analysis.exactGroups.length === 1 ? "" : "s"} found after import.`,
+      title: "Review matching calls in the source CSV",
+      detail: `${analysis.exactGroups.length} exact duplicate group${analysis.exactGroups.length === 1 ? "" : "s"} found after import. Compare coaching preferences and assignments before merging.`,
       actionType: "edit",
       actionKey: String(analysis.exactGroups[0][0].index),
       actionLabel: "Review Rows",

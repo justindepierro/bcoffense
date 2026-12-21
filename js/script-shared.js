@@ -618,7 +618,7 @@ function normalizeScriptPersonnelOverride(value) {
 function resolveScriptPracticeCall(row) {
   const source = resolveWorkflowPlay(row);
   if (!source) return null;
-  const variant = row.scriptPersonnelVariantId || row.personnelVariantId || "base";
+  const variant = getRequestedPersonnelVariantId(row);
   if (variant !== "base") {
     const play = getEffectivePlayVariant(source, variant);
     return play?.personnelVariantId === variant ? { source, variant, play } : null;
@@ -674,8 +674,8 @@ function scriptPlanningState() {
 }
 
 function getScriptPersonnelVariantId(play) {
-  const requested = String(play?.scriptPersonnelVariantId || play?.personnelVariantId || "").trim();
-  if (!requested || typeof getPlayPersonnelVariant !== "function") return "base";
+  const requested = getRequestedPersonnelVariantId(play);
+  if (requested === "base" || typeof getPlayPersonnelVariant !== "function") return "base";
   return getPlayPersonnelVariant(play, requested) ? requested : "base";
 }
 
@@ -794,7 +794,7 @@ function refreshLinkedScriptPlaysFromPlaybook(sourcePlay) {
     // Match only a unique, explicit link in this season. A withdrawn version
     // stays on the practice for review, including its saved teaching data.
     if (getStablePlaySourceId(current) !== sourceId || resolveWorkflowPlay(current) !== sourcePlay) continue;
-    const variant = current.scriptPersonnelVariantId || current.personnelVariantId || "base";
+    const variant = getRequestedPersonnelVariantId(current);
     if (variant !== "base" && !getPlayPersonnelVariant(sourcePlay, variant)) continue;
     const overrides = getScriptPlaybookRefreshOverrides(current);
     if (variant !== "base") overrides.scriptPersonnelVariantId = variant;

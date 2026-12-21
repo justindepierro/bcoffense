@@ -316,8 +316,7 @@ function doImportFromCallSheet(separatorIndex, modal) {
       const isDupe = existingPlays.some((existingPlay) =>
         samePlayRef(existingPlay, csPlay) &&
         preShiftPrefix(existingPlay.scriptPreShift) === preShiftPrefix(csPlay.cellPreShift) &&
-        (existingPlay.scriptPersonnelVariantId || existingPlay.personnelVariantId || "base") ===
-          (csPlay.personnelVariantId || "base"));
+        getRequestedPersonnelVariantId(existingPlay) === _gpAssignmentVariantId(csPlay));
       if (isDupe) {
         skipped++;
         return;

@@ -484,3 +484,13 @@ test("An outdated audit row cannot open a replacement play at the same index", a
   await expect(report(page, "Edit Play")).toBeHidden();
   await closeReport(page, audit);
 });
+
+test("Exact call comparisons distinguish motion, tags and protection but ignore coaching preferences", async ({ page }) => {
+  await openReport(page, "openPlaybookDataHealth", "Playbook Data Health");
+  expect(await page.evaluate(() => {
+    const base = { formation: "Rex", play: "Glitch", type: "Run", personnel: "11" };
+    const rows = [base, { ...base, preferredDown: "3", notes: "Review" },
+      { ...base, motion: "Orbit" }, { ...base, playTag1: "Orbit" }, { ...base, protection: "Max" }];
+    return [_pbHealthExactKey, callSheetCountKey].map((key) => new Set(rows.map((row) => key(row))).size);
+  })).toEqual([4, 4]);
+});

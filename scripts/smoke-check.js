@@ -902,13 +902,13 @@ function checkPlayCompareKeyContracts() {
   }
 
   if (
-    !/function csPlayKey\(play\)[\s\S]*getPlayCompareKey\(play, "core"\)/.test(callSheet) ||
-    !/function _pbHealthExactKey\(play\)[\s\S]*getPlayCompareKey\(play, "tag"\)/.test(playbookAnalytics) ||
+    !/function callSheetCountKey\(play\)[\s\S]*?callSheetPlacementKey\(play\)[\s\S]*?workflowCallKey\(play\)/.test(callSheet) ||
+    !/function _pbHealthExactKey\(play\)[\s\S]*?workflowCallKey\(play\)/.test(playbookAnalytics) ||
     !/function _pbHealthNorm\(value\)[\s\S]*normalizePlayCompareValue\(value, \{ spaced: true \}\)/.test(playbookAnalytics) ||
     !/function _sanitizeComparableValue\(value\)[\s\S]*normalizePlayCompareValue\(value, \{ spaced: true \}\)/.test(playbookSanitize) ||
     !/isPlayOnHighlightedWristband = buildWorkflowLookup\(/.test(playbookFilters) ||
     !/function getPlayUsageIndex\(\)[\s\S]*resolveWorkflowPlay\(play\)/.test(scriptStorage) ||
-    !/getPlayCompareKey\(play, SCRIPT_WRISTBAND_IDENTITY_FIELDS\)/.test(scriptIntegrations) ||
+    !/function _scriptIntegrationCallIdentity\(play\)[\s\S]*?workflowLocationKey\(play\)[\s\S]*?getRequestedPersonnelVariantId\(play\), preShiftPrefix\(play\.scriptPreShift\)/.test(scriptIntegrations) ||
     !/getWristbandNumberForPlay\(play, matches\)/.test(extractFunctionSource(gameplan, "_gpWristbandNumberFor") || "") ||
     !/playsMatch\(play, wristbandPlay\)/.test(extractFunctionSource(callSheetFilters, "getWristbandNumberForPlay") || "")
   ) {

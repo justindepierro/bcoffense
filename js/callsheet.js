@@ -1574,15 +1574,6 @@ async function checkCallSheetDraft() {
 
 // ============ Duplicate Detection ============
 
-/**
- * Build a unique key for a play (for duplicate detection)
- */
-function csPlayKey(play) {
-  return typeof getPlayCompareKey === "function"
-    ? getPlayCompareKey(play, "core")
-    : getPlayIdentityKey(play, "core", { normalizeCase: true, trim: false });
-}
-
 function callSheetVariantKey(play) {
   const source = workflowLocationKey(play);
   return source ? JSON.stringify([source, _gpAssignmentVariantId(play)]) : "";
@@ -1676,7 +1667,7 @@ function getCallSheetLocalOverrides(snapshot) {
 // legacy rows without a unique Playbook reference.
 function callSheetCountKey(play) {
   return callSheetPlacementKey(play) ||
-    JSON.stringify(["legacy", csPlayKey(play), _gpAssignmentVariantId(play), callSheetShiftKey(play)]);
+    JSON.stringify(["legacy", play.seasonMediaIsolated === true, workflowCallKey(play), _gpAssignmentVariantId(play), callSheetShiftKey(play)]);
 }
 
 /**

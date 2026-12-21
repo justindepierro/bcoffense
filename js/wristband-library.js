@@ -164,7 +164,7 @@ function clearWbSearch() {
 function getWristbandUsageKey(play) {
   const linked = getStablePlaySourceId(play) ? play : resolveWorkflowPlay(play);
   if (!linked) return "";
-  return getStablePlaySourceId(linked) ? workflowLocationKey(linked) : playRefKey(linked);
+  return getStablePlaySourceId(linked) ? workflowLocationKey(linked) : workflowCallKey(linked);
 }
 
 function getWristbandPlayUsageMap() {
