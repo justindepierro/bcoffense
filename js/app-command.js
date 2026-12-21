@@ -431,7 +431,7 @@ function _visitCommandPlacements(name, fresh, add) {
     if (board?.assignments) {
       for (const box of _gpGetBoardBoxes(board, { includeHidden: true })) {
         const rows = board.assignments[box.id];
-        if (Array.isArray(rows)) rows.forEach((row, i) => add(row, box.label, i));
+        if (Array.isArray(rows)) rows.forEach((row, i) => add(row, box.label, i, { box: box.id, index: i }));
       }
     }
   }
@@ -442,7 +442,7 @@ function _visitCommandPlacements(name, fresh, add) {
       const name = context.settings?.customNames?.[cat.id] || cat.name;
       for (const side of ["left", "right"]) {
         const rows = context.sheet?.[cat.id]?.[side];
-        if (Array.isArray(rows)) rows.forEach((row, i) => add(row, name + " · " + side, i));
+        if (Array.isArray(rows)) rows.forEach((row, i) => add(row, name + " · " + side, i, { category: cat.id, side, index: i }));
       }
     }
   }
@@ -958,14 +958,17 @@ function _commandMatchContext(match, terms) {
 
 // Read live editors separately from saved copies. An open editor takes
 // precedence over its library record, including unsaved removals.
-function _commandUsage(match) {
+function _commandUsage(match, target = null) {
+  const liveTab = target?.tab;
   const groups = [];
   const scopes = _commandScopes();
   const source = match.play;
-  const scan = (name, visit) => {
+  const scan = (name, tab, visit, doc = null) => {
+    if (liveTab && liveTab !== tab) return;
     const rows = [];
     try {
-      const available = visit((row, label, shift, variant = getRequestedPersonnelVariantId(row)) => {
+      const available = visit((row, label, shift, variant = getRequestedPersonnelVariantId(row), position) => {
+        if (target && Object.keys(position).some((key) => position[key] !== target.position[key])) return;
         if (!row || row.isBlank || resolveWorkflowPlay(row) !== source) return;
         const option = getPlayPersonnelVariant(source, variant);
         const savedPackage = getPlayPersonnelVariant(row, variant);
@@ -974,21 +977,33 @@ function _commandUsage(match) {
         if (row.play && row.play !== source.play) label += " · Saved as " + row.play;
         const detail = [personnel && personnel + " pers", variant !== "base" && !option && "Saved package",
           shift && preShiftPrefix(shift)].filter(Boolean).join(" · ");
-        rows.push({ label, detail, selected: variant === match.variant });
+        rows.push({ label, detail, selected: variant === match.variant, tab, position,
+          variant, shift: shift || "", saveId: doc ? doc.id : tab === "script" ? activeScriptSaveId :
+            tab === "wristband" ? activeWristbandSaveId : null });
       });
       if (available === false) return groups.push({ name, unavailable: true, rows: [] });
     } catch {
       groups.push({ name, unavailable: true, rows: [] });
       return;
     }
-    if (rows.length) groups.push({ name, rows: rows.sort((a, b) => Number(b.selected) - Number(a.selected)) });
+    if (!rows.length) return;
+    if (doc) {
+      const saved = { id: doc.id, snapshot: _commandDocumentSnapshot(doc, tab === "script") };
+      // loadSavedScriptRecord inserts a period header for older flat practices.
+      const addHeader = tab === "script" && !doc.plays.some((row) => row?.isSeparator);
+      for (const row of rows) {
+        row.saved = saved;
+        if (addHeader) row.position.index++;
+      }
+    }
+    groups.push({ name, rows: rows.sort((a, b) => Number(b.selected) - Number(a.selected)) });
   };
   for (const [key, title] of [["plan", "Game Plan"], ["sheet", "Call Sheet"]]) {
     if (!_canShowCommandTab(key === "plan" ? "gameplan" : "callsheet")) continue;
     const opponent = key === "plan" && _gpActiveOpponentKey();
     const heading = opponent && opponent !== "__unassigned__" ? title + " · " + opponent : title;
-    scan(heading, (add) => _visitCommandPlacements(key, true, (row, label, i) =>
-      add(row, label + " · " + (i + 1), row?.cellPreShift, _gpAssignmentVariantId(row))));
+    scan(heading, key === "plan" ? "gameplan" : "callsheet", (add) => _visitCommandPlacements(key, true, (row, label, i, position) =>
+      add(row, label + " · " + (i + 1), row?.cellPreShift, _gpAssignmentVariantId(row), { ...position, opponent })));
   }
   function practice(rows, add) {
     let period = "";
@@ -996,7 +1011,7 @@ function _commandUsage(match) {
       if (row?.isSeparator) { period = row.label || ""; return; }
       if (!row) return;
       const reps = getScriptRepCount(row);
-      add(row, [period, "Row " + (i + 1), reps + (reps === 1 ? " rep" : " reps")].filter(Boolean).join(" · "), row.scriptPreShift);
+      add(row, [period, "Row " + (i + 1), reps + (reps === 1 ? " rep" : " reps")].filter(Boolean).join(" · "), row.scriptPreShift, undefined, { index: i });
     });
   }
   function wristband(record, add) {
@@ -1004,40 +1019,145 @@ function _commandUsage(match) {
       for (const { play, custom, cellIdx } of getWristbandRecordCells(record, index)) {
         const number = getWristbandRecordCellNumber(record, index, cellIdx);
         add(play, (card?.name || "Card " + (index + 1)) + " · #" + number,
-          custom?.playPreShift, getWristbandVariantId(play, custom));
+          custom?.playPreShift, getWristbandVariantId(play, custom), { card: index, index: cellIdx });
       }
     });
   }
   if (scopes.includes("Practices")) {
-    scan("Current practice", (add) => practice(script, add));
-    try {
+    scan("Current practice", "script", (add) => practice(script, add));
+    if (!liveTab) try {
       for (const doc of getActiveSavedScripts({ repair: false, throwOnError: true })) {
         if (activeScriptSaveId != null && String(activeScriptSaveId) === String(doc.id)) continue;
-        scan(["Practice", doc.name, doc.date].filter(Boolean).join(" · "), (add) => practice(doc.plays, add));
+        scan(["Practice", doc.name, doc.date].filter(Boolean).join(" · "), "script", (add) => practice(doc.plays, add), doc);
       }
     } catch { groups.push({ name: "Saved practices", unavailable: true, rows: [] }); }
   }
   if (scopes.includes("Wristbands")) {
-    scan("Current wristband", (add) => wristband(getOpenWristbandRecord(), add));
-    try {
+    scan("Current wristband", "wristband", (add) => wristband(getOpenWristbandRecord(), add));
+    if (!liveTab) try {
       for (const doc of storageManager.get(STORAGE_KEYS.SAVED_WRISTBANDS, [], { throwOnError: true })) {
         if (activeWristbandSaveId != null && String(activeWristbandSaveId) === String(doc?.id)) continue;
-        scan("Wristband · " + (doc?.title || "Untitled"), (add) => wristband(doc, add));
+        scan("Wristband · " + (doc?.title || "Untitled"), "wristband", (add) => wristband(doc, add), doc);
       }
     } catch { groups.push({ name: "Saved wristbands", unavailable: true, rows: [] }); }
   }
   return groups;
 }
 
+// Resolve the same source, personnel and starting shift at the original address.
+// Only inspect the live editor here, never fall back to another saved copy.
+function _commandUsageCurrent(match, target) {
+  return _commandUsage(match, target).some(({ rows }) => rows.some((row) =>
+    (target.saved || (row.label === target.label && row.detail === target.detail)) &&
+    row.saveId === target.saveId && row.variant === target.variant && row.shift === target.shift));
+}
+
+function _revealCommandPlacement({ tab, position }) {
+  const { index, card, box, category, side } = position;
+  if (tab === "script") {
+    const period = script.slice(0, index).findLast((row) => row?.isSeparator);
+    if (period) collapsedPeriods.delete(period.id);
+    renderScript();
+    const search = document.getElementById("scriptSearchBox");
+    const selector = `#scriptPlays .script-item[data-idx="${index}"]`;
+    if (search?.value) {
+      filterScriptItems();
+      if (document.querySelector(selector)?.classList.contains("hidden")) {
+        search.value = "";
+        filterScriptItems();
+      }
+    }
+    return selector;
+  }
+  if (tab === "wristband") {
+    if (!wristbandType) {
+      if (wbPlayerCardMode) startPlayerWristband();
+      else startClassicWristband();
+    }
+    switchCard(card);
+    return `#wristbandGrid .wristband-cell[data-card="${card}"][data-cell-idx="${index}"]`;
+  }
+  if (tab === "callsheet") {
+    const page = ["front", "back"].find((key) =>
+      getCallSheetCategoriesForPage(key).some((cat) => cat.id === category));
+    if (!page) return;
+    csCollapsed.delete(category);
+    switchCallSheetPage(page);
+    return `#callSheetGrid .callsheet-play[data-category="${CSS.escape(category)}"][data-hash="${side}"][data-index="${index}"]`;
+  }
+  const selector = `#gpBoxes .gp-box[data-box-id="${CSS.escape(box)}"]`;
+  if (document.querySelector(selector)?.classList.contains("is-collapsed")) toggleGamePlanBoxCollapse(box);
+  return selector + ` .gp-box-play[data-raw-idx="${index}"]`;
+}
+
+function _jumpToCommandUsage(target) {
+  const match = _commandActionMatch;
+  const owner = _commandPaletteOwner;
+  if (!target || !match || !owner || owner !== getCurrentAuthUser() ||
+      _isPlayerPlaybookViewer() || !_canShowCommandAction("openPlaybookDataHealth", "playbook")) return;
+  const { tab, saved } = target;
+  const practice = tab === "script";
+  const action = practice ? "loadScript" : tab === "wristband" ? "loadWristband" : "showTab";
+  const reviewed = saved && _commandDocumentGuard(practice ? "Practices" : "Wristbands", saved);
+  const changed = () => showToast("This placement changed. Search again to see the latest locations.", { type: "warning" });
+  if (!_commandMatchCurrent(match) || (!saved && !_commandUsageCurrent(match, target))) {
+    changed();
+    _commandIndex = _commandSearchIndex();
+    _commandRefresh();
+    return;
+  }
+  if (saved) {
+    if (isMobileCoachLockActive()) return _showMobileCoachLockToast();
+    const openId = practice ? activeScriptSaveId : activeWristbandSaveId;
+    if (openId != null && String(openId) === String(saved.id)) return changed();
+    if (!reviewed(practice ? getActiveSavedScripts({ repair: false }) : getSavedWristbandRecords())) {
+      _commandRefresh(match);
+      return;
+    }
+  }
+  const active = () => owner === getCurrentAuthUser() && currentActiveTab === tab && !_commandPaletteOwner &&
+    !_isPlayerPlaybookViewer() && _canShowCommandAction("openPlaybookDataHealth", "playbook") &&
+    _canShowCommandAction(action, tab) && (!saved || !isMobileCoachLockActive());
+  closeCommandPalette({ restoreFocus: false });
+  _runCommandTabAction(tab, action, async () => {
+    if (!active()) return;
+    if (saved) {
+      const options = { reviewed: (records) => active() && reviewed(records) };
+      const loaded = practice ? await loadScript(saved.id, options) : await loadWristband(saved.id, null, options);
+      if (!loaded || !active()) return;
+    }
+    if (!_commandUsageCurrent(match, target)) return changed();
+    const selector = _revealCommandPlacement(target);
+    requestAnimationFrame(() => {
+      if (!active()) return;
+      if (!_commandUsageCurrent(match, target)) return changed();
+      const node = selector && document.querySelector(selector);
+      if (!node?.getClientRects().length) {
+        showToast("This placement is hidden in the current view.", { type: "warning" });
+        return;
+      }
+      if (!node.hasAttribute("tabindex")) node.tabIndex = -1;
+      node.focus({ preventScroll: true });
+      scrollElementWithinPanel(node, { block: "center", behavior: "auto" });
+      node.classList.add("command-placement-target");
+      setTimeout(() => node.classList.remove("command-placement-target"), 4000);
+    });
+  });
+}
+
 function _commandWhereUsed(match) {
   const groups = _commandUsage(match);
+  const jumps = _commandIndex.jumps = [];
   const count = groups.reduce((sum, group) => sum + group.rows.length, 0);
   const rows = groups.map(({ name, rows, unavailable }) => {
     if (unavailable) return `<p>${_commandEscape(name)} unavailable</p>`;
     return `<details ${rows.length <= 4 ? "open" : ""}>
       <summary>${_commandEscape(name)} <span>${rows.length}</span></summary>
-      <ul>${rows.map(({ label, detail, selected }) =>
-        `<li><span>${_commandEscape(label)}</span><small class="${selected ? "is-match" : ""}">${_commandEscape(detail)}</small></li>`).join("")}</ul>
+      <ul>${rows.map((row) =>
+        `<li><button type="button" data-command-jump="${jumps.push(row) - 1}"
+          aria-label="${_commandEscape(["Go to " + name, row.label, row.detail].filter(Boolean).join(" · "))}">
+          <span>${_commandEscape(row.label)}</span><small class="${row.selected ? "is-match" : ""}">${_commandEscape(row.detail)}</small>
+          <span aria-hidden="true">↗</span></button></li>`).join("")}</ul>
       </details>`;
   }).join("");
   return `<section class="command-usage" aria-label="Where used">
@@ -1383,6 +1503,10 @@ document.addEventListener("DOMContentLoaded", () => {
     _renderCommandPaletteResults();
     input.focus();
     _setCommandPaletteActiveIndex(_commandPaletteActiveIndex);
+  });
+  document.getElementById("commandPreview").addEventListener("click", (event) => {
+    const button = event.target.closest("[data-command-jump]");
+    if (button) _jumpToCommandUsage(_commandIndex?.jumps?.[button.dataset.commandJump]);
   });
   document.getElementById("commandPreview").addEventListener("keydown", (event) => {
     if (event.key === "Escape") _handleCommandPaletteKeydown(event);

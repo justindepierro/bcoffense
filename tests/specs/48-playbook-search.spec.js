@@ -248,6 +248,102 @@ test.describe("Universal search", () => {
     expect(await page.evaluate(() => _commandIndex === null && _commandReuse === null)).toBe(true);
   });
 
+  async function usageButtons(page) {
+    const input = page.locator("#commandPaletteInput");
+    await input.fill("pers:12 Bear");
+    await input.press("Alt+Enter");
+    const usage = page.locator("#commandPreview .command-usage-list");
+    await expect(usage).toBeVisible();
+    if (await usage.getAttribute("open") === null) await usage.locator(":scope > summary").click();
+    return usage.locator("button[data-command-jump]");
+  }
+
+  for (const [label, selector] of [
+    ["Holding", '.gp-box-play[data-raw-idx="0"]'],
+    ["left", '.callsheet-play[data-hash="left"][data-index="0"]'],
+    ["Row 1", '.script-item[data-idx="1"]'],
+    ["Saved as Dive", '.wristband-cell[data-card="0"][data-cell-idx="1"]'],
+  ]) {
+    test("usage jump to " + label, async ({ page }) => {
+      const buttons = await usageButtons(page);
+      await buttons.filter({ hasText: label }).click();
+      const target = page.locator(selector + ".command-placement-target");
+      await expect(target).toBeFocused({ timeout: 4500 });
+      await expect(target).toBeInViewport();
+    });
+  }
+
+  test("usage jump expands the exact repeated row in a current draft", async ({ page }) => {
+    await page.evaluate(() => {
+      script = [{ isSeparator: true, label: "Indy", id: 22 },
+        createScriptPlayFromPlaybook(plays.at(-1)), createScriptPlayFromPlaybook(plays.at(-1))];
+      collapsedPeriods.add(22);
+    });
+    const buttons = await usageButtons(page);
+    await buttons.filter({ hasText: "Row 3" }).click();
+    await expect(page.locator('.script-item[data-idx="2"].command-placement-target')).toBeFocused();
+    expect(await page.evaluate(() => script.length)).toBe(3);
+  });
+
+  test("usage jump opens the back page and the correct hash", async ({ page }) => {
+    await page.evaluate(() => {
+      const id = BASE_CALLSHEET_BACK[0].id;
+      const play = plays.at(-1);
+      callSheet[id] = { left: [play], right: [play, { ...play, cellPreShift: "Zip" }] };
+      csCollapsed.add(id);
+    });
+    const buttons = await usageButtons(page);
+    await buttons.filter({ hasText: "right · 2" }).click();
+    await expect(page.locator('.callsheet-play[data-hash="right"][data-index="1"].command-placement-target')).toBeFocused();
+    expect(await page.evaluate(() => callSheetSettings.currentPage)).toBe("back");
+  });
+
+  test("usage jump switches cards on a phone without loading a saved copy", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.evaluate(() => {
+      const play = plays.at(-1);
+      wristbandCards = [{ name: "First", data: [play] }, { name: "Second", data: [play, play] }];
+      startClassicWristband();
+    });
+    const buttons = await usageButtons(page);
+    await buttons.filter({ hasText: "Second · #B12" }).click();
+    const cell = page.locator('.wristband-cell[data-card="1"][data-cell-idx="1"].command-placement-target');
+    await expect(cell).toBeFocused();
+    await expect(cell).toBeInViewport();
+  });
+
+  test("usage jump respects Cancel for an unnamed practice", async ({ page }) => {
+    await page.keyboard.press("Escape");
+    await goToTab(page, "script");
+    await page.evaluate(() => {
+      script.push(createScriptPlayFromPlaybook(plays[0]));
+      scriptDirty = true;
+    });
+    await page.keyboard.press("Control+k");
+    const buttons = await usageButtons(page);
+    await buttons.filter({ hasText: "Row 1" }).press("Enter");
+    await expect(page.getByRole("button", { name: "Discard & Load", exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "Cancel", exact: true }).click();
+    expect(await page.evaluate(() => scriptDirty && script.at(-1).play)).toBe("Glitch Fake 0");
+    await expect(page.locator(".command-placement-target")).toHaveCount(0);
+  });
+
+  test("usage jump rejects a replaced save and a changed live call", async ({ page }) => {
+    const buttons = await usageButtons(page);
+    await page.evaluate(() => {
+      storageManager.set(STORAGE_KEYS.SAVED_SCRIPTS, [{ id: "a", name: "Replacement", plays: [] }]);
+    });
+    await buttons.filter({ hasText: "Row 1" }).click();
+    await expect(page.locator("#commandPreview")).toBeVisible();
+    await page.evaluate(() => {
+      callSheet[CALLSHEET_CATEGORIES[0].id].left[0].cellPreShift = "Hag";
+    });
+    await buttons.filter({ hasText: "left" }).click();
+    await expect(page.locator("#commandPreview")).toBeHidden();
+    await expect(page.locator("#commandPaletteInput")).toBeVisible();
+    await expect(page.locator(".command-placement-target")).toHaveCount(0);
+  });
+
   test("preview separates active and saved placements from editor choices", async ({ page }, info) => {
     await page.evaluate(() => {
       const play = plays.at(-1);
