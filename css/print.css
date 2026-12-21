@@ -1001,6 +1001,10 @@
     position: static;
   }
 
+}
+
+/* Use the same typography, gaps and hash alignment for measurement, proof and paper. */
+@media screen, print {
   .cs-print-page {
     width: 100%;
     box-sizing: border-box;
@@ -1343,6 +1347,81 @@
     white-space: normal;
   }
 
+}
+
+.cs-fit-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 700;
+  min-height: 36px;
+  cursor: pointer;
+}
+.cs-fit-toggle input { width: 18px; height: 18px; accent-color: var(--color-primary); }
+.cs-fit-report { flex-basis: 100%; }
+.cs-fit-measure {
+  position: fixed;
+  top: 0;
+  left: -100000px;
+  visibility: hidden;
+  pointer-events: none;
+}
+.cs-print-page.cs-fitted {
+  position: relative;
+  padding: 0;
+  overflow: hidden;
+  line-height: 1.2;
+  font-size: 14px;
+  -webkit-text-size-adjust: none;
+  text-size-adjust: none;
+}
+.cs-fit-content {
+  transform-origin: top left;
+  overflow-wrap: anywhere;
+}
+.cs-fitted .print-play,
+.cs-fitted .cs-line-call,
+.cs-fitted .print-extra-personnel,
+.cs-fitted .cs-personnel-play-options,
+.cs-fitted .print-play-text {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.cs-fitted .print-play-text {
+  transform: none;
+  width: auto;
+}
+.cs-fitted .cs-personnel-columns {
+  grid-template-columns: none;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+}
+.cs-fitted .cs-personnel-bucket:only-child { grid-column: 1 / -1; }
+.cs-fitted .cs-personnel-play > span { min-width: 0; }
+.cs-fitted .cs-personnel-buckets { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.cs-print-preview-pages .cs-fitted .cs-fit-content {
+  position: absolute;
+  left: var(--cs-fit-left);
+  top: var(--cs-fit-top);
+  transform: scale(calc(var(--cs-fit-scale) * var(--cs-screen-scale, 1)));
+}
+
+
+@media print {
+  .cs-print-page.cs-fitted {
+    width: var(--cs-fit-width);
+    height: var(--cs-fit-height);
+    break-inside: avoid;
+  }
+  .cs-fitted .cs-fit-content {
+    /* An atomic box keeps Chromium from fragmenting before scaling. */
+    display: inline-block;
+    vertical-align: top;
+    transform: scale(var(--cs-fit-scale));
+  }
+}
+
+@media print {
   @page {
     margin: 0.16in;
   }

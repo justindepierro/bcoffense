@@ -21,6 +21,7 @@
 async function printCallSheet() {
   const choice = await openCallSheetPrintModal();
   if (!choice) return;
+  if (choice.smartFit) await document.fonts?.ready;
   _csRunPrint(choice);
 }
 
@@ -30,6 +31,7 @@ const CS_PRINT_DEFAULTS = {
   pages: "both",             // "both" | "all" | "current" | "front" | "back" | "personnel"
   columns: 3,                // 2 | 3 | 4
   margin: "normal",          // "tight" | "normal" | "wide"
+  smartFit: true,
   callLayout: "compact",     // "compact" | "wrap"
 };
 
@@ -43,6 +45,7 @@ function normalizeCallSheetPrintOptions(opts = {}) {
     pages: _csNormalizePrintPages(raw.pages),
     columns: [2, 3, 4].includes(Number(raw.columns)) ? Number(raw.columns) : CS_PRINT_DEFAULTS.columns,
     margin: ["tight", "normal", "wide"].includes(raw.margin) ? raw.margin : CS_PRINT_DEFAULTS.margin,
+    smartFit: raw.smartFit !== false,
     callLayout: raw.callLayout === "wrap" ? "wrap" : "compact",
   };
 }
@@ -57,17 +60,6 @@ function setCallSheetPrintOptions(opts) {
   const merged = normalizeCallSheetPrintOptions(opts);
   _csWriteWorkingRecord(STORAGE_KEYS.CALLSHEET_PRINT_OPTIONS, merged);
   return merged;
-}
-
-function _csApplyPrintSmartDefaults() {
-  return setCallSheetPrintOptions({
-    paperSize: "letter",
-    orientation: "portrait",
-    pages: "both",
-    columns: 2,
-    margin: "normal",
-    callLayout: "compact",
-  });
 }
 
 function _csNormalizePrintPages(pages) {
@@ -128,6 +120,7 @@ function _csDescribePrintSelection(opts = {}) {
 }
 
 function _csPrintLayoutWarning(printJob) {
+  if (printJob.smartFit) return "Smart Fit keeps each side on one page. Long calls wrap as needed. Match paper and orientation at 100% scale.";
   return printJob.callLayout === "wrap"
     ? "Wrapped calls can increase page count. Check the browser print preview, especially before two-sided printing."
     : "Compact printing can cut off long calls. Choose Wrap calls to print the full call.";
@@ -194,10 +187,11 @@ async function openCallSheetPrintModal() {
             <div class="gp-print-row">
               <label for="csPrintCallLayout">Call layout</label>
               <select id="csPrintCallLayout" name="callLayout">
-                <option value="compact" ${o.callLayout === "compact" ? "selected" : ""}>Compact (one line)</option>
+                <option value="compact" ${o.callLayout === "compact" ? "selected" : ""}>Compact</option>
                 <option value="wrap" ${o.callLayout === "wrap" ? "selected" : ""}>Wrap calls (indented)</option>
               </select>
             </div>
+            <label class="cs-fit-toggle"><input type="checkbox" id="csPrintSmart" ${o.smartFit ? "checked" : ""}> Smart Fit · One page per side</label>
             <p class="cs-print-hint" style="margin:10px 0 0;font-size:12px;color:var(--color-text-muted);">
               💡 <strong>Front + Back</strong> prints two pages in order. Choose the three-page option when you also want the Personnel reference sheet.
             </p>
@@ -206,7 +200,6 @@ async function openCallSheetPrintModal() {
         </div>
         <div class="custom-modal-actions">
           <button type="button" class="btn custom-modal-btn custom-modal-cancel" id="csPrintCancel">Cancel</button>
-          <button class="btn btn-secondary custom-modal-btn" id="csPrintSmart" type="button" title="Reset to smart defaults: portrait, 2 columns">✨ Smart defaults</button>
           <button class="btn btn-secondary custom-modal-btn" id="csPrintPreview" type="button">Preview</button>
           <button type="button" class="btn btn-primary custom-modal-btn" id="csPrintConfirm">Print</button>
         </div>
@@ -238,23 +231,11 @@ async function openCallSheetPrintModal() {
       overlay.querySelector("#csPrintCancel")?.focus({ preventScroll: true });
     });
     overlay.querySelector("#csPrintCancel").addEventListener("click", () => close(null));
-    overlay.querySelector("#csPrintSmart").addEventListener("click", () => {
-      _csApplyPrintSmartDefaults();
-      close(null);
-      setTimeout(() => printCallSheet(), 50);
-    });
     overlay.querySelector("#csPrintConfirm").addEventListener("click", () => {
-      const opts = setCallSheetPrintOptions({
-        paperSize: overlay.querySelector("#csPrintPaper").value,
-        orientation: overlay.querySelector("#csPrintOrientation").value,
-        pages: overlay.querySelector("#csPrintPages").value,
-        columns: parseInt(overlay.querySelector("#csPrintColumns").value, 10) || 3,
-        margin: overlay.querySelector("#csPrintMargin").value,
-        callLayout: overlay.querySelector("#csPrintCallLayout").value,
-      });
-      close(opts);
+      close(setCallSheetPrintOptions(readModalOptions()));
     });
     const readModalOptions = () => ({
+      smartFit: overlay.querySelector("#csPrintSmart").checked,
       paperSize: overlay.querySelector("#csPrintPaper")?.value || o.paperSize,
       orientation: overlay.querySelector("#csPrintOrientation")?.value || o.orientation,
       pages: overlay.querySelector("#csPrintPages")?.value || o.pages,
@@ -265,8 +246,9 @@ async function openCallSheetPrintModal() {
     overlay.querySelector("#csPrintPreview").addEventListener("click", () => {
       const previewJob = setCallSheetPrintOptions(readModalOptions());
       close(null);
-      setTimeout(() => {
+      setTimeout(async () => {
         try {
+          if (previewJob.smartFit) await document.fonts?.ready;
           openCallSheetPrintPreview(previewJob);
         } catch (error) {
           console.error("Call Sheet print preview could not be built:", error);
@@ -282,11 +264,11 @@ async function openCallSheetPrintModal() {
       target.innerHTML = `
         <strong>${escapeHtml(summary.title)}</strong>
         <span>${escapeHtml(summary.detail)}</span>
-        ${summary.pages !== "personnel" ? `<small>${escapeHtml(_csPrintLayoutWarning(printJob))}</small>` : ""}
+        ${printJob.smartFit || summary.pages !== "personnel" ? `<small>${escapeHtml(_csPrintLayoutWarning(printJob))}</small>` : ""}
         ${summary.pages === "both" ? "<small>Set the browser print dialog to two-sided if you want one laminated sheet.</small>" : ""}
       `;
     };
-    overlay.querySelectorAll("#csPrintPaper, #csPrintOrientation, #csPrintPages, #csPrintColumns, #csPrintMargin, #csPrintCallLayout").forEach((select) => {
+    overlay.querySelectorAll("#csPrintPaper, #csPrintOrientation, #csPrintPages, #csPrintColumns, #csPrintMargin, #csPrintCallLayout, #csPrintSmart").forEach((select) => {
       select.addEventListener("change", updateSummary);
     });
     updateSummary();
@@ -299,24 +281,117 @@ async function openCallSheetPrintModal() {
   });
 }
 
+// Calculate the smallest possible tallest column without changing category
+// order or splitting a category. Heights include wrapped calls and notes.
+function _csBalancePrintColumns(content) {
+  const columns = [...content.querySelectorAll(".print-column")];
+  const cards = [...content.querySelectorAll(".print-category")];
+  if (cards.length <= columns.length) return;
+  const gap = parseFloat(getComputedStyle(columns[0]).rowGap) || 0;
+  const heights = cards.map((card) => Math.ceil(card.getBoundingClientRect().height) + gap);
+  let low = Math.max(...heights);
+  let high = heights.reduce((sum, height) => sum + height, 0);
+  while (low < high) {
+    const limit = Math.floor((low + high) / 2);
+    let count = 1;
+    let used = 0;
+    for (const height of heights) {
+      if (used + height > limit) { count++; used = 0; }
+      used += height;
+    }
+    if (count <= columns.length) high = limit;
+    else low = limit + 1;
+  }
+  let column = 0;
+  let used = 0;
+  cards.forEach((card, i) => {
+    // Leave at least one category for every remaining column.
+    if (used + heights[i] > low || cards.length - i < columns.length - column) {
+      column++;
+      used = 0;
+    }
+    columns[column].appendChild(card);
+    used += heights[i];
+  });
+}
+
+function _csFitPrintPage(sheet, job) {
+  const [short, long] = { letter: [8.5, 11], legal: [8.5, 14], tabloid: [11, 17] }[job.paperSize];
+  const [width, height] = job.orientation === "portrait" ? [short, long] : [long, short];
+  const margin = parseFloat(_csPrintMarginValue(job.orientation, job.margin));
+  // CSS inches are 96px. Leave room for page-box rounding in the PDF engine.
+  const availableWidth = Math.floor((width - 2 * margin) * 96) - 3;
+  const availableHeight = Math.floor((height - 2 * margin) * 96) - 4;
+  const content = document.createElement("div");
+  content.className = "cs-fit-content";
+  content.append(...sheet.childNodes);
+  sheet.append(content);
+  sheet.classList.add("cs-fitted");
+  sheet.style.setProperty("--cs-fit-height", availableHeight + "px");
+  sheet.style.setProperty("--cs-fit-width", availableWidth + "px");
+  sheet.style.setProperty("--cs-fit-left", margin / width * 100 + "%");
+  sheet.style.setProperty("--cs-fit-top", margin / height * 100 + "%");
+  sheet.dataset.paperWidth = String(width * 96);
+
+  // A smaller scale also makes each column wider in layout pixels. Reflow
+  // at every candidate width so long calls can reclaim their extra lines.
+  const measure = (percent) => {
+    const scale = percent / 100;
+    content.style.width = Math.floor(availableWidth / scale) + "px";
+    _csBalancePrintColumns(content);
+    return content.scrollHeight * scale <= availableHeight - 3 &&
+      content.scrollWidth * scale <= availableWidth + 0.5;
+  };
+  let low = 0;
+  // Enlarge sparse boards too, while leaving enough room for both hashes.
+  let high = sheet.classList.contains("cs-print-personnel") ? 150 :
+    Math.min(250, Math.floor(100 * availableWidth / (job.columns * 140)));
+  while (low < high) {
+    const mid = Math.ceil((low + high) / 2);
+    if (measure(mid)) low = mid;
+    else high = mid - 1;
+  }
+  if (!low || !measure(low)) throw new Error("Could not fit the complete Call Sheet");
+  sheet.dataset.fitPercent = String(low);
+  sheet.style.setProperty("--cs-fit-scale", String(low / 100));
+}
+
+function _csPreparePrintJob(printJob) {
+  const pages = _csGetPrintPages(printJob.pages);
+  const printOptions = getCallSheetDisplayOptions();
+  const html = pages.map((page) =>
+    renderCallSheetPrintPage(page, {
+      columns: printJob.columns,
+      orientClass: "print-" + printJob.orientation,
+      colsClass: "print-cs-cols-" + printJob.columns,
+      printOptions,
+      printJob,
+    }),
+  ).join("");
+  if (!printJob.smartFit) return { pages, html };
+  const host = document.createElement("div");
+  host.className = "cs-fit-measure";
+  host.innerHTML = html;
+  document.body.appendChild(host);
+  try {
+    const sheets = [...host.querySelectorAll(".cs-print-page")];
+    for (const sheet of sheets) _csFitPrintPage(sheet, printJob);
+    const scales = sheets.map((sheet) => Number(sheet.dataset.fitPercent));
+    return { pages, html: host.innerHTML, scales };
+  } finally {
+    host.remove();
+  }
+}
+
 /* Preview uses the exact same print job and HTML renderer as the browser
    print flow. It is a coach-facing proof step, not a second output path. */
 function openCallSheetPrintPreview(opts = {}) {
   const printJob = normalizeCallSheetPrintOptions(opts);
-  const pagesToPreview = _csGetPrintPages(printJob.pages);
   const orientation = printJob.orientation;
-  const columns = printJob.columns;
-  const orientClass = orientation === "landscape" ? "print-landscape" : "print-portrait";
-  const colsClass = `print-cs-cols-${columns}`;
-  const printOptions = getCallSheetDisplayOptions();
   const summary = _csDescribePrintSelection(printJob);
-  const pagesHtml = pagesToPreview.map((page) => renderCallSheetPrintPage(page, {
-    columns,
-    orientClass,
-    colsClass,
-    printOptions,
-    printJob,
-  })).join("");
+  const prepared = _csPreparePrintJob(printJob);
+  const fitLabel = prepared.scales?.map((scale, i) =>
+    prepared.pages[i] + " " + scale + "%").join(" · ");
   const overlay = document.createElement("div");
   overlay.className = "custom-modal-overlay cs-print-preview-overlay";
   overlay.innerHTML = `
@@ -328,10 +403,11 @@ function openCallSheetPrintPreview(opts = {}) {
       <div class="cs-print-preview-meta">
         <strong>${escapeHtml(summary.title)}</strong>
         <span>${escapeHtml(summary.detail)}</span>
-        ${summary.pages !== "personnel" ? `<span>${escapeHtml(_csPrintLayoutWarning(printJob))}</span>` : ""}
+        ${printJob.smartFit || summary.pages !== "personnel" ? `<span>${escapeHtml(_csPrintLayoutWarning(printJob))}</span>` : ""}
+        ${fitLabel ? `<strong class="cs-fit-report">Content scale · ${escapeHtml(fitLabel)}${Math.min(...prepared.scales) < 75 ? " · Small text. Consider larger paper." : ""}</strong>` : ""}
       </div>
       <div class="cs-print-preview-pages" data-cs-preview-orientation="${orientation}" data-cs-preview-paper="${printJob.paperSize}">
-        ${pagesHtml}
+        ${prepared.html}
       </div>
       <div class="custom-modal-actions">
         <button type="button" class="btn custom-modal-btn custom-modal-cancel" data-cs-preview-action="close">Back</button>
@@ -339,7 +415,14 @@ function openCallSheetPrintPreview(opts = {}) {
       </div>
     </div>`;
   document.body.appendChild(overlay);
+  const resize = new ResizeObserver((entries) => {
+    for (const { target, contentRect } of entries) {
+      target.style.setProperty("--cs-screen-scale", String(contentRect.width / Number(target.dataset.paperWidth)));
+    }
+  });
+  overlay.querySelectorAll(".cs-fitted").forEach((sheet) => resize.observe(sheet));
   const close = () => {
+    resize.disconnect();
     if (typeof closeLayer === "function") closeLayer("cs-print-preview");
     overlay.classList.remove("visible");
     setTimeout(() => overlay.remove(), 200);
@@ -364,7 +447,7 @@ function openCallSheetPrintPreview(opts = {}) {
   overlay.querySelector('[data-cs-preview-action="close"]').addEventListener("click", close);
   overlay.querySelector('[data-cs-preview-action="print"]').addEventListener("click", () => {
     close();
-    setTimeout(() => _csRunPrint(printJob), 50);
+    setTimeout(() => _csRunPrint(printJob, prepared), 50);
   });
   overlay.addEventListener("click", (event) => {
     if (event.target === overlay) close();
@@ -374,7 +457,7 @@ function openCallSheetPrintPreview(opts = {}) {
   });
 }
 
-function _csRunPrint(opts) {
+function _csRunPrint(opts, prepared) {
   try {
     const printJob = normalizeCallSheetPrintOptions(opts);
     showToast("🖨️ Preparing call sheet…", 2500);
@@ -382,27 +465,7 @@ function _csRunPrint(opts) {
     const content = document.getElementById("callSheetPrintContent");
 
     const orientation = printJob.orientation;
-    const columns = printJob.columns;
-    const orientClass = orientation === "landscape" ? "print-landscape" : "print-portrait";
-    const colsClass = `print-cs-cols-${columns}`;
-    const pagesToPrint = _csGetPrintPages(printJob.pages);
-
-    // Hoist display options once — avoids re-reading checkboxes per play
-    const printOptions = getCallSheetDisplayOptions();
-
-    // Build print HTML
-    const html = pagesToPrint
-      .map((page) =>
-        renderCallSheetPrintPage(page, {
-          columns,
-          orientClass,
-          colsClass,
-          printOptions,
-          printJob,
-        }),
-      )
-      .join("");
-
+    const { pages: pagesToPrint, html } = prepared || _csPreparePrintJob(printJob);
     content.innerHTML = html;
     container.classList.remove("hidden");
     document.body.dataset.printMode = "callsheet";

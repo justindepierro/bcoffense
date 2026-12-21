@@ -145,6 +145,8 @@ test("Call Sheet options and preview agree with the printed job and return focus
   await expect(preview.getByRole("button", { name: "Back", exact: true })).toBeFocused();
   await expect(preview.locator(".cs-print-preview-meta")).toContainText("Front + Back + Personnel, in order");
   await expect(preview.locator(".cs-print-page")).toHaveCount(3);
+  await expect(preview.locator(".cs-fit-report")).toContainText(/front \d+% · back \d+% · personnel \d+%/);
+  await expect(preview.locator(".cs-fitted")).toHaveCount(3);
   await expect(preview.locator('[data-cs-print-page="front"]')).toContainText(frontTag);
   await expect(preview.locator('[data-cs-print-page="back"]')).toContainText(backTag);
   await page.screenshot({ path: testInfo.outputPath("call-sheet-print-preview.png"), scale: "css" });
@@ -157,6 +159,16 @@ test("Call Sheet options and preview agree with the printed job and return focus
   await expect(setup.getByLabel("Margin", { exact: true })).toHaveValue("wide");
   await expect(setup.getByLabel("Call layout", { exact: true })).toHaveValue("wrap");
   await setup.getByRole("button", { name: "Preview", exact: true }).press("Enter");
+  await expect(preview.locator(".cs-fitted")).toHaveCount(3);
+  await expect.poll(() => preview.locator(".cs-fitted").evaluateAll((sheets) =>
+    sheets.every((sheet, i) => {
+      const bounds = sheet.getBoundingClientRect();
+      const content = sheet.querySelector(".cs-fit-content").getBoundingClientRect();
+      return Math.abs(bounds.width / bounds.height - 14 / 8.5) < 0.01 &&
+        content.bottom <= bounds.bottom && content.right <= bounds.right &&
+        (!i || bounds.top > sheets[i - 1].getBoundingClientRect().bottom);
+    }))).toBe(true);
+  const previewScales = await preview.locator(".cs-fitted").evaluateAll((items) => items.map((el) => el.dataset.fitPercent));
   await preview.getByRole("button", { name: "Print this job" }).press("Enter");
   await expectJobCount(page, 1);
   await expect(page.locator("body")).toHaveAttribute("data-print-mode", "callsheet");
@@ -167,6 +179,7 @@ test("Call Sheet options and preview agree with the printed job and return focus
     await expect(paper.locator("#mainApp")).toBeHidden();
     const layouts = paper.locator("#callSheetPrintContent .cs-print-page");
     expect(await layouts.evaluateAll((pages) => pages.map((item) => item.dataset.csPrintPage))).toEqual(["front", "back", "personnel"]);
+    expect(await layouts.evaluateAll((items) => items.map((el) => el.dataset.fitPercent))).toEqual(previewScales);
     await expect(layouts.first().locator(".print-column")).toHaveCount(3);
     const longCall = layouts.first().locator(".print-play").filter({ hasText: frontTag });
     await expect(longCall).toHaveCSS("white-space", "normal");
@@ -182,6 +195,85 @@ test("Call Sheet options and preview agree with the printed job and return focus
   await expect(page.locator("body")).not.toHaveAttribute("data-print-mode", "callsheet");
   await expect(page).toHaveTitle(screenTitle);
   await expect(actions(page, "callsheet")).toBeFocused();
+});
+
+for (const [paperSize, short, long] of [["letter", 612, 792], ["legal", 612, 1008], ["tabloid", 792, 1224]]) {
+  for (const orientation of ["portrait", "landscape"]) {
+    test(`Call Sheet Smart Fit keeps dense sides on ${paperSize} ${orientation}`, async ({ page }, testInfo) => {
+      await seedCallSheet(page);
+      const job = { paperSize, orientation, pages: "both", margin: "wide",
+        columns: paperSize === "letter" ? 2 : paperSize === "legal" ? 3 : 4,
+        callLayout: orientation === "portrait" ? "wrap" : "compact" };
+      await page.evaluate((job) => {
+        const calls = (prefix, length) => Array.from({ length }, (_, index) => ({
+          play: `Rex Odell Glitch with late protection and motion ${prefix}${1000 + index}`,
+          formation: "Trips", personnel: "11", type: "Pass", cellPreShift: "Hag",
+        }));
+        callSheet["2nd-medium"].left = calls("FRONT", 100);
+        callSheet["3rd-medium"].right = calls("OTHER", 30);
+        callSheet.openers.right = calls("BACK", 90);
+        _csRunPrint(job);
+      }, job);
+      await expectJobCount(page, 1);
+      const paper = await paperDocument(page, await page.evaluate(() => window.boardAuditPrintJobs[0]));
+      try {
+        const [width, height] = orientation === "portrait" ? [short, long] : [long, short];
+        await savePdf(paper, testInfo, "dense.pdf", `/MediaBox [0 0 ${width} ${height}]`, 2);
+        // A browser can clip a transformed block before painting even when
+        // every DOM rectangle fits. Check the actual PDF text on macOS.
+        if (process.platform === "darwin" && testInfo.project.name === "chromium-desktop") {
+          const { execFileSync } = require("node:child_process");
+          const text = execFileSync("swift", ["-e", `
+            import PDFKit
+            let pdf = PDFDocument(url: URL(fileURLWithPath: CommandLine.arguments.last!))!
+            for i in 0..<pdf.pageCount {
+              print((pdf.page(at:i)?.string ?? "").filter { !$0.isWhitespace })
+            }
+          `, testInfo.outputPath("dense.pdf")], { encoding: "utf8" }).trim().split("\n");
+          for (const [side, prefix, count] of [[0, "FRONT", 100], [0, "OTHER", 30], [1, "BACK", 90]]) {
+            for (let i = 0; i < count; i++) expect(text[side]).toContain(prefix + (1000 + i));
+          }
+        }
+        const sides = paper.locator("#callSheetPrintContent .cs-print-page");
+        await expect(sides).toHaveCount(2);
+        await expect(sides.first()).toContainText("FRONT1099");
+        await expect(sides.last()).toContainText("BACK1089");
+        expect(await sides.evaluateAll((pages) => pages.every((sheet) => {
+          const bounds = sheet.getBoundingClientRect();
+          return [...sheet.querySelectorAll(".print-category, .print-play-text")].every((node) => {
+            const rect = node.getBoundingClientRect();
+            return rect.bottom <= bounds.bottom + 1 && rect.right <= bounds.right + 1 &&
+              node.scrollWidth <= node.clientWidth + 1;
+          });
+        }))).toBe(true);
+      } finally {
+        await paper.close();
+      }
+    });
+  }
+}
+
+test("Call Sheet Smart Fit keeps a dense Personnel reference on its own page", async ({ page }, testInfo) => {
+  await seedCallSheet(page);
+  await page.evaluate(() => {
+    const board = _gpCreateEmptyBoard();
+    board.assignments[GP_DEFAULT_BOXES[0].id] = Array.from({ length: 96 }, (_, index) => ({
+      id: "package-" + index, type: "Pass", formation: "Ace", personnel: "11", play: "Hawk Sweep " + index,
+    }));
+    storageManager.set(STORAGE_KEYS.GAME_PLAN_BOARDS, { [_gpActiveOpponentKey()]: board });
+    _csRunPrint({ pages: "personnel", orientation: "landscape", paperSize: "letter", margin: "tight" });
+  });
+  await expectJobCount(page, 1);
+  const paper = await paperDocument(page, await page.evaluate(() => window.boardAuditPrintJobs[0]));
+  try {
+    const sheet = paper.locator("#callSheetPrintContent .cs-fitted");
+    await expect(sheet.locator(".cs-personnel-play")).toHaveCount(96);
+    expect(await sheet.evaluate((el) => el.querySelector(".cs-fit-content").getBoundingClientRect().bottom <=
+      el.getBoundingClientRect().bottom)).toBe(true);
+    await savePdf(paper, testInfo, "personnel.pdf", "/MediaBox [0 0 792 612]", 1);
+  } finally {
+    await paper.close();
+  }
 });
 
 test("Call Sheet 4×6 faces pair in one job and manual duplex waits for the backs", async ({ page }, testInfo) => {

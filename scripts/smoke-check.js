@@ -2912,7 +2912,7 @@ function checkCallSheetMobileContracts() {
 
 function checkCallSheetPrintJobContract() {
   const callsheetPrint = read("js/callsheet-print.js");
-  const callsheetCss = read("css/callsheet.css");
+  const printCss = read("css/print.css");
   const printArchitecture = read("docs/architecture/CALLSHEET_PRINT_ARCHITECTURE.md");
 
   if (
@@ -2926,11 +2926,12 @@ function checkCallSheetPrintJobContract() {
     !/function openCallSheetPrintPreview\(opts = \{\}\)/.test(callsheetPrint) ||
     !/openCallSheetPrintPreview\(previewJob\)/.test(callsheetPrint) ||
     !/renderCallSheetPrintPage\(page, \{[\s\S]*?printJob/.test(callsheetPrint) ||
-    !/setTimeout\(\(\) => _csRunPrint\(printJob\), 50\)/.test(callsheetPrint) ||
+    !/setTimeout\(\(\) => _csRunPrint\(printJob, prepared\), 50\)/.test(callsheetPrint) ||
     /callSheetSettings\?\.orientation/.test(callsheetPrint) ||
     !/one authority: the normalized print job/.test(printArchitecture) ||
     !/same page renderer/.test(printArchitecture) ||
-    !/\.cs-print-preview-pages \.print-callsheet-grid/.test(callsheetCss)
+    !/@media screen, print[\s\S]*?\.print-callsheet-grid/.test(printCss) ||
+    !/\.cs-fitted \.cs-fit-content[\s\S]*?display: inline-block/.test(printCss)
   ) {
     fail("Call Sheet print output is not governed by one normalized print job");
   }

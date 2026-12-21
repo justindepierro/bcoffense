@@ -942,6 +942,9 @@ test("Call Sheet print offers persistent indented wrapping and warns about compa
   await page.evaluate(() => { void printCallSheet(); });
   const modal = page.locator(".cs-print-modal-overlay");
   await expect(modal.locator("#csPrintCallLayout")).toHaveValue("compact");
+  await expect(modal.locator("#csPrintSmart")).toBeChecked();
+  await expect(modal.locator("#csPrintPreviewSummary")).toContainText("one page");
+  await modal.locator("#csPrintSmart").uncheck();
   await expect(modal.locator("#csPrintPreviewSummary")).toContainText("cut off long calls");
   await modal.locator("#csPrintCallLayout").selectOption("wrap");
   await expect(modal.locator("#csPrintPreviewSummary")).toContainText("increase page count");
@@ -962,6 +965,7 @@ test("Call Sheet print offers persistent indented wrapping and warns about compa
   await goToTab(page, "callsheet");
   await page.evaluate(() => { void printCallSheet(); });
   await expect(page.locator("#csPrintCallLayout")).toHaveValue("wrap");
+  await expect(page.locator("#csPrintSmart")).not.toBeChecked();
   await page.locator("#csPrintCallLayout").selectOption("compact");
   await page.evaluate(() => {
     window.print = () => {

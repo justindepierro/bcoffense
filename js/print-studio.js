@@ -108,7 +108,9 @@ function _psCallSheetStats() {
     warnings.push({ level: "error", text: "Call sheet is empty." });
   }
   if (maxBucket > 18) {
-    warnings.push({ level: "warn", text: "One or more buckets may overflow. Reduce plays or use more columns." });
+    warnings.push({ level: "warn", text: opts.smartFit
+      ? "Dense buckets may print small. Check the Smart Fit preview before printing."
+      : "One or more buckets may overflow. Reduce plays or use more columns." });
   }
   if (filledCategories > (opts.columns || 3) * 8) {
     warnings.push({ level: "warn", text: "Many filled buckets are competing for space on the printed page." });
@@ -548,7 +550,6 @@ async function applyPrintStudioPresets() {
         margin: settings.density === "compact" ? "tight" : "normal",
         orientation: settings.density === "compact" ? "landscape" : "portrait",
         pages: "both",
-        paperSize: "letter",
       });
       if (_csFailedWrites.has(STORAGE_KEYS.CALLSHEET_PRINT_OPTIONS)) failed.push("Call Sheet");
     }

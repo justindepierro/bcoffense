@@ -167,7 +167,7 @@ test("Print Studio branding and preset changes preserve keyboard focus and Copy 
 
 test("Studio applies Smart and explicit columns to the actual print dialogs", async ({ page }) => {
   await seedWorkspace(page, { sevenOnSeven: true });
-  await page.evaluate(() => setCallSheetPrintOptions({ columns: 3, callLayout: "wrap" }));
+  await page.evaluate(() => setCallSheetPrintOptions({ columns: 3, callLayout: "wrap", paperSize: "legal" }));
   await openStudio(page);
   const density = studio(page).getByRole("combobox", { name: "Print density preset" });
   const columns = studio(page).getByRole("combobox", { name: "Print column preset" });
@@ -191,6 +191,7 @@ test("Studio applies Smart and explicit columns to the actual print dialogs", as
   await expect(sheetPrint.getByLabel("Columns", { exact: true })).toHaveValue("4");
   await expect(sheetPrint.getByLabel("Orientation")).toHaveValue("landscape");
   await expect(sheetPrint.getByLabel("Margin", { exact: true })).toHaveValue("tight");
+  await expect(sheetPrint.locator("#csPrintPaper")).toHaveValue("legal");
   await expect(sheetPrint.locator("#csPrintCallLayout")).toHaveValue("wrap");
   await sheetPrint.getByRole("button", { name: "Cancel" }).press("Enter");
   await expect(sheetPrint).toBeHidden();

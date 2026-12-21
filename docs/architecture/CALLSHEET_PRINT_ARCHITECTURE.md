@@ -15,21 +15,22 @@ the renderer. It guarantees these values:
 - pages: both, all, current, front, back, or personnel
 - columns: 2, 3, or 4
 - margin: tight, normal, or wide
-- calls: compact one-line calls or wrapped calls with indented continuation lines
+- calls can use compact spacing or indented continuation lines
+- Smart Fit defaults to on and can be disabled for the original layout
 
-`_csRunPrint()` creates that job once and passes it into each rendered page,
-category, and play. Density decisions therefore use the actual selected paper
-orientation rather than the live Call Sheet screen state.
+Both paths use the same page renderer in `_csPreparePrintJob()`. Smart Fit
+measures each selected side at the printable size after margins, balances
+whole categories in order, then scales that side independently. Both call
+layouts allow long text to wrap. The preview reports each scale and warns
+when a side drops below 75%. For denser sheets, try larger paper.
 
-`openCallSheetPrintPreview()` uses that same job and the same page renderer in
-an in-app proof view. Preview is not a parallel print implementation: its
-Print action passes the exact previewed job to `_csRunPrint()`.
-The preview page uses the selected paper's proportions in either orientation.
-Call text uses the same font and density sizing as the print stylesheet;
-preview dimensions are responsive and are not an exact paper-scale proof.
-Compact calls can be clipped; both the print dialog and preview warn about
-this. Wrapped calls can increase the page count, so check the browser print
-preview before printing, especially for two-sided jobs.
+The preview scales the fitted pages to the window. Its Print button sends
+the measured HTML to `_csRunPrint()`. The print stylesheet keeps the fitted
+content in an atomic inline block so PDF engines scale it before pagination.
+Match the selected paper and orientation at 100% in the system dialog.
+
+With Smart Fit off, compact calls can clip and wrapped calls can span extra
+pages. The print dialog and preview warn about these tradeoffs.
 
 ## Boundaries
 
@@ -37,7 +38,7 @@ preview before printing, especially for two-sided jobs.
   rendering, and cleanup.
 - `js/print-studio.js` may set a preset through the same print-option setter;
   it does not render its own Call Sheet output.
-- `css/print.css` owns paper-only geometry and type scaling.
+- `css/print.css` owns shared measurement and output styles.
 - Screen layout and Call Sheet display settings remain separate inputs to the
   screen renderer and to the call-text choices, not the paper job itself.
 
