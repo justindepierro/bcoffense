@@ -230,6 +230,119 @@ test("Smart Fit assigns the next category to the column with the most room", asy
   expect(result).toEqual([layout, layout]);
 });
 
+test("Smart Fit uses two partial columns before shrinking and reunites rows on a taller trial", async ({ page }) => {
+  await seedCallSheet(page);
+  const layouts = await page.evaluate(() => {
+    const root = document.createElement("div");
+    root.className = "cs-fit-measure";
+    root.style.width = "800px";
+    root.innerHTML = renderCallSheetPrintPage("front", {
+      columns: 2, orientClass: "print-portrait", colsClass: "print-cs-cols-2",
+      printOptions: getCallSheetDisplayOptions(), printJob: { columns: 2 },
+    });
+    document.body.appendChild(root);
+    try {
+      const cards = [...root.querySelectorAll(".print-category")];
+      cards.slice(3).forEach((card) => card.remove());
+      cards[0].style.height = "270px";
+      cards[1].style.height = "260px";
+      const rows = cards[2].querySelector(".print-plays-grid");
+      rows.style.setProperty("--cs-hash-row-count", 8);
+      for (const hash of rows.children) {
+        hash.innerHTML = Array.from({ length: 8 }, (_, i) =>
+          `<div class="print-play" style="height:24px">${i}</div>`).join("");
+      }
+      const pack = _csPrintColumnPacker(root, 450);
+      return [450, 800, 450].map((height) => {
+        if (!pack(height)) throw new Error("Expected enough total space");
+        return [...root.querySelectorAll(".print-column")].map((column) =>
+          [...column.querySelectorAll(".print-category")].slice(1).map((card) =>
+            [...card.querySelectorAll(".print-hash-column")].map((hash) => hash.textContent)));
+      });
+    } finally {
+      root.remove();
+    }
+  });
+  expect(layouts[0]).toEqual([[["0123", "0123"]], [["4567", "4567"]]]);
+  expect(layouts[1]).toEqual([[], [["01234567", "01234567"]]]);
+  expect(layouts[2]).toEqual(layouts[0]);
+});
+
+test("Smart Fit keeps scripted order, dividers, blanks and notes across paper sizes without writing the sheet", async ({ page }) => {
+  await seedCallSheet(page);
+  const result = await page.evaluate(() => {
+    callSheetSettings.categoryColumnModes = { openers: "single" };
+    csNotes.openers = "NOTEONCE";
+    const rows = Array.from({ length: 18 }, (_, i) => [
+      { _divider: true, label: "BLOCK" + i },
+      { _blank: true },
+      { play: "ROW" + (100 + i) + " " + "LONGCALL".repeat(i % 3 ? 3 : 18), type: "Pass",
+        cellPreShift: "Hag", cellBold: true, cellFontSize: "13px" },
+    ]).flat();
+    callSheet.openers = { left: rows.slice(0, 27), right: rows.slice(27) };
+    const state = () => JSON.stringify([callSheet, csNotes, callSheetSettings, csCategoryOrder,
+      storageManager.get(STORAGE_KEYS.CALL_SHEET), storageManager.get(STORAGE_KEYS.CALLSHEET_DRAFT)]);
+    const before = state();
+    const failures = [];
+    for (const paperSize of ["letter", "legal", "tabloid"]) {
+      for (const orientation of ["portrait", "landscape"]) {
+        for (const columns of [2, 3, 4]) {
+          const job = normalizeCallSheetPrintOptions({ paperSize, orientation, columns,
+            pages: "back", callLayout: columns === 3 ? "compact" : "wrap",
+            margin: ["tight", "normal", "wide"][columns - 2] });
+          const { html } = _csPreparePrintJob(job);
+          const root = document.createElement("div");
+          root.innerHTML = html;
+          const parts = [...root.querySelectorAll(".print-category--single")];
+          const ids = parts.flatMap((part) => [...part.textContent.matchAll(/ROW(\d+)/g)].map((match) => Number(match[1])));
+          const intact = parts.every((part) => [...part.querySelectorAll(".print-play--divider")].every((divider) =>
+            divider.nextElementSibling?.classList.contains("print-play--blank") &&
+            divider.nextElementSibling.nextElementSibling?.textContent.includes("ROW" + (100 + Number(divider.textContent.slice(5))))));
+          if (!intact || ids.length !== 18 || ids.some((id, i) => id !== 100 + i) ||
+              root.querySelectorAll(".print-play--divider").length !== 18 ||
+              root.querySelectorAll(".print-play--blank").length !== 18 ||
+              root.textContent.split("NOTEONCE").length !== 2) failures.push(job);
+        }
+      }
+    }
+    return { failures, unchanged: state() === before, leftover: !!document.querySelector(".cs-fit-measure") };
+  });
+  expect(result).toEqual({ failures: [], unchanged: true, leftover: false });
+});
+
+test("Smart Fit stops an unmeasurable side and recovers on retry", async ({ page }) => {
+  await seedCallSheet(page);
+  const style = await page.addStyleTag({ content: ".cs-fit-measure [data-cs-print-page=back] { display: none; }" });
+  await page.evaluate(() => _csRunPrint({ pages: "both" }));
+  await expect(page.locator(".toast").filter({ hasText: "could not verify every call on the back page" })).toBeVisible();
+  await expect(page.locator(".cs-fit-measure")).toHaveCount(0);
+  await expect(page.locator("body")).not.toHaveAttribute("data-print-mode", "callsheet");
+  await expectJobCount(page, 0);
+  await style.evaluate((el) => el.remove());
+  await page.evaluate(() => _csRunPrint({ pages: "both" }));
+  await expectJobCount(page, 1);
+  await expect(page.locator("#callSheetPrintContent .cs-fitted")).toHaveCount(2);
+});
+
+test("Smart Fit prevents double printing and restores the previous paper rules", async ({ page }) => {
+  await seedCallSheet(page);
+  await page.evaluate(() => {
+    setupPrintPageStyle("@page { size: letter; }");
+    callSheetSettings.lastGridPage = "back";
+    callSheetSettings.currentPage = "index";
+    _csRunPrint({ pages: "current", paperSize: "legal" });
+    _csRunPrint({ pages: "front", paperSize: "tabloid" });
+  });
+  await expectJobCount(page, 1);
+  await expect(page.locator("#callSheetPrintContent .cs-fitted")).toHaveAttribute("data-cs-print-page", "back");
+  expect(await page.locator("#appPrintStyle").textContent()).toContain("legal portrait");
+  await page.evaluate(() => window.dispatchEvent(new Event("afterprint")));
+  expect(await page.locator("#appPrintStyle").textContent()).toBe("@page { size: letter; }");
+  await page.evaluate(() => _csRunPrint({ pages: "front", paperSize: "tabloid" }));
+  await expectJobCount(page, 2);
+  await expect(page.locator("#callSheetPrintContent .cs-fitted")).toHaveAttribute("data-cs-print-page", "front");
+});
+
 for (const [paperSize, short, long] of [["letter", 612, 792], ["legal", 612, 1008], ["tabloid", 792, 1224]]) {
   for (const orientation of ["portrait", "landscape"]) {
     test(`Call Sheet Smart Fit keeps dense sides on ${paperSize} ${orientation}`, async ({ page }, testInfo) => {
@@ -242,8 +355,8 @@ for (const [paperSize, short, long] of [["letter", 612, 792], ["legal", 612, 100
           play: `Rex Odell Glitch with late protection and motion ${prefix}${1000 + index}`,
           formation: "Trips", personnel: "11", type: "Pass", cellPreShift: "Hag",
         }));
-        callSheet["2nd-medium"].left = calls("FRONT", 100);
-        callSheet["2nd-medium"].right = calls("PAIR", 100);
+        callSheet["2nd-medium"].left = calls("FRONT", 135);
+        callSheet["2nd-medium"].right = calls("PAIR", 135);
         callSheet["3rd-medium"].right = calls("OTHER", 30);
         callSheet.openers.right = calls("BACK", 90);
         _csRunPrint(job);
@@ -264,13 +377,15 @@ for (const [paperSize, short, long] of [["letter", 612, 792], ["legal", 612, 100
               print((pdf.page(at:i)?.string ?? "").filter { !$0.isWhitespace })
             }
           `, testInfo.outputPath("dense.pdf")], { encoding: "utf8" }).trim().split("\n");
-          for (const [side, prefix, count] of [[0, "FRONT", 100], [0, "PAIR", 100], [0, "OTHER", 30], [1, "BACK", 90]]) {
-            for (let i = 0; i < count; i++) expect(text[side]).toContain(prefix + (1000 + i));
+          for (const [side, prefix, count] of [[0, "FRONT", 135], [0, "PAIR", 135], [0, "OTHER", 30], [1, "BACK", 90]]) {
+            const ids = (value) => Array.from(value.matchAll(new RegExp(prefix + "([0-9]{4})", "g")), (match) => Number(match[1]));
+            expect(ids(text[side]).sort((a, b) => a - b)).toEqual(Array.from({ length: count }, (_, i) => 1000 + i));
+            expect(ids(text[1 - side])).toEqual([]);
           }
         }
         const sides = paper.locator("#callSheetPrintContent .cs-print-page");
         await expect(sides).toHaveCount(2);
-        await expect(sides.first()).toContainText("FRONT1099");
+        await expect(sides.first()).toContainText("FRONT1134");
         await expect(sides.last()).toContainText("BACK1089");
         const positions = await sides.first().evaluate((side) => {
           const groups = [...side.querySelectorAll(".print-category")].filter((card) => card.textContent.includes("FRONT"));
@@ -282,7 +397,7 @@ for (const [paperSize, short, long] of [["letter", 612, 792], ["legal", 612, 100
           });
         });
         for (const key of ["left", "right"]) {
-          expect(positions.flatMap((group) => group[key])).toEqual(Array.from({ length: 100 }, (_, i) => 1000 + i));
+          expect(positions.flatMap((group) => group[key])).toEqual(Array.from({ length: 135 }, (_, i) => 1000 + i));
         }
         if (paperSize === "letter") expect(positions.length).toBeGreaterThan(1);
         positions.forEach((group, i) => {

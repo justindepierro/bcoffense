@@ -1387,6 +1387,13 @@
   white-space: normal;
   overflow-wrap: anywhere;
 }
+.cs-fitted .print-wristband-number,
+.cs-fitted .print-inline-code {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-indent: 0;
+}
 .cs-fitted .print-play-text {
   transform: none;
   width: auto;

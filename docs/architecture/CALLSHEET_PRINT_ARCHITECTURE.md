@@ -21,9 +21,12 @@ the renderer. It guarantees these values:
 Both paths use the same page renderer in `_csPreparePrintJob()`. Smart Fit
 measures each selected side at the printable size after margins. It places
 tall categories first in the columns with the most free space and keeps
-the original order within each column. Categories taller than the usable
-page continue left to right with a repeated header. Each split keeps both
-hashes together and moves complete rows. Scaling is per side. Both call
+the original order within each column. At every trial size it measures
+wrapped rows again and checks how much space remains in each column.
+If a whole category no longer fits, the fewest feasible continuation blocks
+run left to right with repeated headers. A split keeps hash pairs aligned
+and keeps a divider and subsequent blanks with the next call. Only the
+first block includes the category note. Scaling is per side. Both call
 layouts allow long text to wrap. The preview reports each scale and warns
 when a side drops below 75%. For denser sheets, try larger paper.
 
@@ -31,6 +34,10 @@ The preview scales the fitted pages to the window. Its Print button sends
 the measured HTML to `_csRunPrint()`. The print stylesheet keeps the fitted
 content in an atomic inline block so PDF engines scale it before pagination.
 Match the selected paper and orientation at 100% in the system dialog.
+During a job, repeat requests leave the active paper and content alone.
+Cleanup restores the previous paper rule if the job still owns it. When
+viewing Index Cards, the standard current-page job uses the previous grid.
+The separate 4×6 print action still prints the cards.
 
 With Smart Fit off, compact calls can clip and wrapped calls can span extra
 pages. The print dialog and preview warn about these tradeoffs.

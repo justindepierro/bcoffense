@@ -72,7 +72,11 @@ function _csGetPrintPages(pages) {
   if (mode === "both") return ["front", "back"];
   if (mode === "all") return ["front", "back", "personnel"];
   if (mode === "front" || mode === "back" || mode === "personnel") return [mode];
-  return [normalizeCallSheetPage(callSheetSettings.currentPage)];
+  const current = normalizeCallSheetPage(callSheetSettings.currentPage);
+  if (current !== "index") return [current];
+  // Index Cards have a separate 4×6 job. Use the same grid as Back.
+  const previous = callSheetSettings.lastGridPage;
+  return previous === "back" || previous === "personnel" ? [previous] : ["front"];
 }
 
 function _csPrintMarginValue(orientation, margin) {
@@ -86,7 +90,7 @@ function _csPrintMarginValue(orientation, margin) {
 function _csDescribePrintSelection(opts = {}) {
   const printJob = normalizeCallSheetPrintOptions(opts);
   const pages = printJob.pages;
-  const currentPage = normalizeCallSheetPage(callSheetSettings?.currentPage);
+  const [currentPage] = _csGetPrintPages("current");
   const currentLabel = currentPage === "front" ? "Front" : currentPage === "back" ? "Back" : "Personnel";
   const pageLabel =
     pages === "both"
@@ -252,7 +256,8 @@ async function openCallSheetPrintModal() {
           openCallSheetPrintPreview(previewJob);
         } catch (error) {
           console.error("Call Sheet print preview could not be built:", error);
-          showToast("Could not build the print preview. Your Call Sheet is still saved.", "error");
+          showToast(error instanceof CallSheetFitError ? error.message : "Could not build the print preview. Your Call Sheet is unchanged.",
+            { type: "error", duration: 6500 });
         }
       }, 50);
     });
@@ -281,74 +286,131 @@ async function openCallSheetPrintModal() {
   });
 }
 
-// Only an oversized category continues across columns. Split at whole rows
-// so the two hashes stay paired, including intentional blanks and spacers.
-function _csPrintCategoryParts(card, columnCount, pageHeight) {
-  const height = card.getBoundingClientRect().height;
-  if (height <= pageHeight) return [card];
-  const hashes = [...card.querySelectorAll(".print-hash-column")];
-  const rows = hashes.map((hash) => [...hash.children]);
-  const count = rows[0].length;
-  const parts = Math.min(columnCount, Math.ceil(height / pageHeight), count);
-  if (parts < 2) return [card];
-
-  const weights = rows[0].map((_, index) =>
-    Math.max(...rows.map((column) => column[index].getBoundingClientRect().height)));
-  const total = weights.reduce((sum, weight) => sum + weight, 0);
-  const result = [];
-  let start = 0;
-  let used = 0;
-  for (let part = 1; part <= parts; part++) {
-    let end = start;
-    do {
-      used += weights[end++];
-    } while (end < count - (parts - part) && (part === parts || used < total * part / parts));
-    // Keep a divider with the following call where possible.
-    if (end < count && end > start + 1 && rows.some((column) =>
-      column[end - 1].classList.contains("print-play--divider"))) used -= weights[--end];
-    const block = part === 1 ? card : card.cloneNode(true);
-    if (part > 1) {
-      block.querySelector(".print-cat-note")?.remove();
-      block.querySelector(".print-category-header").append(" (cont. " + part + "/" + parts + ")");
-    }
-    block.querySelector(".print-plays-grid").style.setProperty("--cs-hash-row-count", end - start);
-    block.querySelectorAll(".print-hash-column").forEach((hash, i) => {
-      hash.replaceChildren(...rows[i].slice(start, end));
-    });
-    result.push(block);
-    start = end;
+// Treat an aligned hash pair as one row. A divider and any following
+// spacers travel with the next call, even at a continuation boundary.
+function _csPrintRowUnits(rows) {
+  const units = [];
+  let pendingDivider = false;
+  let height = 0;
+  for (let i = 0; i < rows[0].length; i++) {
+    const pair = rows.map((column) => column[i]);
+    const divider = pair.some((row) => row.classList.contains("print-play--divider"));
+    const call = pair.some((row) => row.matches(".print-play:not(.print-play--blank,.print-play--divider)"));
+    height += Math.max(...pair.map((row) => {
+      const size = row.getBoundingClientRect().height;
+      if (!row.classList.contains("print-play--divider")) return size;
+      const style = getComputedStyle(row);
+      return size + parseFloat(style.marginTop) + parseFloat(style.marginBottom);
+    }));
+    if (divider) pendingDivider = true;
+    else if (call) pendingDivider = false;
+    if (pendingDivider && i + 1 < rows[0].length) continue;
+    units.push({ end: i + 1, height });
+    height = 0;
   }
-  card.after(...result.slice(1));
-  return result;
+  return units;
 }
 
-// Retain the original order separately. Each width trial must start from
-// identical inputs even though the previous trial moved the printed cards.
+// Use the fewest continuations that fit. Among those layouts, minimize the
+// tallest column, accounting for space already taken by other categories.
+function _csPrintSplitPlan(card, units, roomiest, loads, limit, gap) {
+  const grid = card.querySelector(".print-plays-grid");
+  const overhead = card.getBoundingClientRect().height - grid.getBoundingClientRect().height + gap + 2;
+  const note = card.querySelector(".print-cat-note")?.getBoundingClientRect().height || 0;
+  for (let count = 2; count <= Math.min(units.length, roomiest.length); count++) {
+    const destinations = roomiest.slice(0, count).sort((a, b) => a - b);
+    const trial = (maxHeight) => {
+      const plan = [];
+      let next = 0;
+      for (const column of destinations) {
+        let height = overhead - (plan.length ? note : 0);
+        const start = next;
+        const stop = units.length - (count - plan.length - 1);
+        while (next < stop && loads[column] + height + units[next].height <= maxHeight) {
+          height += units[next++].height;
+        }
+        if (next === start) return null;
+        plan.push({ column, end: units[next - 1].end, height });
+      }
+      return next === units.length ? plan : null;
+    };
+    let high = Math.floor(limit);
+    let low = 0;
+    if (!trial(high)) continue;
+    while (low < high) {
+      const mid = Math.floor((low + high) / 2);
+      if (trial(mid)) high = mid;
+      else low = mid + 1;
+    }
+    return trial(high);
+  }
+  return null;
+}
+
 function _csPrintColumnPacker(content, pageHeight) {
   const columns = [...content.querySelectorAll(".print-column")];
-  if (!columns.length) return () => {};
+  if (!columns.length) return () => true;
   const gap = parseFloat(getComputedStyle(columns[0]).rowGap) || 0;
-  const groups = [...content.querySelectorAll(".print-category")].map((card) =>
-    _csPrintCategoryParts(card, columns.length, pageHeight));
-  return () => {
+  const groups = [...content.querySelectorAll(".print-category")].map((card) => {
+    const hashes = [...card.querySelectorAll(".print-hash-column")];
+    return { card, hashes, rows: hashes.map((hash) => [...hash.children]), extra: [] };
+  });
+  return (height = pageHeight) => {
+    // Restore the original rows before measuring at a new width. Never use
+    // a previous trial's wrap points, continuation labels or DOM order.
+    for (const group of groups) {
+      if (!group.extra.length) continue;
+      group.extra.forEach((part) => part.remove());
+      group.extra.length = 0;
+      group.hashes.forEach((hash, i) => hash.replaceChildren(...group.rows[i]));
+      group.card.querySelector(".print-plays-grid").style.setProperty("--cs-hash-row-count", group.rows[0].length);
+    }
     const loads = columns.map(() => 0);
-    const measured = groups.map((parts) => {
-      const heights = parts.map((part) => part.getBoundingClientRect().height + gap);
-      return { parts, heights, total: heights.reduce((sum, h) => sum + h, 0) };
-    });
-    // Reserve space for the tallest categories first. Smaller categories fill
-    // the gaps. Continuations read left to right across the roomiest columns.
-    for (const group of [...measured].sort((a, b) => b.total - a.total)) {
-      group.destinations = columns.map((_, i) => i)
-        .sort((a, b) => loads[a] - loads[b])
-        .slice(0, group.parts.length)
-        .sort((a, b) => a - b);
-      group.destinations.forEach((column, i) => { loads[column] += group.heights[i]; });
+    const measured = groups.map((group) => ({
+      group, size: group.card.getBoundingClientRect().height + gap,
+    }));
+    // Plan all moves before writing to the DOM. Keep original order inside
+    // each column and read continuation blocks from left to right.
+    for (const { group, size } of measured.sort((a, b) => b.size - a.size)) {
+      const roomiest = columns.map((_, i) => i).sort((a, b) => loads[a] - loads[b]);
+      const column = roomiest[0];
+      if (loads[column] + size <= height + gap) {
+        group.plan = [{ column, height: size }];
+      } else {
+        group.plan = _csPrintSplitPlan(group.card, _csPrintRowUnits(group.rows), roomiest, loads, height + gap, gap);
+        if (!group.plan) return false;
+      }
+      for (const part of group.plan) loads[part.column] += part.height;
     }
-    for (const { parts, destinations } of measured) {
-      parts.forEach((card, i) => columns[destinations[i]].appendChild(card));
+    for (const { card, rows, extra, plan } of groups) {
+      if (plan.length === 1) {
+        columns[plan[0].column].appendChild(card);
+        continue;
+      }
+      let start = 0;
+      plan.forEach(({ column, end }, index) => {
+        const block = index ? card.cloneNode(true) : card;
+        if (index) {
+          extra.push(block);
+          block.querySelector(".print-cat-note")?.remove();
+          block.querySelector(".print-category-header").append(" (cont. " + (index + 1) + "/" + plan.length + ")");
+        }
+        block.querySelector(".print-plays-grid").style.setProperty("--cs-hash-row-count", end - start);
+        block.querySelectorAll(".print-hash-column").forEach((hash, i) => {
+          hash.replaceChildren(...rows[i].slice(start, end));
+        });
+        columns[column].appendChild(block);
+        start = end;
+      });
     }
+    return true;
   };
+}
+
+class CallSheetFitError extends Error {
+  constructor(side) {
+    super("Smart Fit could not verify every call on the " + side + " page. Try larger paper or turn off Smart Fit and choose Wrap calls.");
+  }
 }
 
 function _csFitPrintPage(sheet, job) {
@@ -370,15 +432,21 @@ function _csFitPrintPage(sheet, job) {
   sheet.dataset.paperWidth = String(width * 96);
 
   content.style.width = availableWidth + "px";
+  if (!content.clientWidth) throw new CallSheetFitError(sheet.dataset.csPrintPage);
   const pack = _csPrintColumnPacker(content, availableHeight);
   // A smaller scale also makes each column wider in layout pixels. Reflow
   // at every candidate width so long calls can reclaim their extra lines.
   const measure = (percent) => {
     const scale = percent / 100;
     content.style.width = Math.floor(availableWidth / scale) + "px";
-    pack();
-    return content.scrollHeight * scale <= availableHeight - 3 &&
-      content.scrollWidth * scale <= availableWidth + 0.5;
+    if (!pack((availableHeight - 3) / scale)) return false;
+    if (content.scrollHeight * scale > availableHeight - 3 ||
+        content.scrollWidth * scale > availableWidth + 0.5) return false;
+    // The outer grid can fit while an overflow-hidden child clips its text.
+    for (const node of content.querySelectorAll(".print-play-text, .print-play, .print-category, .cs-personnel-bucket, .cs-personnel-package")) {
+      if (node.scrollWidth > node.clientWidth + 1 || node.scrollHeight > node.clientHeight + 1) return false;
+    }
+    return true;
   };
   let low = 0;
   // Enlarge sparse boards too, while leaving enough room for both hashes.
@@ -389,7 +457,7 @@ function _csFitPrintPage(sheet, job) {
     if (measure(mid)) low = mid;
     else high = mid - 1;
   }
-  if (!low || !measure(low)) throw new Error("Could not fit the complete Call Sheet");
+  if (!low || !measure(low)) throw new CallSheetFitError(sheet.dataset.csPrintPage);
   sheet.dataset.fitPercent = String(low);
   sheet.style.setProperty("--cs-fit-scale", String(low / 100));
 }
@@ -496,6 +564,12 @@ function openCallSheetPrintPreview(opts = {}) {
 }
 
 function _csRunPrint(opts, prepared) {
+  // The document has one paper style and one print root. A double click
+  // must not replace the first job between preparation and window.print().
+  if (document.body.dataset.printMode) {
+    showToast("Finish the current print job first.", { type: "warning" });
+    return;
+  }
   try {
     const printJob = normalizeCallSheetPrintOptions(opts);
     showToast("🖨️ Preparing call sheet…", 2500);
@@ -510,9 +584,9 @@ function _csRunPrint(opts, prepared) {
 
     const pageSize = getPrintPageSize(printJob.paperSize, orientation);
     const printMargin = _csPrintMarginValue(orientation, printJob.margin);
-    setupPrintPageStyle(
-      `@media print { @page { size: ${pageSize}; margin: ${printMargin}; } }`,
-    );
+    const previousStyle = document.getElementById("appPrintStyle")?.textContent;
+    const rule = `@media print { @page { size: ${pageSize}; margin: ${printMargin}; } }`;
+    const style = setupPrintPageStyle(rule);
 
     setTimeout(() => {
       let cleaned = false;
@@ -526,7 +600,11 @@ function _csRunPrint(opts, prepared) {
           if (restoreTitle) restoreTitle();
         } catch (_) { /* benign: title already restored */ }
         container.classList.add("hidden");
-        delete document.body.dataset.printMode;
+        if (document.body.dataset.printMode === "callsheet") delete document.body.dataset.printMode;
+        if (style.textContent === rule) {
+          if (previousStyle == null) style.remove();
+          else style.textContent = previousStyle;
+        }
         window.removeEventListener("afterprint", cleanup);
       };
       try {
@@ -549,8 +627,8 @@ function _csRunPrint(opts, prepared) {
     console.error("printCallSheet error:", err);
     document.getElementById("callSheetPrint")?.classList?.add("hidden");
     delete document.body.dataset.printMode;
-    showToast("❌ Error printing call sheet.", {
-      duration: 4000,
+    showToast(err instanceof CallSheetFitError ? err.message : "❌ Error printing call sheet.", {
+      duration: 6500,
       type: "error",
     });
   }
