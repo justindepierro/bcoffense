@@ -1125,10 +1125,11 @@ function loadSavedScriptRecord(scriptData, opts = {}) {
     // `scriptData` was read before the flush. Re-resolve it so choosing Load
     // on the already-open script never hydrates an older in-memory copy over
     // the freshly persisted edit.
-    const refreshed = typeof getSavedScripts === "function"
-      ? getSavedScripts().find((candidate) =>
-        String(candidate?.id) === String(scriptData.id) && !isSavedScriptDeleted(candidate))
-      : null;
+    const records = opts.reviewed ? getActiveSavedScripts({ repair: false }) :
+      typeof getSavedScripts === "function" ? getSavedScripts() : [];
+    if (opts.reviewed && !opts.reviewed(records)) return false;
+    const refreshed = records.find((candidate) =>
+      String(candidate?.id) === String(scriptData.id) && !isSavedScriptDeleted(candidate));
     if (refreshed) scriptData = refreshed;
     resetActiveScriptIdentity();
     document.getElementById("scriptName").value = scriptData.name;
@@ -1176,9 +1177,10 @@ function loadSavedScriptRecord(scriptData, opts = {}) {
   }
 }
 
-async function loadScript(id) {
+async function loadScript(id, { reviewed } = {}) {
   try {
-    const savedScripts = getSavedScripts();
+    const savedScripts = reviewed ? getActiveSavedScripts({ repair: false }) : getSavedScripts();
+    if (reviewed && !reviewed(savedScripts)) return false;
     const scriptData = savedScripts.find((savedScript) => String(savedScript.id) === String(id) && !isSavedScriptDeleted(savedScript));
     if (!scriptData) return;
     if (
@@ -1187,7 +1189,7 @@ async function loadScript(id) {
     ) {
       return false;
     }
-    return loadSavedScriptRecord(scriptData);
+    return loadSavedScriptRecord(scriptData, { reviewed });
   } catch (err) {
     console.error("loadScript error:", err);
     showToast("❌ Error loading script.", { duration: 4000, type: "error" });

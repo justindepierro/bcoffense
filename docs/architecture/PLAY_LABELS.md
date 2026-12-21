@@ -1,6 +1,6 @@
 # How BCOffense labels a play
 
-Updated for v2259. Use this guide when a call looks assigned somewhere unexpected.
+Updated for v2260. Use this guide when a call looks assigned somewhere unexpected.
 
 ## What counts as a duplicate?
 
@@ -27,7 +27,9 @@ Playbook, Game Plan, Script, Wristband and the Call Sheet Playbook picker count 
 
 ### Global search
 
-Open **Search** or press **⌘ K** on Mac or **Ctrl K** on Windows. Use **Plays** for the full library, **Practices** or **Wristbands** for saved documents, and **Commands** for navigation and tools. Saved document searches match a title or date and terms from the same saved row. Use **#11** to search for a specific wristband number. Choose a result to load the document through its usual draft checks.
+Open **Search** or press **⌘ K** on Mac or **Ctrl K** on Windows. Use **Plays** for the full library, **Practices** or **Wristbands** for saved documents, and **Commands** for navigation and tools. Saved document searches match a title or date and terms from the same saved row. In **All** or **Wristbands**, use **#11** or **#B11** for an exact visible cell number. Combine it with a document name or a word from the same cell. Use **Plays** to find a number mentioned in Playbook notes.
+
+Search rechecks the selected saved document before switching tabs and after draft confirmation. If the record changed, was deleted or no longer has a unique ID, review the latest results before loading it. Search also rechecks the active opponent and matched placements when you run an action from a placement search.
 
 - Try `3rd & short pers:12`, `formation:Rex motion:Odell`, `situation:"Shot Play"`, `zone:"High Red Zone"` or `pre:Hag`. A Pre-Shift search finds plays with that option in the editor. It does not assign the shift.
 - Use `in:plan` for placements on the active opponent board, including Holding, and `in:sheet` for the current Call Sheet. Combining the two requires the same source and personnel package in both. Placement filters do not check which Pre-Shift was selected.

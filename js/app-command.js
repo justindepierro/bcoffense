@@ -373,7 +373,7 @@ function _commandParseQuery(text, study) {
 
 // Read actual placements once per search session. A preference or a same-name
 // play is never sufficient evidence of membership.
-function _commandLocations(name) {
+function _commandLocations(name, fresh = false) {
   const locations = new Map();
   const add = (row, label) => {
     const source = resolveWorkflowPlay(row);
@@ -385,7 +385,7 @@ function _commandLocations(name) {
     versions.get(key).add(label);
   };
   if (name === "plan" && _canShowCommandTab("gameplan")) {
-    const board = _commandBoard();
+    const board = fresh ? _gpLoadBoards()?.[_gpActiveOpponentKey()] : _commandBoard();
     if (board?.assignments) {
       for (const box of _gpGetBoardBoxes(board, { includeHidden: true })) {
         const rows = board.assignments[box.id];
@@ -545,7 +545,8 @@ function _commandCopyPlayName(play) {
 
 function _commandBoard() {
   if (!Object.hasOwn(_commandIndex, "board")) {
-    _commandIndex.board = _gpLoadBoards()?.[_gpActiveOpponentKey()] || null;
+    _commandIndex.opponent = _gpActiveOpponentKey();
+    _commandIndex.board = _gpLoadBoards()?.[_commandIndex.opponent] || null;
   }
   return _commandIndex.board;
 }
@@ -595,7 +596,7 @@ function _commandDocumentRows(scope) {
   const records = practice ? getActiveSavedScripts({ repair: false }) : getSavedWristbandRecords();
   const documents = [];
   for (const record of records) {
-    if (record?.id == null) continue;
+    if (record?.id == null || (!practice && !Array.isArray(record.cards))) continue;
     const title = (practice ? record.name : record.title) || (practice ? "Untitled practice" : "Untitled wristband");
     const rows = [];
     const add = (row, location, selected, variant) => {
@@ -617,9 +618,30 @@ function _commandDocumentRows(scope) {
         }
       });
     }
-    documents.push({ id: record.id, title, date: record.date, rows, text: _normalizeCommandText([title, record.date].join(" ")) });
+    documents.push({ snapshot: _commandDocumentSnapshot(record, practice), id: record.id, title, date: record.date, rows, text: _normalizeCommandText([title, record.date].join(" ")) });
   }
   return documents;
+}
+
+// Practice history and publishing timestamps are not loaded into the editor.
+// Read-only duplicate reconciliation can also generate fresh timestamps.
+function _commandDocumentSnapshot(record, practice) {
+  if (!practice) return JSON.stringify(record);
+  const { id, name, date, period, tempo, plays, workspace } = record;
+  return JSON.stringify({ id, name, date, period, tempo, plays, workspace });
+}
+
+// A saved document may change without changing its ID. Compare again after
+// navigation and any draft confirmation, before the loader replaces the editor.
+function _commandDocumentGuard(scope, doc) {
+  const owner = _commandPaletteOwner;
+  return (records) => {
+    const matches = records.filter((record) => record?.id != null && String(record.id) === String(doc.id));
+    if (owner && owner === getCurrentAuthUser() && _commandScopes().includes(scope) &&
+        matches.length === 1 && _commandDocumentSnapshot(matches[0], scope === "Practices") === doc.snapshot) return true;
+    showToast("The saved document changed or is unavailable. Review the latest search results.", { type: "warning" });
+    return false;
+  };
 }
 
 function _commandDocumentItems(scope, query, terms) {
@@ -632,18 +654,16 @@ function _commandDocumentItems(scope, query, terms) {
       term.startsWith("#") ? _normalizeCommandText(row.location) === term : row.text.includes(term))) : [];
     if (remaining.length && !hits.length) continue;
     const count = doc.rows.length;
+    const reviewed = _commandDocumentGuard(scope, doc);
     items.push({
+      current: () => reviewed(practice ? getActiveSavedScripts({ repair: false }) : getSavedWristbandRecords()),
       kind: practice ? "Practice" : "Wristband", title: doc.title,
       subtitle: [doc.date, hits.length ? hits[0].label : count + (count === 1 ? " call" : " calls"),
         hits.length > 1 && "+" + (hits.length - 1) + " more"].filter(Boolean).join(" · "),
       priority: _normalizeCommandText(doc.title) === query ? -40 : hits.length ? 40 : 10,
       run: () => _runCommandTabAction(practice ? "script" : "wristband", practice ? "loadScript" : "loadWristband", () => {
-        if (!_commandScopes().includes(scope)) return;
-        const records = practice ? getActiveSavedScripts({ repair: false }) : getSavedWristbandRecords();
-        const matches = records.filter((record) => String(record?.id) === String(doc.id));
-        if (matches.length !== 1) return showToast("Saved document unavailable. Check the library.", { type: "warning" });
-        if (practice) loadScript(doc.id);
-        else loadWristband(doc.id);
+        if (practice) loadScript(doc.id, { reviewed });
+        else loadWristband(doc.id, null, { reviewed });
       }),
     });
   }
@@ -672,7 +692,8 @@ function _buildCommandPlayItems(parsed, searchablePlays, study) {
       parsed.terms.every((term) => normalized.includes(term)) ? 15 : 35;
     const where = locations.flatMap((name) => [..._commandIndex[name].get(play).get(entry.call.personnelVariantId || "base")]);
     const subtitle = [...where, entry.subtitle].filter(Boolean).join(" · ");
-    const match = { play, title, subtitle, snapshot: entry.snapshot, personnel: entry.call.personnel,
+    const match = { play, title, subtitle, snapshot: entry.snapshot, locations, where,
+      opponent: locations.includes("plan") ? _commandIndex.opponent : null, personnel: entry.call.personnel,
       variant: entry.call.personnelVariantId || "base" };
     matches.push({ kind: "Play", title: "Open " + title, subtitle, priority,
       match, source: match, run: () => _openCommandPlay(play) });
@@ -688,8 +709,12 @@ function _buildCommandPaletteItems(rawQuery, searchablePlays, scopes) {
   const intent = query.match(/^(?:add|place) (.+?) (?:to|on) (?:the )?(script|practice|game plan|call sheet)$/);
   const lookup = intent?.[1] || query.replace(/^(?:open|copy)\s+/, "");
   const parsed = _commandParseQuery(lookup, study);
+  // A numbered lookup in All refers to a visible wristband cell. Notes and
+  // names containing the same number are searchable in their own scopes.
+  const numbered = _commandScope === "All" && tokens.some((token) => /^#[a-z]?\d+$/.test(token));
   const items = [];
-  const include = (name) => scopes.includes(name) && (_commandScope === name || _commandScope === "All");
+  const include = (name) => scopes.includes(name) &&
+    (numbered ? name === "Wristbands" : _commandScope === name || _commandScope === "All");
   if (include("Commands")) {
     for (const item of _buildCommandBaseItems()) {
       if (item.title === "Toggle Dark Mode" && !isDarkModeTestEnabled()) continue;
@@ -712,7 +737,7 @@ function _buildCommandPaletteItems(rawQuery, searchablePlays, scopes) {
     for (const scope of ["Practices", "Wristbands"]) {
       if (!include(scope)) continue;
       // In a document-only view even “3rd down” can be a saved title.
-      if (_commandScope === scope) {
+      if (_commandScope === scope || numbered) {
         const terms = parsed.fields.length ? tokens : _commandParseQuery(query, true).terms;
         items.push(..._commandDocumentItems(scope, query, terms));
       } else if (!parsed.fields.length && !parsed.downs.length) {
@@ -841,6 +866,14 @@ function _setCommandPaletteActiveIndex(nextIndex) {
   if (active) scrollElementWithinPanel(active, { block: "nearest" });
 }
 
+function _commandMatchCurrent({ play, snapshot, locations, variant, where, opponent }) {
+  if (!_getCommandSearchablePlays().includes(play) || JSON.stringify(play) !== snapshot) return false;
+  if (!locations.length) return true;
+  if (opponent !== null && opponent !== _gpActiveOpponentKey()) return false;
+  const latest = locations.flatMap((name) => [...(_commandLocations(name, true).get(play)?.get(variant) || [])]);
+  return JSON.stringify(latest) === JSON.stringify(where);
+}
+
 function _runCommandPaletteItem(index = _commandPaletteActiveIndex) {
   if (!_commandPaletteOwner || getCurrentAuthUser() !== _commandPaletteOwner) {
     closeCommandPalette({ restoreFocus: false });
@@ -848,11 +881,10 @@ function _runCommandPaletteItem(index = _commandPaletteActiveIndex) {
   }
   const item = _commandPaletteItems[index];
   if (!item || typeof item.run !== "function") return;
-  if (item.source && (!_getCommandSearchablePlays().includes(item.source.play) ||
-      JSON.stringify(item.source.play) !== item.source.snapshot)) {
+  if ((item.current && !item.current()) || (item.source && !_commandMatchCurrent(item.source))) {
     _commandIndex = { variants: new WeakMap() };
     _commandRefresh();
-    showToast("The Playbook changed. Review the results again.", { type: "warning" });
+    if (item.source) showToast("The play or its placement changed. Review the results again.", { type: "warning" });
     return;
   }
   const returnFocus = _commandPaletteReturnFocus;
@@ -862,8 +894,12 @@ function _runCommandPaletteItem(index = _commandPaletteActiveIndex) {
 
 function _openCommandPlay(play) {
   if (!_getCommandSearchablePlays().includes(play)) return;
+  const owner = getCurrentAuthUser();
+  const stillVisible = () => getCurrentAuthUser() === owner && currentActiveTab === "playbook" &&
+    _getCommandSearchablePlays().includes(play);
   showTab("playbook");
   requestAnimationFrame(() => {
+    if (!stillVisible()) return;
     const search = document.getElementById("searchPlay");
     const title = _getCommandPlayTitle(play);
     if (search) search.value = title;
@@ -883,6 +919,7 @@ function _openCommandPlay(play) {
     }
     if (typeof requestRenderPlaybook === "function") requestRenderPlaybook();
     requestAnimationFrame(() => {
+      if (!stillVisible() || filteredPlays[filteredIndex] !== play) return;
       if (typeof selectPlaybookRow === "function") selectPlaybookRow(filteredIndex);
       const target =
         document.querySelector(`#playbookTable tr[data-idx="${filteredIndex}"]`) ||

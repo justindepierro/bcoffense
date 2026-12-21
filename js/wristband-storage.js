@@ -1074,7 +1074,7 @@ function refreshWristbandSavedReferences() {
   populateWristbandHighlightDropdown();
 }
 
-async function loadWristband(id, trigger) {
+async function loadWristband(id, trigger, { reviewed } = {}) {
   try {
     if (trigger) focusLayerElement(trigger);
     if (typeof traceWristbandAction === "function") {
@@ -1083,7 +1083,9 @@ async function loadWristband(id, trigger) {
         id,
       });
     }
-    let wb = findSavedWristbandRecord(getSavedWristbandRecords(), id);
+    let records = getSavedWristbandRecords();
+    if (reviewed && !reviewed(records)) return false;
+    let wb = findSavedWristbandRecord(records, id);
     if (!wb) {
       if (typeof traceWristbandAction === "function") {
         traceWristbandAction("load saved missing", {
@@ -1114,7 +1116,9 @@ async function loadWristband(id, trigger) {
 
     // The target was read before the flush. Re-read it so loading the already
     // open wristband cannot hydrate an old object over the edit just saved.
-    wb = findSavedWristbandRecord(getSavedWristbandRecords(), id);
+    records = getSavedWristbandRecords();
+    if (reviewed && !reviewed(records)) return false;
+    wb = findSavedWristbandRecord(records, id);
     if (!wb) {
       showToast("This saved wristband is no longer in the library.", { type: "warning" });
       return false;

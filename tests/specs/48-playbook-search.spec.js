@@ -246,6 +246,115 @@ test.describe("Universal search", () => {
     await expect.poll(() => page.evaluate(() => script.find((row) => row.play === "Glitch")?.scriptPersonnelVariantId)).toBe("heavy");
   });
 
+  for (const [scope, query, key] of [
+    ["Practices", "Tuesday", "SAVED_SCRIPTS"],
+    ["Wristbands", "Friday", "SAVED_WRISTBANDS"],
+  ]) {
+    test("preserves an unnamed draft if " + scope + " changes during confirmation", async ({ page }) => {
+      const practice = scope === "Practices";
+      await page.keyboard.press("Escape");
+      await goToTab(page, practice ? "script" : "wristband");
+      await page.evaluate((practice) => {
+        const draft = { ...plays[0], play: "Unsaved local call" };
+        if (practice) {
+          script.push(createScriptPlayFromPlaybook(draft));
+          scriptDirty = true;
+        } else {
+          startClassicWristband();
+          wristbandCards[0].data[0] = draft;
+          wristbandDirty = true;
+        }
+      }, practice);
+      await page.keyboard.press("Control+k");
+      const input = page.locator("#commandPaletteInput");
+      await input.fill(query);
+      await input.press("Enter");
+      const discard = page.getByRole("button", { name: "Discard & Load", exact: true });
+      await expect(discard).toBeVisible({ timeout: 4500 });
+      await page.evaluate((key) => {
+        const records = storageManager.get(STORAGE_KEYS[key]);
+        (records[0].plays?.[0] || records[0].cards[0].data[0]).play = "Replacement";
+        storageManager.set(STORAGE_KEYS[key], records);
+      }, key);
+      await discard.click();
+      await expect(page.locator(".toast").filter({ hasText: "saved document changed" }).last()).toBeVisible();
+      expect(await page.evaluate((practice) => practice
+        ? scriptDirty && script.at(-1)?.play
+        : wristbandDirty && wristbandCards[0].data[0]?.play, practice)).toBe("Unsaved local call");
+    });
+
+    test("refreshes a changed " + scope + " result before leaving the current tab", async ({ page }) => {
+      await page.locator(`[data-command-scope="${scope}"]`).click();
+      const input = page.locator("#commandPaletteInput");
+      await input.fill(query);
+      await expect(page.locator("#commandPaletteResults")).toContainText(query);
+      await page.evaluate((key) => {
+        const records = storageManager.get(STORAGE_KEYS[key]);
+        const row = records[0].plays?.[0] || records[0].cards[0].data[0];
+        row.play = "Replacement";
+        storageManager.set(STORAGE_KEYS[key], records);
+      }, key);
+      await input.press("Enter");
+      await expect(page.locator("#tab-playbook")).toHaveAttribute("aria-selected", "true", { timeout: 1500 });
+      await expect(input).toBeFocused();
+      await input.fill("Replacement");
+      await expect(page.locator("#commandPaletteResults")).toContainText(query);
+    });
+  }
+
+  test("rejects an assignment removed after opening actions", async ({ page }) => {
+    const input = page.locator("#commandPaletteInput");
+    await input.fill("in:plan in:sheet");
+    await input.press("Alt+Enter");
+    await page.evaluate(() => { callSheet = {}; });
+    await input.press("ArrowDown");
+    await input.press("Enter");
+    await expect(input).toBeFocused({ timeout: 1500 });
+    await expect(page.locator("#commandPaletteResults")).toContainText("No matches");
+    expect(await page.evaluate(() => script.some((row) => row.play === "Glitch"))).toBe(false);
+  });
+
+  test("rechecks the opponent even when the new board uses identical placements", async ({ page }) => {
+    const input = page.locator("#commandPaletteInput");
+    await input.fill("in:plan");
+    await expect(page.locator("#commandPaletteResults")).toContainText("Glitch");
+    await page.evaluate(() => {
+      const boards = _gpLoadBoards();
+      boards.Next = boards[_gpActiveOpponentKey()];
+      storageManager.set(STORAGE_KEYS.GAME_PLAN_BOARDS, boards);
+      storageManager.set(STORAGE_KEYS.GAME_WEEK, { ...getGameWeek(), opponentName: "Next" });
+    });
+    await input.press("Enter");
+    await expect(page.locator(".toast").filter({ hasText: "placement changed" }).last()).toBeVisible();
+    await expect(input).toBeFocused();
+    await expect(input).toHaveValue("in:plan");
+  });
+
+  test("matches a letter and number on the same saved call, including extra search terms", async ({ page }) => {
+    await page.evaluate(() => {
+      const [band] = getSavedWristbandRecords();
+      band.numberStyle = "letters";
+      band.cards.push({ data: [{ ...plays[0], play: "Keeper" }] });
+      storageManager.set(STORAGE_KEYS.SAVED_WRISTBANDS, [band]);
+    });
+    const input = page.locator("#commandPaletteInput");
+    const list = page.locator("#commandPaletteResults");
+    await input.fill("#b11 keeper");
+    await expect(list).toContainText("#B11");
+    for (const query of ["#11", "#B1", "#A11 keeper", "#B11 Glitch", "#B11 3rd down", "#B11 pre:Hag"]) {
+      await input.fill(query);
+      await expect(list.getByRole("option")).toHaveCount(0);
+    }
+  });
+
+  test("a numbered lookup excludes plays with a number in their notes", async ({ page }) => {
+    await page.evaluate(() => { plays[0].notes = "See #11"; });
+    const input = page.locator("#commandPaletteInput");
+    await input.fill("#11");
+    await expect(page.locator("#commandPaletteResults [role=option]")).toHaveCount(1, { timeout: 1500 });
+    await expect(page.locator("#commandPaletteResults")).toContainText("Friday");
+  });
+
   test("opens the matching saved practice through the Script workspace", async ({ page }) => {
     const input = page.locator("#commandPaletteInput");
     await input.fill("Tuesday Glitch");
