@@ -130,6 +130,9 @@ test("Managed study grants expose only permitted visible play and study commands
   await expect(playersHeader(page)).toBeVisible();
 
   await openPalette(page);
+  await expect(palette(page).locator('[data-command-scope="Practices"], [data-command-scope="Wristbands"]')).toHaveCount(0);
+  await query(page).fill("in:plan");
+  await expect(palette(page).getByRole("option")).toHaveCount(0);
   await query(page).fill("Audit Counter");
   await expect(command(page, "Open Audit Counter")).toBeVisible();
   await query(page).fill("Audit Specialty");
@@ -282,6 +285,9 @@ test("Player can search accessible study content without staff commands", async 
   await expect(playersHeader(page)).toBeHidden();
   await expect(page.locator("#tab-callsheet")).toBeHidden();
   await openPalette(page);
+  await expect(palette(page).locator('[data-command-scope="Practices"], [data-command-scope="Wristbands"]')).toHaveCount(0);
+  await query(page).fill("in:plan");
+  await expect(palette(page).getByRole("option")).toHaveCount(0);
   await query(page).fill("Audit Counter");
   await expect(command(page, "Open Audit Counter")).toBeVisible();
   for (const name of ["Print and Export Studio", "Wristband Quick Search", "Script Day Templates", "Playbook Data Health"]) {

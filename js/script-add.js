@@ -398,12 +398,12 @@ function flashScriptPlayAtIndex(scriptIndex) {
   setTimeout(() => targetItem.classList.remove("just-added"), 950);
 }
 
-async function addToScript(playIndex, targetSeparatorIndex = null) {
+async function addToScript(playIndex, targetSeparatorIndex = null, selectedVariantId = null) {
   const play = plays[playIndex];
   if (!play) return false;
   const playSnapshot = JSON.stringify(play);
   const session = _pbPlaybookWriteSession();
-  const variantId = getAvailablePersonnelVariantId(playIndex);
+  const variantId = selectedVariantId || getAvailablePersonnelVariantId(playIndex);
 
   let resolvedTargetIndex = Number.isInteger(targetSeparatorIndex)
     ? targetSeparatorIndex

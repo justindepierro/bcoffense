@@ -2,24 +2,19 @@
 // Extracted from app-shell.js
 
 // ── Universal command palette ──
-const COMMAND_PALETTE_LIMIT = 12;
-const COMMAND_PLAY_ACTION_TOKENS = new Set([
-  "add",
-  "board",
-  "box",
-  "call",
-  "clipboard",
-  "copy",
-  "game",
-  "open",
-  "place",
-  "plan",
-  "playbook",
-  "practice",
-  "script",
-  "sheet",
-  "to",
-]);
+const COMMAND_PALETTE_LIMIT = 20;
+let _commandScope = "All";
+let _commandIndex = null;
+let _commandActionMatch = null;
+let _commandLimit = COMMAND_PALETTE_LIMIT;
+const COMMAND_FIELDS = {
+  in: "location", protection: "protection", prot: "protection", base: "basePlay",
+  tag: "tags", tags: "tags", family: "playFamily", series: "series",
+  formation: "formation", form: "formation", personnel: "personnel", pers: "personnel",
+  type: "type", motion: "motion", shift: "shift", pre: "preShifts", "pre-shift": "preShifts",
+  down: "preferredDown", distance: "preferredDistance", situation: "preferredSituation",
+  zone: "preferredFieldPosition", hash: "preferredHash", concept: "basePlay", play: "play",
+};
 let _commandPaletteItems = [];
 let _commandPaletteActiveIndex = 0;
 let _commandPaletteReturnFocus = null;
@@ -347,60 +342,102 @@ function _getCommandPlayTitle(play) {
 }
 
 function _getCommandPlaySubtitle(play, study) {
+  const downs = !study && playPreferenceLabels("preferredDown", play.preferredDown);
   return [
-    play?.type,
-    play?.personnel ? `${play.personnel} pers` : "",
-    play?.formation,
-    play?.basePlay,
-    !study && play?.preferredSituation,
-    !study && play?.preferredDown ? `D${play.preferredDown}` : "",
-    !study && play?.preferredDistance,
-  ]
-    .filter(Boolean)
-    .join(" · ");
+    play.type, play.personnel && play.personnel + " pers", play.formation,
+    play.motion, play.basePlay !== play.play && play.basePlay,
+    downs?.length && downs.map((d) => (["", "1st", "2nd", "3rd", "4th"][d] || d)).join("/"),
+    !study && play.preferredDistance, !study && play.preferredSituation,
+    !study && play.preferredFieldPosition,
+    !study && play.preShifts?.length && "Pre-Shift " + play.preShifts,
+  ].filter(Boolean).join(" · ");
 }
 
-function _getCommandPlaySearchText(play, study) {
-  return [
-    play?.type,
-    play?.personnel,
-    play?.formation,
-    play?.formTag1,
-    play?.formTag2,
-    play?.back,
-    play?.shift,
-    play?.motion,
-    play?.protection,
-    play?.lineCall,
-    play?.play,
-    play?.playTag1,
-    play?.playTag2,
-    play?.basePlay,
-    play?.oneWord,
-    ...(!study ? [
-      play?.preferredSituation,
-      play?.preferredDown,
-      play?.preferredDistance,
-      play?.preferredHash,
-      play?.preferredFieldPosition,
-      play?.tempo,
-      play?.practiceFront,
-      play?.practiceDefense,
-      play?.practiceCoverage,
-      play?.practiceBlitz,
-      play?.practiceStunt,
-      play?.keyPlayer1,
-      play?.keyPlayer2,
-      play?.keyPlayer3,
-      play?.constraint1,
-      play?.constraint2,
-      play?.constraint3,
-      play?.opponent,
-      play?.notes,
-    ] : []),
-  ]
-    .filter(Boolean)
-    .join(" ");
+function _commandParseQuery(text, study) {
+  const fields = [];
+  const phrases = [];
+  const rest = text.replace(/(?:^|\s)(?:([a-z-]+):)?(?:"([^"]+)"|(\S+))/g, (chunk, name, quoted, word) => {
+    if (name && Object.hasOwn(COMMAND_FIELDS, name)) {
+      fields.push([COMMAND_FIELDS[name], quoted || word]);
+      return " ";
+    }
+    if (!name && quoted) {
+      phrases.push(quoted);
+      return " ";
+    }
+    return chunk;
+  });
+  const parsed = study ? { terms: rest.split(/\s+/).filter(Boolean), downs: [], distances: [] } : parsePlaySearch(rest);
+  return { ...parsed, terms: parsed.terms.concat(phrases), fields };
+}
+
+// Read actual placements once per search session. A preference or a same-name
+// play is never sufficient evidence of membership.
+function _commandLocations(name) {
+  const locations = new Map();
+  const add = (row, label) => {
+    const source = resolveWorkflowPlay(row);
+    if (!source) return;
+    const key = _gpAssignmentVariantId(row);
+    if (!locations.has(source)) locations.set(source, new Map());
+    const versions = locations.get(source);
+    if (!versions.has(key)) versions.set(key, new Set());
+    versions.get(key).add(label);
+  };
+  if (name === "plan" && _canShowCommandTab("gameplan")) {
+    const board = _commandBoard();
+    if (board?.assignments) {
+      for (const box of _gpGetBoardBoxes(board, { includeHidden: true })) {
+        const rows = board.assignments[box.id];
+        if (Array.isArray(rows)) rows.forEach((row) => add(row, "Plan · " + box.label));
+      }
+    }
+  }
+  if (name === "sheet" && _canShowCommandTab("callsheet")) {
+    const context = getWorkingSheetLocationsContext();
+    for (const cat of context?.categories || []) {
+      const name = context.settings?.customNames?.[cat.id] || cat.name;
+      for (const side of ["left", "right"]) {
+        const rows = context.sheet?.[cat.id]?.[side];
+        if (Array.isArray(rows)) rows.forEach((row) => add(row, "Sheet · " + name + " · " + side));
+      }
+    }
+  }
+  return locations;
+}
+
+function _commandVariantMatches(entry, query, study) {
+  const { call, text } = entry;
+  if (!query.terms.every((term) => text.includes(term))) return false;
+  if (!study && !matchesPlaySearchPreferences(call, query)) return false;
+  return query.fields.every(([key, value]) => {
+    if (key === "location") return !study && ["plan", "sheet"].includes(value) &&
+      _commandIndex[value]?.get(entry.source)?.has(call.personnelVariantId || "base");
+    if (Object.hasOwn(PLAY_PREFERENCES, key)) return !study && playPreferenceMatches(call, key, [value]);
+    if (key === "preShifts") return !study && playGroupNames(call.preShifts, key).some((s) => _normalizeCommandText(s) === value);
+    if (key === "type") return matchesPlayType(call.type, [value]);
+    if (key === "tags") return [call.formTag1, call.formTag2, call.playTag1, call.playTag2].some((tag) => _normalizeCommandText(tag).includes(value));
+    if (study && (key === "playFamily" || key === "series")) return false;
+    const field = _normalizeCommandText(call[key]);
+    return key === "personnel" ? field === value : field.includes(value);
+  });
+}
+
+// A query may match one approved package, never fields from two different calls.
+function _commandPlayEntries(play, study) {
+  const variants = study ? [play] : getPlayFilterVariants(play);
+  const snapshot = JSON.stringify(play);
+  return variants.map((call) => {
+    const fields = study
+      ? ["type", "personnel", "formation", "formTag1", "formTag2", "back", "shift", "motion",
+        "protection", "lineCall", "play", "playTag1", "playTag2", "basePlay", "oneWord"]
+      : PLAYBOOK_RUNTIME_SEARCH_FIELDS;
+    const values = fields.map((key) => call[key]);
+    if (!study) values.push(canonicalPlayType(call.type), call.preShifts,
+      ...PLAY_GROUP_FIELDS.flatMap(({ key }) => playClassificationValues(call, key)));
+    const subtitle = _getCommandPlaySubtitle(call, study);
+    return { source: play, snapshot, call, subtitle, text: _normalizeCommandText([subtitle, ...values].filter(Boolean).join(" ")) };
+  });
 }
 
 function _scoreCommandItem(item, tokens) {
@@ -417,25 +454,6 @@ function _scoreCommandItem(item, tokens) {
   return score;
 }
 
-function _getCommandPlayMasterIndex(play) {
-  if (!Array.isArray(plays) || !play) return -1;
-  const objectIndex = plays.indexOf(play);
-  if (objectIndex >= 0) return objectIndex;
-
-  if (typeof _gpPlaySignature === "function") {
-    const sig = _gpPlaySignature(play);
-    const sigIndex = plays.findIndex((candidate) => _gpPlaySignature(candidate) === sig);
-    if (sigIndex >= 0) return sigIndex;
-  }
-
-  return plays.findIndex(
-    (candidate) =>
-      candidate?.play === play.play &&
-      candidate?.formation === play.formation &&
-      candidate?.personnel === play.personnel,
-  );
-}
-
 function _getCommandGamePlanBoxId(play) {
   if (typeof GP_DEFAULT_BOXES === "undefined") return "";
   const mappedType = canonicalPlayType(play?.type);
@@ -444,7 +462,7 @@ function _getCommandGamePlanBoxId(play) {
   return typeof GP_HOLDING_ID !== "undefined" ? GP_HOLDING_ID : "";
 }
 
-async function _commandAddPlayToScript(play) {
+async function _commandAddPlayToScript(play, variantId) {
   if (!_canUseMutatingCommand()) return;
   if (typeof ensureScriptWorkspaceReady === "function") {
     ensureScriptWorkspaceReady();
@@ -453,7 +471,7 @@ async function _commandAddPlayToScript(play) {
   }
   if (typeof ensureFirstPeriod === "function") ensureFirstPeriod();
 
-  const playIndex = _getCommandPlayMasterIndex(play);
+  const playIndex = plays.indexOf(play);
   if (playIndex < 0 || typeof addToScript !== "function") {
     showToast("Could not add that play to the script.", { type: "error" });
     return;
@@ -463,7 +481,7 @@ async function _commandAddPlayToScript(play) {
     typeof getPreferredTargetPeriodIndex === "function"
       ? getPreferredTargetPeriodIndex()
       : null;
-  await addToScript(playIndex, targetIndex);
+  if (!await addToScript(playIndex, targetIndex, variantId)) return;
   if (typeof showTab === "function") showTab("script");
 }
 
@@ -479,7 +497,11 @@ function _commandAddPlayToGamePlan(play) {
     showToast("Could not find a game plan box for that play.", { type: "error" });
     return;
   }
-  _gpAddSigsToBox([_gpPlaySignature(play)], boxId, { method: "Manual · Command" });
+  if (_gpFindPlayBySig(_gpLibraryKey(play)) !== play) {
+    showToast("Check this play’s source in the Playbook before adding it.", { type: "warning" });
+    return;
+  }
+  _gpAddSigsToBox([_gpLibraryKey(play)], boxId, { method: "Manual · Command" });
   if (typeof showTab === "function") showTab("gameplan");
 }
 
@@ -521,65 +543,36 @@ function _commandCopyPlayName(play) {
   else navigator.clipboard?.writeText(title);
 }
 
-function _buildCommandPlayActionItems(match, index) {
-  const play = match.play;
-  const title = match.title;
-  const actionItems = [
-    {
-      kind: "Play",
-      title: `Open ${title}`,
-      subtitle: match.subtitle || "Open in the playbook",
-      keywords: `open play playbook ${match.haystack}`,
-      priority: match.score,
-      run: () => _openCommandPlay(play),
-    },
-  ];
-
-  const actionPriority = match.score + 0.12;
-  if (_canUseMutatingCommand() && index < 2) {
-    actionItems.push(
-      {
-        kind: "Script",
-        title: `Add ${title} to Script`,
-        subtitle: "Adds to the preferred or first practice period",
-        keywords: `add script practice period ${match.haystack}`,
-        priority: actionPriority,
-        run: () => _commandAddPlayToScript(play),
-      },
-      {
-        kind: "Plan",
-        title: `Add ${title} to Game Plan`,
-        subtitle: `Routes to ${typeof _gpBoxLabel === "function"
-          ? _gpBoxLabel(_getCommandGamePlanBoxId(play))
-          : "the matching"
-          } box`,
-        keywords: `add game plan board box ${match.haystack}`,
-        priority: actionPriority + 0.01,
-        run: () => _commandAddPlayToGamePlan(play),
-      },
-      {
-        kind: "Sheet",
-        title: `Place ${title} on Call Sheet`,
-        subtitle: "Uses preferred fields to choose matching categories",
-        keywords: `place add call sheet category situation ${match.haystack}`,
-        priority: actionPriority + 0.02,
-        run: () => _commandAddPlayToCallSheet(play),
-      },
-    );
+function _commandBoard() {
+  if (!Object.hasOwn(_commandIndex, "board")) {
+    _commandIndex.board = _gpLoadBoards()?.[_gpActiveOpponentKey()] || null;
   }
+  return _commandIndex.board;
+}
 
-  if (index < 2) {
-    actionItems.push({
-      kind: "Copy",
-      title: `Copy ${title}`,
-      subtitle: "Copy the play name",
-      keywords: `copy clipboard name play ${match.haystack}`,
-      priority: actionPriority + 0.03,
-      run: () => _commandCopyPlayName(play),
+function _buildCommandPlayActionItems(match) {
+  const { play, title, subtitle, variant } = match;
+  const items = [{ kind: "Play", title: "Open " + title, subtitle, run: () => _openCommandPlay(play) }];
+  if (_canUseMutatingCommand() && _canShowCommandTab("script")) {
+    items.push({ kind: "Script", title: "Add " + title + " to Script",
+      subtitle: [match.personnel, "Preferred or selected practice period"].filter(Boolean).join(" · "),
+      run: () => _commandAddPlayToScript(play, variant) });
+  }
+  // These placements currently use the primary call. Never downgrade a
+  // personnel-specific hit to the base package to make a shortcut available.
+  if (_canUseMutatingCommand() && variant === "base") {
+    if (_canShowCommandTab("gameplan")) items.push({
+      kind: "Plan", title: "Add " + title + " to Game Plan",
+      subtitle: "Routes to " + _gpBoxLabel(_getCommandGamePlanBoxId(play), _commandBoard()) + " box",
+      run: () => _commandAddPlayToGamePlan(play),
+    });
+    if (_canShowCommandTab("callsheet")) items.push({
+      kind: "Sheet", title: "Place " + title + " on Call Sheet",
+      subtitle: "Preview matching categories", run: () => _commandAddPlayToCallSheet(play),
     });
   }
-
-  return actionItems;
+  items.push({ kind: "Copy", title: "Copy " + title, subtitle: "Copy the play name", run: () => _commandCopyPlayName(play) });
+  return items.map((item) => ({ ...item, source: match }));
 }
 
 function _getCommandSearchablePlays() {
@@ -587,111 +580,251 @@ function _getCommandSearchablePlays() {
   return _isPlayerPlaybookViewer() ? plays.filter((play) => !isPlayHiddenFromPlayers(play)) : plays;
 }
 
-function _buildCommandPlayItems(query, tokens, searchablePlays) {
-  if (!searchablePlays.length || query.length < 2) return [];
-  const playTokens = tokens.filter((token) => !COMMAND_PLAY_ACTION_TOKENS.has(token));
-  if (!playTokens.length) return [];
-
-  const matches = [];
-  const study = _isPlayerPlaybookViewer();
-  for (const play of searchablePlays) {
-    const title = _getCommandPlayTitle(play);
-    const subtitle = _getCommandPlaySubtitle(play, study);
-    const haystack = _normalizeCommandText(`${title} ${subtitle} ${_getCommandPlaySearchText(play, study)}`);
-    if (!playTokens.every((token) => haystack.includes(token))) continue;
-
-    let score = 70;
-    const normalizedTitle = _normalizeCommandText(title);
-    playTokens.forEach((token) => {
-      if (normalizedTitle === token) score -= 35;
-      else if (normalizedTitle.startsWith(token)) score -= 20;
-      else if (normalizedTitle.includes(token)) score -= 10;
-    });
-    matches.push({
-      play,
-      title,
-      subtitle: subtitle || "Imported playbook play",
-      haystack,
-      score,
-    });
-    if (matches.length >= 80) break;
+function _commandScopes() {
+  const scopes = ["All"];
+  if (_canShowCommandTab("playbook")) scopes.push("Plays");
+  if (!_isPlayerPlaybookViewer() && _canShowCommandAction("openPlaybookDataHealth")) {
+    if (_canShowCommandAction("loadScript", "script")) scopes.push("Practices");
+    if (_canShowCommandAction("loadWristband", "wristband")) scopes.push("Wristbands");
   }
-
-  return matches
-    .sort((a, b) => a.score - b.score)
-    .slice(0, 8)
-    .flatMap((match, index) => _buildCommandPlayActionItems(match, index))
-    .sort((a, b) => a.priority - b.priority)
-    .slice(0, COMMAND_PALETTE_LIMIT);
+  return [...scopes, "Commands"];
 }
 
-function _buildCommandPaletteItems(rawQuery, searchablePlays) {
+function _commandDocumentRows(scope) {
+  const practice = scope === "Practices";
+  const records = practice ? getActiveSavedScripts({ repair: false }) : getSavedWristbandRecords();
+  const documents = [];
+  for (const record of records) {
+    if (record?.id == null) continue;
+    const title = (practice ? record.name : record.title) || (practice ? "Untitled practice" : "Untitled wristband");
+    const rows = [];
+    const add = (row, location, selected, variant) => {
+      if (!row || row.isSeparator || row.isBlank || row._blank || row._divider) return;
+      const call = practice ? getScriptDisplayPlay(row) :
+        variant && variant !== "base" && getPlayPersonnelVariant(row, variant) ? getEffectivePlayVariant(row, variant) : row;
+      const label = [location, preShiftPrefix(selected), call.formation, call.motion, call.play, call.oneWord,
+        row.scriptCallOverride].filter(Boolean).join(" ");
+      const text = _normalizeCommandText([label, ...WORKFLOW_CALL_FIELDS.map((key) => call[key]),
+        row.scriptCallPrefix, row.scriptCallSuffix].filter(Boolean).join(" "));
+      rows.push({ location, text, label });
+    };
+    if (practice && Array.isArray(record.plays)) {
+      record.plays.forEach((row, i) => add(row, "Row " + (i + 1), row?.scriptPreShift, getRequestedPersonnelVariantId(row)));
+    } else if (!practice && Array.isArray(record.cards)) {
+      record.cards.forEach((card, i) => {
+        for (const { play, cellIdx, custom } of getWristbandRecordCells(record, i)) {
+          add(play, "#" + getWristbandRecordCellNumber(record, i, cellIdx), custom?.playPreShift, getWristbandVariantId(play, custom));
+        }
+      });
+    }
+    documents.push({ id: record.id, title, date: record.date, rows, text: _normalizeCommandText([title, record.date].join(" ")) });
+  }
+  return documents;
+}
+
+function _commandDocumentItems(scope, query, terms) {
+  const practice = scope === "Practices";
+  const documents = _commandIndex[scope] ||= _commandDocumentRows(scope);
+  const items = [];
+  for (const doc of documents) {
+    const remaining = terms.filter((term) => term.startsWith("#") || !doc.text.includes(term));
+    const hits = remaining.length ? doc.rows.filter((row) => remaining.every((term) =>
+      term.startsWith("#") ? _normalizeCommandText(row.location) === term : row.text.includes(term))) : [];
+    if (remaining.length && !hits.length) continue;
+    const count = doc.rows.length;
+    items.push({
+      kind: practice ? "Practice" : "Wristband", title: doc.title,
+      subtitle: [doc.date, hits.length ? hits[0].label : count + (count === 1 ? " call" : " calls"),
+        hits.length > 1 && "+" + (hits.length - 1) + " more"].filter(Boolean).join(" · "),
+      priority: _normalizeCommandText(doc.title) === query ? -40 : hits.length ? 40 : 10,
+      run: () => _runCommandTabAction(practice ? "script" : "wristband", practice ? "loadScript" : "loadWristband", () => {
+        if (!_commandScopes().includes(scope)) return;
+        const records = practice ? getActiveSavedScripts({ repair: false }) : getSavedWristbandRecords();
+        const matches = records.filter((record) => String(record?.id) === String(doc.id));
+        if (matches.length !== 1) return showToast("Saved document unavailable. Check the library.", { type: "warning" });
+        if (practice) loadScript(doc.id);
+        else loadWristband(doc.id);
+      }),
+    });
+  }
+  return items;
+}
+
+function _buildCommandPlayItems(parsed, searchablePlays, study) {
+  const locations = parsed.fields.filter(([key]) => key === "location").map(([, name]) => name);
+  if (locations.length && (study || locations.some((name) => !["plan", "sheet"].includes(name)))) return [];
+  for (const name of locations) _commandIndex[name] ||= _commandLocations(name);
+  const matches = [];
+  const phrase = parsed.terms.join(" ");
+  for (const play of searchablePlays) {
+    let entries = _commandIndex.variants.get(play);
+    if (!entries) {
+      entries = _commandPlayEntries(play, study);
+      _commandIndex.variants.set(play, entries);
+    }
+    const entry = entries.find((candidate) => _commandVariantMatches(candidate, parsed, study));
+    if (!entry) continue;
+    const title = _getCommandPlayTitle(play);
+    const normalized = _normalizeCommandText(title);
+    const priority = !phrase ? 25 : normalized === phrase ? -50 :
+      _normalizeCommandText(play.oneWord) === phrase ? -35 :
+      normalized.startsWith(phrase) ? -10 : normalized.includes(phrase) ? 5 :
+      parsed.terms.every((term) => normalized.includes(term)) ? 15 : 35;
+    const where = locations.flatMap((name) => [..._commandIndex[name].get(play).get(entry.call.personnelVariantId || "base")]);
+    const subtitle = [...where, entry.subtitle].filter(Boolean).join(" · ");
+    const match = { play, title, subtitle, snapshot: entry.snapshot, personnel: entry.call.personnel,
+      variant: entry.call.personnelVariantId || "base" };
+    matches.push({ kind: "Play", title: "Open " + title, subtitle, priority,
+      match, source: match, run: () => _openCommandPlay(play) });
+  }
+  return matches;
+}
+
+function _buildCommandPaletteItems(rawQuery, searchablePlays, scopes) {
+  if (_commandActionMatch) return _buildCommandPlayActionItems(_commandActionMatch);
   const query = _normalizeCommandText(rawQuery);
   const tokens = query.split(/\s+/).filter(Boolean);
-  const baseItems = _buildCommandBaseItems().filter(
-    (item) => item.title !== "Toggle Dark Mode" || isDarkModeTestEnabled(),
-  );
-
-  if (!tokens.length) {
-    return baseItems
-      .sort((a, b) => (a.priority || 100) - (b.priority || 100))
-      .slice(0, COMMAND_PALETTE_LIMIT);
+  const study = _isPlayerPlaybookViewer();
+  const intent = query.match(/^(?:add|place) (.+?) (?:to|on) (?:the )?(script|practice|game plan|call sheet)$/);
+  const lookup = intent?.[1] || query.replace(/^(?:open|copy)\s+/, "");
+  const parsed = _commandParseQuery(lookup, study);
+  const items = [];
+  const include = (name) => scopes.includes(name) && (_commandScope === name || _commandScope === "All");
+  if (include("Commands")) {
+    for (const item of _buildCommandBaseItems()) {
+      if (item.title === "Toggle Dark Mode" && !isDarkModeTestEnabled()) continue;
+      if (!query && _commandScope === "All" && item.kind !== "Tab" &&
+          !["Focus Playbook Search", "Print and Export Studio", "Playbook Data Health"].includes(item.title)) continue;
+      const score = _scoreCommandItem(item, tokens);
+      if (score !== null) items.push({ ...item, priority: query && _normalizeCommandText(item.title) === query ? -100 : score });
+    }
   }
+  if (query || _commandScope !== "All") {
+    if (include("Plays")) {
+      const hits = _buildCommandPlayItems(parsed, searchablePlays, study);
+      const action = intent ? ({ script: "Script", practice: "Script", "game plan": "Plan", "call sheet": "Sheet" })[intent[2]]
+        : query.startsWith("copy ") ? "Copy" : "";
+      for (const hit of hits) {
+        const requested = action && _buildCommandPlayActionItems(hit.match).find((item) => item.kind === action);
+        items.push(requested ? { ...requested, priority: hit.priority, match: hit.match } : hit);
+      }
+    }
+    for (const scope of ["Practices", "Wristbands"]) {
+      if (!include(scope)) continue;
+      // In a document-only view even “3rd down” can be a saved title.
+      if (_commandScope === scope) {
+        const terms = parsed.fields.length ? tokens : _commandParseQuery(query, true).terms;
+        items.push(..._commandDocumentItems(scope, query, terms));
+      } else if (!parsed.fields.length && !parsed.downs.length) {
+        items.push(..._commandDocumentItems(scope, query, parsed.terms));
+      }
+    }
+  }
+  items.sort((a, b) => a.priority - b.priority);
+  // Keep a large playbook from burying every other kind of match.
+  if (query && _commandScope === "All" && items.length > 5) {
+    const first = items.slice(0, 5);
+    for (const kind of ["Play", "Practice", "Wristband", "Tab", "Action"]) {
+      const hit = items.find((item) => item.kind === kind);
+      if (hit && !first.includes(hit)) first.push(hit);
+    }
+    return first.concat(items.filter((item) => !first.includes(item)));
+  }
+  return items;
+}
 
-  const matchedBase = baseItems
-    .map((item) => ({ item, score: _scoreCommandItem(item, tokens) }))
-    .filter((entry) => entry.score !== null)
-    .sort((a, b) => a.score - b.score)
-    .map((entry) => entry.item);
-  const playItems = _buildCommandPlayItems(query, tokens, searchablePlays);
-
-  return [...matchedBase, ...playItems]
-    .sort((a, b) => (a.priority || 100) - (b.priority || 100))
-    .slice(0, COMMAND_PALETTE_LIMIT);
+function _renderCommandExamples(input, count, scopes) {
+  const examples = document.getElementById("commandExamples");
+  const suggestions = _commandScope === "Wristbands" ? ["#12"] :
+    _commandScope === "Commands" || _commandScope === "Practices" || !scopes.includes("Plays") ? [] :
+    _isPlayerPlaybookViewer() ? ["formation:", "motion:"] :
+      ["3rd & short", "formation:", "pers:11", "pre:", 'situation:"shot play"', "in:plan", "in:sheet"];
+  if (!count && scopes.includes("Plays") && ["All", "Plays"].includes(_commandScope)) {
+    const word = _normalizeCommandText(input.value);
+    const field = word.endsWith(":") && COMMAND_FIELDS[word.slice(0, -1)];
+    if (["formation", "motion", "personnel", "preShifts"].includes(field) &&
+        (!_isPlayerPlaybookViewer() || field !== "preShifts")) {
+      const choices = new Set();
+      for (const play of _getCommandSearchablePlays()) {
+        for (const { call } of _commandIndex.variants.get(play) || []) {
+          const values = field === "preShifts" ? playGroupNames(call[field], field) : [call[field]];
+          for (const value of values) {
+            const text = String(value || "").trim();
+            if (text && !text.includes('"')) choices.add(word + (/\s/.test(text) ? '"' + text + '"' : text));
+          }
+        }
+        if (choices.size >= 5) break;
+      }
+      suggestions.splice(0, suggestions.length, ...[...choices].slice(0, 5));
+    } else if (/^[a-z]{4,24}$/.test(word)) {
+      const names = new Set();
+      for (const play of _getCommandSearchablePlays()) {
+        for (const value of [play.play, play.formation, play.oneWord]) {
+          for (const token of String(value || "").split(/\s+/)) {
+            if (scriptSearchEditDistance(word, _normalizeCommandText(token), 1) === 1) names.add(token);
+          }
+        }
+        if (names.size >= 3) break;
+      }
+      suggestions.splice(0, suggestions.length, ...names);
+    }
+  }
+  examples.hidden = (!!input.value && count > 0) || !suggestions.length || !!_commandActionMatch;
+  examples.innerHTML = examples.hidden ? "" : '<span>Try</span>' + suggestions.map((text) =>
+    `<button type="button" data-command-example="${_commandEscape(text)}">${_commandEscape(text)}</button>`).join("");
 }
 
 function _renderCommandPaletteResults() {
   const input = document.getElementById("commandPaletteInput");
   const results = document.getElementById("commandPaletteResults");
   const meta = document.getElementById("commandPaletteMeta");
-  if (!input || !results || !meta) return;
-
-  const searchablePlays = _getCommandSearchablePlays();
-  _commandPaletteItems = _buildCommandPaletteItems(input.value, searchablePlays);
-  _commandPaletteActiveIndex = Math.min(
-    _commandPaletteActiveIndex,
-    Math.max(_commandPaletteItems.length - 1, 0),
-  );
-
-  const playCount = searchablePlays.length;
-  meta.textContent = input.value.trim()
-    ? `${_commandPaletteItems.length} result${_commandPaletteItems.length === 1 ? "" : "s"}`
-    : playCount
-      ? `Type to search ${playCount} play${playCount === 1 ? "" : "s"} and app commands`
-      : "Type to search app commands";
-
-  if (!_commandPaletteItems.length) {
-    results.innerHTML = '<div class="command-palette-empty">No matching plays or commands.</div>';
+  const scopes = _commandScopes();
+  input.placeholder = scopes.includes("Practices") ? "Find a play, practice, wristband or command…" : "Search plays and commands…";
+  if (!scopes.includes(_commandScope)) _commandScope = "All";
+  const all = _buildCommandPaletteItems(input.value, _getCommandSearchablePlays(), scopes);
+  _commandPaletteItems = all.slice(0, _commandLimit);
+  _commandPaletteActiveIndex = Math.min(_commandPaletteActiveIndex, Math.max(_commandPaletteItems.length - 1, 0));
+  const home = !input.value.trim() && _commandScope === "All" && !_commandActionMatch;
+  const count = _commandPaletteItems.length;
+  const more = document.getElementById("commandMore");
+  more.hidden = count >= all.length;
+  more.textContent = "Show more · " + (all.length - count) + " remaining";
+  document.getElementById("commandScopes").innerHTML = _commandActionMatch
+    ? '<button type="button" data-command-back>← Results</button><strong>Play actions</strong>'
+    : scopes.map((name) => `<button type="button" aria-pressed="${name === _commandScope}" data-command-scope="${name}">${name}</button>`).join("");
+  _renderCommandExamples(input, count, scopes);
+  meta.textContent = home ? scopes.includes("Plays") ? "Quick access" : "Type to search app commands" :
+    (count < all.length ? count + " of " : "") + all.length + (all.length === 1 ? " result" : " results");
+  results.scrollTop = 0;
+  if (!count) {
+    results.innerHTML = '<div class="command-palette-empty"><strong>No matches</strong><br>' +
+      (_commandScope === "All" ? "Try fewer words or a different spelling." :
+        "Try a shorter search or switch to All.") + "</div>";
     input.removeAttribute("aria-activedescendant");
     return;
   }
+  results.innerHTML = _commandPaletteItems.map((item, index) => `
+    <div class="command-hit" role="presentation" data-kind="${item.kind}">
+      <button id="commandPaletteResult-${index}" class="command-palette-result" type="button"
+        role="option" aria-selected="${index === _commandPaletteActiveIndex}" data-command-index="${index}">
+        <span class="command-palette-result-main">
+          <span class="command-palette-result-title">${_commandEscape(item.title)}</span>
+          <span class="command-palette-result-subtitle">${_commandEscape(item.subtitle || "")}</span>
+        </span>
+        <span class="command-palette-result-kind">${item.kind}</span>
+      </button>
+      ${item.match ? `<button type="button" class="command-actions" data-command-actions="${index}"
+        aria-label="Actions for ${_commandEscape(item.match.title)}" title="Play actions">•••</button>` : ""}
+    </div>`).join("");
+  input.setAttribute("aria-activedescendant", "commandPaletteResult-" + _commandPaletteActiveIndex);
+}
 
-  results.innerHTML = _commandPaletteItems
-    .map((item, index) => {
-      const selected = index === _commandPaletteActiveIndex ? "true" : "false";
-      return `
-        <button id="commandPaletteResult-${index}" class="command-palette-result" type="button"
-          role="option" aria-selected="${selected}" data-command-index="${index}">
-          <span class="command-palette-result-main">
-            <span class="command-palette-result-title">${_commandEscape(item.title)}</span>
-            <span class="command-palette-result-subtitle">${_commandEscape(item.subtitle || "")}</span>
-          </span>
-          <span class="command-palette-result-kind">${_commandEscape(item.kind)}</span>
-        </button>
-      `;
-    })
-    .join("");
-  input.setAttribute("aria-activedescendant", `commandPaletteResult-${_commandPaletteActiveIndex}`);
+function _commandRefresh(match = null) {
+  _commandActionMatch = match;
+  _commandPaletteActiveIndex = 0;
+  _commandLimit = COMMAND_PALETTE_LIMIT;
+  _renderCommandPaletteResults();
+  document.getElementById("commandPaletteInput").focus();
 }
 
 function _setCommandPaletteActiveIndex(nextIndex) {
@@ -704,6 +837,7 @@ function _setCommandPaletteActiveIndex(nextIndex) {
   const active = document.getElementById(`commandPaletteResult-${_commandPaletteActiveIndex}`);
   const input = document.getElementById("commandPaletteInput");
   if (input) input.setAttribute("aria-activedescendant", active?.id || "");
+  if (document.activeElement?.matches("[data-command-index]")) active?.focus({ preventScroll: true });
   if (active) scrollElementWithinPanel(active, { block: "nearest" });
 }
 
@@ -714,6 +848,13 @@ function _runCommandPaletteItem(index = _commandPaletteActiveIndex) {
   }
   const item = _commandPaletteItems[index];
   if (!item || typeof item.run !== "function") return;
+  if (item.source && (!_getCommandSearchablePlays().includes(item.source.play) ||
+      JSON.stringify(item.source.play) !== item.source.snapshot)) {
+    _commandIndex = { variants: new WeakMap() };
+    _commandRefresh();
+    showToast("The Playbook changed. Review the results again.", { type: "warning" });
+    return;
+  }
   const returnFocus = _commandPaletteReturnFocus;
   closeCommandPalette({ restoreFocus: false });
   item.run(returnFocus);
@@ -766,6 +907,10 @@ function openCommandPalette(seed = "", returnFocus = document.activeElement) {
     clearTimeout(_commandPaletteHideTimer);
     _commandPaletteHideTimer = null;
   }
+  _commandScope = "All";
+  _commandActionMatch = null;
+  _commandLimit = COMMAND_PALETTE_LIMIT;
+  _commandIndex = { variants: new WeakMap() };
   _commandPaletteOwner = getCurrentAuthUser();
   _commandPaletteReturnFocus = returnFocus instanceof HTMLElement ? returnFocus : null;
   overlay.hidden = false;
@@ -808,6 +953,10 @@ function closeCommandPalette(options = {}) {
   _commandPaletteItems = [];
   _commandPaletteActiveIndex = 0;
   _commandPaletteOwner = null;
+  _commandIndex = null;
+  document.getElementById("commandExamples").replaceChildren();
+  _commandActionMatch = null;
+  document.getElementById("commandPaletteResults").replaceChildren();
   _commandPaletteHideTimer = setTimeout(() => {
     overlay.hidden = true;
     _commandPaletteHideTimer = null;
@@ -820,6 +969,18 @@ function closeCommandPalette(options = {}) {
 }
 
 function _handleCommandPaletteKeydown(e) {
+  if (e.isComposing || e.target.closest("[data-command-actions]")) return;
+  if (e.key === "Escape" && _commandActionMatch) {
+    e.preventDefault();
+    e.stopPropagation();
+    _commandRefresh();
+    return;
+  }
+  if (e.key === "Enter" && e.altKey && _commandPaletteItems[_commandPaletteActiveIndex]?.match) {
+    e.preventDefault();
+    _commandRefresh(_commandPaletteItems[_commandPaletteActiveIndex].match);
+    return;
+  }
   if (e.key === "Escape") {
     e.preventDefault();
     closeCommandPalette();
@@ -837,7 +998,7 @@ function _handleCommandPaletteKeydown(e) {
   }
   if (e.key === "Enter") {
     e.preventDefault();
-    _runCommandPaletteItem();
+    _runCommandPaletteItem(e.target.matches("[data-command-index]") ? Number(e.target.dataset.commandIndex) : _commandPaletteActiveIndex);
   }
 }
 
@@ -846,18 +1007,41 @@ document.addEventListener("DOMContentLoaded", () => {
   const results = document.getElementById("commandPaletteResults");
   if (!input || !results) return;
 
-  input.addEventListener("input", () => {
-    _commandPaletteActiveIndex = 0;
+  const shortcut = document.querySelector(".command-shortcut");
+  if (shortcut && /Mac|iPhone|iPad/.test(navigator.platform)) shortcut.textContent = "⌘ K";
+  input.addEventListener("input", () => { if (_commandPaletteOwner) _commandRefresh(); });
+  document.getElementById("commandScopes").addEventListener("click", (event) => {
+    const button = event.target.closest("button");
+    if (!button) return;
+    if (button.dataset.commandScope) _commandScope = button.dataset.commandScope;
+    _commandRefresh();
+  });
+  document.getElementById("commandExamples").addEventListener("click", (event) => {
+    const example = event.target.closest("[data-command-example]")?.dataset.commandExample;
+    if (!example) return;
+    input.value = example;
+    _commandRefresh();
+  });
+  document.getElementById("commandMore").addEventListener("click", () => {
+    _commandPaletteActiveIndex = _commandPaletteItems.length;
+    _commandLimit += COMMAND_PALETTE_LIMIT;
     _renderCommandPaletteResults();
+    input.focus();
+    _setCommandPaletteActiveIndex(_commandPaletteActiveIndex);
   });
   input.addEventListener("keydown", _handleCommandPaletteKeydown);
   results.addEventListener("keydown", _handleCommandPaletteKeydown);
-  results.addEventListener("mouseover", (e) => {
+  results.addEventListener("mousemove", (e) => {
     const button = e.target.closest("[data-command-index]");
-    if (!button) return;
+    if (!button || Number(button.dataset.commandIndex) === _commandPaletteActiveIndex) return;
     _setCommandPaletteActiveIndex(parseInt(button.dataset.commandIndex, 10));
   });
   results.addEventListener("click", (e) => {
+    const actions = e.target.closest("[data-command-actions]");
+    if (actions) {
+      _commandRefresh(_commandPaletteItems[Number(actions.dataset.commandActions)]?.match);
+      return;
+    }
     const button = e.target.closest("[data-command-index]");
     if (!button) return;
     _runCommandPaletteItem(parseInt(button.dataset.commandIndex, 10));

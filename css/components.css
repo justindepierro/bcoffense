@@ -1380,9 +1380,12 @@ body.is-short-screen .auth-login-overlay--mobile .auth-login-player-shortcut,
   display: grid;
   gap: 1px;
   min-height: 0;
-  max-height: min(58vh, 520px);
+  max-height: min(55vh, 510px);
+  align-content: start;
+  grid-auto-rows: max-content;
+  grid-template-columns: minmax(0, 1fr);
   overflow-y: auto;
-  background: var(--color-border-light);
+  background: var(--color-surface);
 }
 .command-palette-result {
   display: grid;
@@ -1432,6 +1435,134 @@ body.is-short-screen .auth-login-overlay--mobile .auth-login-player-shortcut,
   text-transform: uppercase;
   white-space: nowrap;
 }
+.command-shortcut { display: none; }
+@media (min-width: 1500px) {
+  #commandPaletteBtn { min-width: 188px; }
+  .command-shortcut {
+    display: block;
+    margin-left: auto;
+    padding: 3px 6px;
+    border: 1px solid var(--color-white-alpha-20);
+    border-radius: var(--radius-sm);
+    font: inherit;
+    font-size: var(--font-size-xs);
+  }
+}
+.command-scopes, .command-examples, .command-hints {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  padding: 10px var(--space-md);
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-xs);
+}
+.command-scopes {
+  background: var(--color-bg-light);
+  border-bottom: 1px solid var(--color-border-light);
+}
+.command-scopes button, .command-examples button, .command-more, .command-actions {
+  font: inherit;
+  font-weight: 700;
+  color: var(--color-primary);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border-light);
+  border-radius: var(--radius-sm);
+  padding: 7px 11px;
+  cursor: pointer;
+}
+.command-scopes button[aria-pressed="true"] {
+  color: var(--color-surface);
+  background: var(--color-primary);
+  border-color: var(--color-primary);
+}
+.command-examples button {
+  background: var(--color-bg-blue-tint);
+  border: 0;
+  padding: 5px 8px;
+}
+.command-more {
+  flex-shrink: 0;
+  border-radius: 0;
+  font-size: var(--font-size-sm);
+}
+.command-hints {
+  gap: 16px;
+  border-top: 1px solid var(--color-border-light);
+}
+.command-hit {
+  border-bottom: 1px solid var(--color-border-light);
+  display: flex;
+  min-width: 0;
+  background: var(--color-surface);
+}
+.command-hit:has([aria-selected="true"]) {
+  background: var(--color-bg-blue-tint);
+  box-shadow: inset 4px 0 var(--color-primary);
+}
+.command-hit .command-palette-result {
+  background: transparent;
+  min-width: 0;
+  flex: 1;
+}
+.command-hit .command-palette-result-title, .command-hit .command-palette-result-subtitle {
+  display: block;
+}
+.command-hit .command-palette-result-title { font-size: max(14px, var(--font-size-base)); }
+.command-hit .command-palette-result-subtitle { font-size: max(12px, var(--font-size-sm)); }
+.command-hit [aria-selected="true"] .command-palette-result-subtitle {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.command-palette .command-palette-input { font-size: max(16px, var(--font-size-lg)); }
+.command-scopes button, .command-examples button { font-size: max(12px, var(--font-size-xs)); }
+.command-hit .command-palette-result-kind {
+  color: var(--color-primary);
+  background: var(--color-primary-light);
+}
+.command-hit[data-kind="Play"] .command-palette-result-kind {
+  color: #07563f;
+  background: #d4f4e6;
+}
+.command-hit[data-kind="Practice"] .command-palette-result-kind {
+  color: #63389b;
+  background: #eee3ff;
+}
+.command-hit[data-kind="Wristband"] .command-palette-result-kind {
+  color: #804008;
+  background: #ffebc6;
+}
+.command-actions {
+  margin-right: 12px;
+  align-self: center;
+  min-height: 36px;
+  letter-spacing: 1px;
+}
+.command-actions:hover, .command-examples button:hover, .command-more:hover {
+  background: var(--color-primary);
+  color: var(--color-surface);
+}
+.command-examples[hidden], .command-more[hidden] {
+  display: none;
+}
+@media (max-width: 640px), (max-height: 600px) {
+  .command-hints { display: none; }
+  .command-scopes, .command-examples {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    white-space: nowrap;
+    padding: 7px 10px;
+  }
+  .command-scopes button { padding: 8px; }
+  .command-actions { margin-right: 6px; }
+  .command-hit .command-palette-result { gap: 5px; padding: 10px; }
+}
+@media (max-height: 480px) {
+  .command-examples { display: none; }
+  .command-palette { margin-top: 0; }
+}
+
 .command-palette-empty {
   padding: var(--space-lg);
   background: var(--color-surface);

@@ -1,6 +1,6 @@
 # How BCOffense labels a play
 
-Updated for v2258. Use this guide when a call looks assigned somewhere unexpected.
+Updated for v2259. Use this guide when a call looks assigned somewhere unexpected.
 
 ## What counts as a duplicate?
 
@@ -24,6 +24,15 @@ The scan reads local records on demand and leaves documents and the health score
 Search for `3rd down` to find plays marked for third down in the Play Editor. A play marked `2nd / 3rd` appears for either down. Typing `third & short` also requires Short. A mention in a note or bucket name cannot supply a missing down. Bare numbers remain available for text searches.
 
 Playbook, Game Plan, Script, Wristband and the Call Sheet Playbook picker count each source play once. Personnel and formation must match on the same approved version. Script favors the primary call on a tie. The Call Sheet picker adds the version it shows. When you switch to a linked Wristband, each numbered call counts separately and keeps its own personnel and Pre-Shift.
+
+### Global search
+
+Open **Search** or press **⌘ K** on Mac or **Ctrl K** on Windows. Use **Plays** for the full library, **Practices** or **Wristbands** for saved documents, and **Commands** for navigation and tools. Saved document searches match a title or date and terms from the same saved row. Use **#11** to search for a specific wristband number. Choose a result to load the document through its usual draft checks.
+
+- Try `3rd & short pers:12`, `formation:Rex motion:Odell`, `situation:"Shot Play"`, `zone:"High Red Zone"` or `pre:Hag`. A Pre-Shift search finds plays with that option in the editor. It does not assign the shift.
+- Use `in:plan` for placements on the active opponent board, including Holding, and `in:sheet` for the current Call Sheet. Combining the two requires the same source and personnel package in both. Placement filters do not check which Pre-Shift was selected.
+- Use the play’s **•••** button or **Alt/Option + Enter** for actions. Adding to Script uses the matched personnel package. The Game Plan and Call Sheet quick actions are available for primary packages. Use the destination’s personnel controls for alternate versions.
+- Search suggestions are optional. A spelling suggestion never changes the query until you select it.
 
 ## Pre-Shift
 

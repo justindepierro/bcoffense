@@ -144,3 +144,147 @@ test("desktop command palette finds an exact command title and runs it", async (
   await expect(page.locator("#tab-playbook")).toHaveAttribute("aria-selected", "true");
   await expect(page.locator("#searchPlay")).toBeFocused();
 });
+
+test.describe("Universal search", () => {
+  test.use({ serviceWorkers: "block", viewport: { width: 1500, height: 900 }, actionTimeout: 5000 });
+  test.beforeEach(async ({ page }, info) => {
+    test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1" || !["chromium-desktop", "desktop-webkit"].includes(info.project.name),
+      "Uses a disposable Playbook and saved documents.");
+    await login(page, { role: "admin", username: "admin" });
+    await dismissFirstUse(page);
+    await goToTab(page, "playbook");
+    await page.evaluate(() => {
+      const target = { id: "target", type: "Option", play: "Glitch", formation: "Rex", motion: "Odell",
+        personnel: "11", preferredDown: "2nd / 3rd", preferredDistance: "Short", preferredSituation: "Shot Play",
+        preferredFieldPosition: "Hi-RZ", preShifts: ["Hag", "Zip"],
+        personnelVariants: [{ id: "heavy", personnel: "12", overrides: { formation: "Bear" } }] };
+      plays = [...Array.from({ length: 102 }, (_, i) => ({
+        id: "noise-" + i, play: "Glitch Fake " + i, personnel: "11", type: "Run", formation: "Rex", notes: "3rd down short",
+      })), target];
+      invalidatePlaybookRuntimeIndex();
+      invalidateFilterCache();
+      populateFilters();
+      filterPlays();
+      const row = { ...target, personnelVariantId: "heavy" };
+      const board = _gpCreateEmptyBoard();
+      board.assignments[GP_HOLDING_ID] = [row];
+      storageManager.set(STORAGE_KEYS.GAME_PLAN_BOARDS, { [_gpActiveOpponentKey()]: board });
+      callSheetNeedsInit = false;
+      callSheet = { [CALLSHEET_CATEGORIES[0].id]: { left: [row], right: [] } };
+      storageManager.set(STORAGE_KEYS.SAVED_SCRIPTS, [
+        { id: "a", name: "Tuesday Indy", plays: [{ ...target, scriptPreShift: "Hag" }] },
+        { id: "b", name: "Deleted Indy", deletedAt: "2026-01-01", plays: [target] },
+      ]);
+      storageManager.set(STORAGE_KEYS.SAVED_WRISTBANDS, [
+        { id: "w", title: "Friday <em>Gold</em>", cards: [{ data: [target, { ...target, play: "Dive" }] }],
+          cellStyles: { "0-0": { playPreShift: "Zip" } } },
+      ]);
+    });
+    await page.keyboard.press("Control+k");
+    await expect(page.locator("#commandPaletteInput")).toBeFocused();
+  });
+
+  test("suggests spelling, opens play actions and rejects a stale selection", async ({ page }, info) => {
+    const input = page.locator("#commandPaletteInput");
+    const list = page.locator("#commandPaletteResults");
+    await page.locator(".command-palette").screenshot({ path: info.outputPath("home.png") });
+    await page.locator('[data-command-example="pre:"]').click();
+    await page.locator('[data-command-example="pre:Hag"]').click();
+    await expect(list.getByRole("option")).toHaveCount(1);
+    await input.fill("Glitchh");
+    await expect(list.getByRole("option")).toHaveCount(0);
+    await page.locator("#commandExamples").getByText("Glitch", { exact: true }).click();
+    await expect(input).toHaveValue("Glitch");
+    await list.getByRole("button", { name: "Actions for Glitch", exact: true }).click();
+    await expect(list).toContainText("Place Glitch on Call Sheet");
+    await input.press("Escape");
+    await expect(input).toBeFocused();
+    await expect(list).not.toContainText("Place Glitch on Call Sheet");
+    await input.fill("add Glitch to script");
+    await expect(list.locator('[aria-selected="true"]')).toContainText("Add Glitch to Script");
+    const before = await page.evaluate(() => {
+      plays.at(-1).play = "Changed";
+      return JSON.stringify(script);
+    });
+    await input.press("Enter");
+    await expect(input).toBeFocused();
+    expect(await page.evaluate(() => JSON.stringify(script))).toBe(before);
+    await input.fill("Changed");
+    await input.press("Enter");
+    await expect(page.locator("#searchPlay")).toHaveValue("Changed");
+  });
+
+  test("ranks late exact hits and keeps downs, placements and personnel separate", async ({ page }, info) => {
+    const input = page.locator("#commandPaletteInput");
+    const list = page.locator("#commandPaletteResults");
+    const selected = list.locator('[aria-selected="true"]');
+    await page.locator('[data-command-scope="Plays"]').click();
+    await input.fill("Glitch");
+    await expect(selected.locator(".command-palette-result-title")).toHaveText("Open Glitch");
+    await expect(page.locator("#commandPaletteMeta")).toHaveText("20 of 103 results");
+    await page.locator("#commandMore").click();
+    await expect(list.getByRole("option")).toHaveCount(40);
+    for (const query of ["3rd & short", "2nd down", "type:option pre:HAG", 'zone:"high red zone"', 'situation:"shot play"']) {
+      await input.fill(query);
+      await expect(list.getByRole("option")).toHaveCount(1);
+      await expect(selected).toContainText("Open Glitch");
+    }
+    for (const query of ["pers:12 form:Rex", "in:sheet pers:11", "4th down", "3rd & long"]) {
+      await input.fill(query);
+      await expect(list.getByRole("option")).toHaveCount(0);
+    }
+    await input.fill("in:plan in:sheet pers:12");
+    await expect(selected).toContainText("Plan ·");
+    await expect(selected).toContainText("Sheet ·");
+    await expect(selected).toContainText("Bear");
+    await page.locator(".command-palette").screenshot({ path: info.outputPath("locations.png") });
+    await input.press("Alt+Enter");
+    await expect(list).toContainText("Add Glitch to Script");
+    await expect(list).not.toContainText("Add Glitch to Game Plan");
+    await input.press("ArrowDown");
+    await input.press("Enter");
+    await expect.poll(() => page.evaluate(() => script.find((row) => row.play === "Glitch")?.scriptPersonnelVariantId)).toBe("heavy");
+  });
+
+  test("opens the matching saved practice through the Script workspace", async ({ page }) => {
+    const input = page.locator("#commandPaletteInput");
+    await input.fill("Tuesday Glitch");
+    await expect(page.locator("#commandPaletteResults [aria-selected=true]")).toContainText("Tuesday Indy");
+    await input.press("Enter");
+    await expect(page.locator("#tab-script")).toHaveAttribute("aria-selected", "true");
+    await expect(page.locator("#scriptName")).toHaveValue("Tuesday Indy");
+    expect(await page.evaluate(() => script.find((row) => row.play === "Glitch")?.scriptPreShift)).toBe("Hag");
+  });
+
+  test("finds saved calls and exact wristband numbers without loading while typing", async ({ page }, info) => {
+    const input = page.locator("#commandPaletteInput");
+    const list = page.locator("#commandPaletteResults");
+    const snapshot = () => page.evaluate(() => JSON.stringify([script, storageManager.get(STORAGE_KEYS.SAVED_SCRIPTS),
+      storageManager.get(STORAGE_KEYS.SAVED_WRISTBANDS)]));
+    const before = await snapshot();
+    await input.fill("Glitch");
+    await page.locator(".command-palette").screenshot({ path: info.outputPath("global.png") });
+    await page.locator('[data-command-scope="Practices"]').click();
+    await input.fill("Tuesday Hag Glitch");
+    await expect(list).toContainText("Tuesday Indy");
+    await expect(list).toContainText("HAG →");
+    await input.fill("Indy");
+    await expect(list).not.toContainText("Deleted");
+    await page.locator('[data-command-scope="Wristbands"]').click();
+    await input.fill("Friday Zip Glitch");
+    await expect(list).toContainText("Friday <em>Gold</em>");
+    await expect(list.locator("em")).toHaveCount(0);
+    const number = (await list.innerText()).match(/#[^ ]+/)[0];
+    await input.fill(number + " Dive");
+    await expect(list.getByRole("option")).toHaveCount(0);
+    await input.fill(number);
+    await expect(list).toContainText("ZIP →");
+    expect(await snapshot()).toBe(before);
+    await page.setViewportSize({ width: 390, height: 760 });
+    await page.locator(".command-palette").screenshot({ path: info.outputPath("phone.png") });
+    expect(await list.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+    await input.press("Enter");
+    await expect(page.locator("#tab-wristband")).toHaveAttribute("aria-selected", "true");
+    await expect.poll(() => page.evaluate(() => wristbandCards[0]?.data?.[0]?.play)).toBe("Glitch");
+  });
+});
