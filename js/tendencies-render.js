@@ -677,8 +677,9 @@ function renderOpponentDetail() {
       <!-- Toolbar -->
       <div class="td-toolbar app-command-toolbar coach-grid-command-strip">
         <div class="td-toolbar-left toolbar-primary">
-          <div class="td-search-box">
-            <input type="text" class="td-search-input" id="tdSearchInput" placeholder="🔍 Search plays…"
+          <div class="td-search-box search-input-wrap">
+            <span class="search-field-icon" aria-hidden="true">${communicationIcon("search")}</span>
+            <input type="text" class="td-search-input" id="tdSearchInput" placeholder="Search plays…"
                    aria-label="Search plays" value="${escapeAttr(tdSearchText)}" data-oninput="setTdSearch" data-pass="value">
             <button class="search-clear-btn${tdSearchText ? "" : " hidden"}" data-action="clearTdSearch" aria-label="Clear play search">✕</button>
           </div>

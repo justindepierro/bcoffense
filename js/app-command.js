@@ -1214,8 +1214,8 @@ function _renderCommandPaletteResults() {
   const results = document.getElementById("commandPaletteResults");
   const meta = document.getElementById("commandPaletteMeta");
   const scopes = _commandScopes();
-  input.placeholder = scopes.includes("Practices") ? "Find a play, practice, wristband or command…" : "Search plays and commands…";
   if (!scopes.includes(_commandScope)) _commandScope = "All";
+  input.placeholder = _commandScope === "All" ? "Search the app…" : "Search " + _commandScope.toLowerCase() + "…";
   const all = _buildCommandPaletteItems(input.value, _getCommandSearchablePlays(), scopes);
   _commandPaletteItems = all.slice(0, _commandLimit);
   _commandPaletteActiveIndex = Math.min(_commandPaletteActiveIndex, Math.max(_commandPaletteItems.length - 1, 0));

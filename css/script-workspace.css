@@ -1465,7 +1465,11 @@ body.shell-tablet.is-staff-mobile-shell.is-landscape-screen
     margin-bottom: 4px;
   }
 
-  #script .script-play-rail .filters.filters-compact input,
+  #script .script-play-rail .filters.filters-compact .search-input-wrap input {
+    min-height: var(--coach-grid-control-height);
+    padding-block: 3px;
+  }
+  #script .script-play-rail .filters.filters-compact input:where(:not([data-play-search])),
   #script .script-play-rail .filters.filters-compact select {
     min-height: var(--coach-grid-control-height);
     padding: 3px 7px;

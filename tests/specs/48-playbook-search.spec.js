@@ -184,6 +184,96 @@ test.describe("Universal search", () => {
     await expect(page.locator("#commandPaletteInput")).toBeFocused();
   });
 
+  test("search fields keep typed text clear of reset buttons", async ({ page }, info) => {
+    await page.keyboard.press("Escape");
+    const inspect = async (id) => {
+      const input = page.locator("#" + id);
+      await expect(input).toBeVisible();
+      await input.fill("Glitch ".repeat(16));
+      const wrap = input.locator("..");
+      const clear = wrap.getByRole("button", { name: "Clear search" });
+      await expect(clear).toBeVisible();
+      await wrap.screenshot({ path: info.outputPath(id + ".png") });
+      const geometry = await input.evaluate((el) => {
+        const box = el.getBoundingClientRect();
+        const reset = el.parentElement.querySelector("button").getBoundingClientRect();
+        const icon = el.parentElement.querySelector(".search-field-icon").getBoundingClientRect();
+        const style = getComputedStyle(el);
+        return { leftGap: parseFloat(style.paddingLeft) - (icon.right - box.left),
+          reserve: parseFloat(style.paddingRight),
+          required: box.right - reset.left, top: reset.top - box.top, bottom: box.bottom - reset.bottom };
+      });
+      expect.soft(geometry.leftGap, id).toBeGreaterThanOrEqual(3);
+      expect.soft(geometry.reserve, id).toBeGreaterThanOrEqual(geometry.required + 2);
+      expect.soft(Math.min(geometry.top, geometry.bottom), id).toBeGreaterThanOrEqual(-1);
+      await clear.click();
+      await expect(input).toHaveValue("");
+      await expect(clear).toBeHidden();
+    };
+    await inspect("searchPlay");
+    await goToTab(page, "script");
+    if (!await page.locator("#scriptPlayRail").isVisible()) await page.locator("#scriptPlayRailToggle").click();
+    await inspect("scriptSearchPlay");
+    await goToTab(page, "wristband");
+    await page.evaluate(() => startClassicWristband());
+    if (!await page.locator("#wbLibraryPane").isVisible()) await page.locator("#wbLibraryRailToggle").click();
+    await inspect("wbSearchPlay");
+    await goToTab(page, "callsheet");
+    await page.evaluate(() => openCallSheetPlayPicker(CALLSHEET_CATEGORIES[0].id, "left"));
+    await inspect("callSheetPlaySearch");
+    await page.keyboard.press("Escape");
+    await page.evaluate(() => openGameplanDrawer());
+    await inspect("gpDrawerSearch");
+  });
+
+  test.describe("Touch search layout", () => {
+    test.use({ hasTouch: true, viewport: { width: 390, height: 760 } });
+    test("Playbook and global search keep touch controls inside the field and screen", async ({ page }) => {
+      await page.getByRole("button", { name: "Close search", exact: true }).tap();
+      await expect(page.locator("#commandPaletteOverlay")).toBeHidden();
+      const input = page.locator("#searchPlay");
+      await input.fill("Glitch ".repeat(10));
+      const clear = page.locator("#clearPbSearch");
+      await expect(clear).toBeVisible();
+      const field = await input.boundingBox();
+      const button = await clear.boundingBox();
+      expect(button.width).toBeGreaterThanOrEqual(44);
+      expect(button.height).toBeGreaterThanOrEqual(44);
+      expect(button.y).toBeGreaterThanOrEqual(field.y - 1);
+      expect(button.y + button.height).toBeLessThanOrEqual(field.y + field.height + 1);
+      expect(parseFloat(await input.evaluate((el) => getComputedStyle(el).paddingRight))).toBeGreaterThanOrEqual(44);
+      await clear.tap();
+      await expect(input).toHaveValue("");
+    });
+  });
+
+  test("search layout keeps result positions stable on narrow and short screens", async ({ page }, info) => {
+    const input = page.locator("#commandPaletteInput");
+    const popup = page.locator(".command-palette");
+    await input.fill("Glitch");
+    for (const [width, height] of [[1280, 640], [390, 740], [320, 480], [740, 320]]) {
+      await page.setViewportSize({ width, height });
+      await page.evaluate((dark) => document.documentElement.dataset.theme = dark ? "dark" : "light", width === 320);
+      await input.press("ArrowUp");
+      await popup.screenshot({ path: info.outputPath("layout" + width + ".png"), animations: "disabled" });
+      const scopes = page.locator("#commandScopes");
+      expect.soft(await scopes.evaluate((el) => el.scrollWidth - el.clientWidth), String(width)).toBeLessThanOrEqual(1);
+      const second = page.locator("#commandPaletteResult-1");
+      const before = await second.boundingBox();
+      await input.press("ArrowDown");
+      const after = await second.boundingBox();
+      expect.soft(after.y, String(width)).toBeCloseTo(before.y, 0);
+      const dims = await popup.evaluate((el) => ({
+        bottom: el.getBoundingClientRect().bottom,
+        overflow: el.scrollWidth - el.clientWidth,
+        available: el.querySelector(".command-palette-results").clientHeight,
+      }));
+      expect.soft(dims.bottom).toBeLessThanOrEqual(height);
+      expect.soft(dims.overflow).toBeLessThanOrEqual(1);
+      expect.soft(dims.available).toBeGreaterThanOrEqual(80);
+    }
+  });
+
   test("uses editor values for football shorthand and keeps quoted phrases literal", async ({ page }) => {
     await page.evaluate(() => {
       plays[0].notes = "3rd & 2 Hag 12 personnel High Red Zone shot play";

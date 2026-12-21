@@ -7169,7 +7169,7 @@ body[data-active-tab="script"] .script-display-fab {
 }
 /* Compact selects inside the rail filters */
 #script .script-play-rail .filters select,
-#script .script-play-rail .filters input {
+#script .script-play-rail .filters input:where(:not([data-play-search])) {
   padding: 4px 8px;
   font-size: var(--font-size-sm);
 }

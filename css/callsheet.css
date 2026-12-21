@@ -4663,21 +4663,9 @@ body.is-mobile-screen .cs-context-menu :is(.cs-ctx-note-input, .cs-ctx-note-save
   font-weight: 700;
 }
 
-.gp-drawer-search-wrap {
-  position: relative;
-  display: flex;
-  align-items: center;
-}
-.gp-drawer-search-icon {
-  position: absolute;
-  left: 8px;
-  font-size: var(--font-size-sm);
-  pointer-events: none;
-  color: var(--color-text-muted);
-}
 .gp-drawer-search {
   flex: 1;
-  padding: 6px 28px 6px 28px;
+  padding-block: 6px;
   border: 1px solid var(--color-border-input);
   border-radius: var(--radius-sm);
   background: var(--color-bg-input);
@@ -4689,22 +4677,6 @@ body.is-mobile-screen .cs-context-menu :is(.cs-ctx-note-input, .cs-ctx-note-save
   border-color: var(--color-primary);
   box-shadow: var(--shadow-focus);
 }
-.gp-drawer-search-clear {
-  position: absolute;
-  right: 4px;
-  background: transparent;
-  border: none;
-  font-size: 16px;
-  color: var(--color-text-muted);
-  cursor: pointer;
-  padding: 2px 6px;
-  border-radius: var(--radius-sm);
-}
-.gp-drawer-search-clear:hover {
-  background: var(--color-bg-hover-row);
-  color: var(--color-text);
-}
-
 .gp-drawer-sort-row {
   display: flex;
   align-items: center;
