@@ -184,6 +184,70 @@ test.describe("Universal search", () => {
     await expect(page.locator("#commandPaletteInput")).toBeFocused();
   });
 
+  test("uses editor values for football shorthand and keeps quoted phrases literal", async ({ page }) => {
+    await page.evaluate(() => {
+      plays[0].notes = "3rd & 2 Hag 12 personnel High Red Zone shot play";
+      Object.assign(plays[1], { preferredDown: "3", preferredDistance: "4-6", type: "PA", preferredSituation: "2 Minute" });
+      Object.assign(plays[2], { preferredDown: "3rd", preferredDistance: "Long", type: "Pass", preferredFieldPosition: "Lo-RZ" });
+    });
+    await page.locator('[data-command-scope="Plays"]').click();
+    const input = page.locator("#commandPaletteInput");
+    const list = page.locator("#commandPaletteResults");
+    for (const [query, title] of [
+      ["3rd & 2", "Glitch"], ["third and 3 yards", "Glitch"], ["3&short 12 personnel", "Glitch"],
+      ["3rd & 4", "Glitch Fake 1"], ["3rd and 6", "Glitch Fake 1"], ["3&7", "Glitch Fake 2"],
+      ["third & 10 low red zone", "Glitch Fake 2"], ["PA 2-minute", "Glitch Fake 1"],
+      ["pre-shift Hag shot play", "Glitch"], ["high red zone", "Glitch"],
+      ['"shot play"', "Glitch Fake 0"], ["pers: 12 form: Bear", "Glitch"],
+    ]) {
+      await input.fill(query);
+      if (query === "3rd & 2") await expect(page.locator("#commandPaletteMeta")).toContainText("Short (1–3 yards)");
+      if (!query.startsWith('"')) await expect(list.getByRole("option"), query).toHaveCount(1);
+      await expect(list.locator(".command-palette-result-title"), query).toContainText(["Open " + title]);
+    }
+    await page.locator('[data-command-scope="All"]').click();
+    await input.fill("PA");
+    await expect(list.getByRole("option")).toHaveCount(1);
+    await expect(list).toContainText("Glitch Fake 1");
+    await input.fill("12 personnel Rex");
+    await expect(list.getByRole("option")).toHaveCount(0);
+  });
+
+  test("ranks direct call matches over notes and reuses only unchanged search data", async ({ page }) => {
+    await page.evaluate(() => {
+      plays[0].notes = "Bear";
+      plays.at(-1).notes = "Bear";
+    });
+    const input = page.locator("#commandPaletteInput");
+    const selected = page.locator("#commandPaletteResults [aria-selected=true]");
+    await input.fill("Bear");
+    await expect(selected).toContainText("Open Glitch");
+    await expect(selected).toContainText("12 pers");
+    await input.fill("Tuesday");
+    await expect(selected).toContainText("Tuesday Indy");
+    await input.press("Escape");
+    await page.evaluate(() => {
+      plays.at(-1).personnelVariants[0].overrides.formation = "Bison";
+      const records = getActiveSavedScripts({ repair: false });
+      records[0].name = "Changed Indy";
+      storageManager.set(STORAGE_KEYS.SAVED_SCRIPTS, records);
+      const bands = getSavedWristbandRecords();
+      bands[0].title = "Changed Gold";
+      storageManager.set(STORAGE_KEYS.SAVED_WRISTBANDS, bands);
+    });
+    await page.keyboard.press("Control+k");
+    await input.fill("formation:Bison");
+    await expect(selected).toContainText("12 pers");
+    await input.fill("Changed");
+    await expect(page.locator("#commandPaletteResults")).toContainText("Changed Indy");
+    await expect(page.locator("#commandPaletteResults")).toContainText("Changed Gold");
+    await input.fill("Tuesday");
+    await expect(page.locator("#commandPaletteResults")).not.toContainText("Tuesday Indy");
+    await page.evaluate(() => window.dispatchEvent(new CustomEvent("bc-auth-context-changed")));
+    await expect(input).toBeHidden();
+    expect(await page.evaluate(() => _commandIndex === null && _commandReuse === null)).toBe(true);
+  });
+
   test("suggests spelling, opens play actions and rejects a stale selection", async ({ page }, info) => {
     const input = page.locator("#commandPaletteInput");
     const list = page.locator("#commandPaletteResults");
@@ -396,4 +460,56 @@ test.describe("Universal search", () => {
     await expect(page.locator("#tab-wristband")).toHaveAttribute("aria-selected", "true");
     await expect.poll(() => page.evaluate(() => wristbandCards[0]?.data?.[0]?.play)).toBe("Glitch");
   });
+});
+
+test("Global search benchmark across 5000 plays and 8000 saved calls", async ({ page }, info) => {
+  test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1" || !["chromium-desktop", "desktop-webkit"].includes(info.project.name),
+    "Requires a disposable local workspace.");
+  await login(page, { role: "admin", username: "admin" });
+  await dismissFirstUse(page);
+  await goToTab(page, "playbook");
+  const result = await page.evaluate(() => {
+    plays = Array.from({ length: 5000 }, (_, i) => ({
+      id: "large-" + i, type: i % 2 ? "Run" : "Pass", personnel: "11", formation: i % 3 ? "Trips" : "Rex",
+      play: i === 4999 ? "Counter" : "Counter " + i, motion: "Odell", preShifts: "Hag, Zip",
+      preferredDown: i % 3 ? "1st" : "2nd / 3rd", preferredDistance: "Short",
+      ...(i % 5 ? {} : { personnelVariants: [{ id: "heavy", personnel: "12", overrides: { formation: "Bear" } }] }),
+    }));
+    invalidatePlaybookRuntimeIndex();
+    const practices = Array.from({ length: 60 }, (_, i) => ({
+      id: "s" + i, name: "Tuesday " + i, plays: plays.slice(i * 80, i * 80 + 80),
+    }));
+    const bands = Array.from({ length: 80 }, (_, i) => ({
+      id: "w" + i, title: "Friday " + i, cards: [{ data: plays.slice(i * 40, i * 40 + 40) }],
+    }));
+    const opts = { skipCloudAutoPush: true };
+    if (!storageManager.set(STORAGE_KEYS.SAVED_SCRIPTS, practices, opts) ||
+        !storageManager.set(STORAGE_KEYS.SAVED_WRISTBANDS, bands, opts)) throw new Error("Could not seed search benchmark");
+    const input = document.getElementById("commandPaletteInput");
+    const queries = ["co", "count", "counter", "3rd & short", "pers:12 formation:bear", "pre:hag", "#11", "Tuesday 59", "Rex Odell", "Counter 4998"];
+    const samples = {};
+    const hits = {};
+    for (let pass = 0; pass < 5; pass++) {
+      openCommandPalette();
+      for (const term of ["c", ...queries]) {
+        const start = performance.now();
+        input.value = term;
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+        document.getElementById("commandPaletteResults").getBoundingClientRect();
+        (samples[term] ||= []).push(performance.now() - start);
+        hits[term] = document.getElementById("commandPaletteResult-0")?.textContent.trim().split("\n")[0];
+      }
+      closeCommandPalette({ restoreFocus: false });
+    }
+    const percentile = (data, p) => Math.round(data.slice().sort((a, b) => a - b)[Math.ceil(data.length * p) - 1] * 10) / 10;
+    const warm = queries.flatMap((term) => samples[term]);
+    return { hits, ms: { first: samples.c[0], reopenMedian: percentile(samples.c.slice(1), .5),
+      warmMedian: percentile(warm, .5), warmP95: percentile(warm, .95),
+      byQuery: Object.fromEntries(queries.map((term) => [term, percentile(samples[term], .5)])) } };
+  });
+  console.log("Search timings", JSON.stringify(result.ms));
+  expect(result.hits.counter).toBe("Open Counter");
+  expect(result.hits["Tuesday 59"]).toBe("Tuesday 59");
+  expect(result.hits["Counter 4998"]).toBe("Open Counter 4998");
+  expect(result.hits["#11"]).toMatch(/^Friday /);
 });

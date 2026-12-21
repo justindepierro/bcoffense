@@ -5,6 +5,20 @@
 const COMMAND_PALETTE_LIMIT = 20;
 let _commandScope = "All";
 let _commandIndex = null;
+// Keep search indexes and snapshots briefly for this account. On the first
+// lookup after reopening, compare each source with its last indexed contents.
+// Live placements, permissions and executable actions are never reused.
+let _commandReuse = null;
+let _commandExpiry = null;
+function _commandSearchIndex() {
+  clearTimeout(_commandExpiry);
+  const owner = getCurrentAuthUser();
+  const study = _isPlayerPlaybookViewer();
+  if (!_commandReuse || _commandReuse.owner !== owner || _commandReuse.study !== study) {
+    _commandReuse = { owner, study, plays: new WeakMap(), documents: new Map() };
+  }
+  return { variants: new WeakMap() };
+}
 let _commandActionMatch = null;
 let _commandLimit = COMMAND_PALETTE_LIMIT;
 const COMMAND_FIELDS = {
@@ -356,7 +370,8 @@ function _getCommandPlaySubtitle(play, study) {
 function _commandParseQuery(text, study) {
   const fields = [];
   const phrases = [];
-  const rest = text.replace(/(?:^|\s)(?:([a-z-]+):)?(?:"([^"]+)"|(\S+))/g, (chunk, name, quoted, word) => {
+  const bands = new Set();
+  let rest = text.replace(/(?:^|\s)(?:([a-z-]+):\s*)?(?:"([^"]+)"|(\S+))/g, (chunk, name, quoted, word) => {
     if (name && Object.hasOwn(COMMAND_FIELDS, name)) {
       fields.push([COMMAND_FIELDS[name], quoted || word]);
       return " ";
@@ -367,8 +382,30 @@ function _commandParseQuery(text, study) {
     }
     return chunk;
   });
+  if (!study) {
+    // Interpret explicit football phrases after extracting quoted text. A
+    // bare number is still free text. Keep both constraints on one package.
+    rest = rest.replace(/\b(\d{2})[- ]+(?:personnel|pers)\b/g, (_, personnel) => {
+      fields.push(["personnel", personnel]);
+      return " ";
+    }).replace(/\bpre[- ]?shift\s+([^\s]+)/g, (_, shift) => {
+      fields.push(["preShifts", shift]);
+      return " ";
+    }).replace(/\b(shot plays?|[24][- ]minute|(?:hi|high|lo|low) (?:rz|red zone)|pa|p\.a\.)(?=\s|$)/g, (phrase) => {
+      const key = phrase.includes("red zone") || phrase.endsWith("rz") ? "preferredFieldPosition" :
+        phrase.startsWith("p") ? "type" : "preferredSituation";
+      fields.push([key, phrase]);
+      return " ";
+    }).replace(/\b(1st|2nd|3rd|4th|first|second|third|fourth|[1-4])(?:\s+down)?\s*(?:&|and\b)\s*(1-3|4-6|7\+|[1-9]\d?|short|medium|long)(?:\s+(?:yds?|yards?))?(?=\s|$)/g,
+      (_, down, distance) => {
+        const category = playDistanceBand(distance);
+        if (/^\d/.test(distance)) bands.add(category);
+        const ordinal = ["", "1st", "2nd", "3rd", "4th"][playPreferenceLabel("preferredDown", down)];
+        return ordinal + " & " + category.toLowerCase();
+      });
+  }
   const parsed = study ? { terms: rest.split(/\s+/).filter(Boolean), downs: [], distances: [] } : parsePlaySearch(rest);
-  return { ...parsed, terms: parsed.terms.concat(phrases), fields };
+  return { ...parsed, terms: parsed.terms.concat(phrases), fields, bands };
 }
 
 // Read actual placements once per search session. A preference or a same-name
@@ -425,19 +462,28 @@ function _commandVariantMatches(entry, query, study) {
 
 // A query may match one approved package, never fields from two different calls.
 function _commandPlayEntries(play, study) {
-  const variants = study ? [play] : getPlayFilterVariants(play);
   const snapshot = JSON.stringify(play);
-  return variants.map((call) => {
+  const cached = _commandReuse.plays.get(play);
+  if (cached?.snapshot === snapshot) return cached.entries;
+  const hasVariants = play.personnelVariants?.length || play.approvedPersonnel?.length || play.approvedFilterVariants?.length;
+  const variants = !study && hasVariants ? getPlayFilterVariants(play) : [play];
+  const entries = variants.map((call) => {
     const fields = study
       ? ["type", "personnel", "formation", "formTag1", "formTag2", "back", "shift", "motion",
         "protection", "lineCall", "play", "playTag1", "playTag2", "basePlay", "oneWord"]
       : PLAYBOOK_RUNTIME_SEARCH_FIELDS;
     const values = fields.map((key) => call[key]);
-    if (!study) values.push(canonicalPlayType(call.type), call.preShifts,
-      ...PLAY_GROUP_FIELDS.flatMap(({ key }) => playClassificationValues(call, key)));
+    if (!study) {
+      values.push(canonicalPlayType(call.type), call.preShifts);
+      for (const { key } of PLAY_GROUP_FIELDS) {
+        if (call[key]) values.push(...playClassificationValues(call, key));
+      }
+    }
     const subtitle = _getCommandPlaySubtitle(call, study);
     return { source: play, snapshot, call, subtitle, text: _normalizeCommandText([subtitle, ...values].filter(Boolean).join(" ")) };
   });
+  _commandReuse.plays.set(play, { snapshot, entries });
+  return entries;
 }
 
 function _scoreCommandItem(item, tokens) {
@@ -595,8 +641,17 @@ function _commandDocumentRows(scope) {
   const practice = scope === "Practices";
   const records = practice ? getActiveSavedScripts({ repair: false }) : getSavedWristbandRecords();
   const documents = [];
+  const previous = _commandReuse.documents.get(scope);
+  const current = new Map();
   for (const record of records) {
     if (record?.id == null || (!practice && !Array.isArray(record.cards))) continue;
+    const snapshot = _commandDocumentSnapshot(record, practice);
+    const cached = previous?.get(record.id);
+    if (cached?.snapshot === snapshot) {
+      documents.push(cached);
+      current.set(record.id, cached);
+      continue;
+    }
     const title = (practice ? record.name : record.title) || (practice ? "Untitled practice" : "Untitled wristband");
     const rows = [];
     const add = (row, location, selected, variant) => {
@@ -618,8 +673,11 @@ function _commandDocumentRows(scope) {
         }
       });
     }
-    documents.push({ snapshot: _commandDocumentSnapshot(record, practice), id: record.id, title, date: record.date, rows, text: _normalizeCommandText([title, record.date].join(" ")) });
+    const doc = { snapshot, id: record.id, title, date: record.date, rows, text: _normalizeCommandText([title, record.date].join(" ")) };
+    documents.push(doc);
+    current.set(record.id, doc);
   }
+  _commandReuse.documents.set(scope, current);
   return documents;
 }
 
@@ -670,6 +728,26 @@ function _commandDocumentItems(scope, query, terms) {
   return items;
 }
 
+// Lower scores rank first. A direct call or package match outranks a
+// substring from notes. Stable ties retain Playbook order and primary personnel.
+function _commandPlayScore(entry, phrase, terms) {
+  if (!phrase) return 25;
+  const { call, source } = entry;
+  const title = _normalizeCommandText(_getCommandPlayTitle(source));
+  if (title === phrase) return -50;
+  if (_normalizeCommandText(call.oneWord) === phrase) return -35;
+  if (title.startsWith(phrase + " ")) return -15;
+  if (title.startsWith(phrase)) return -10;
+  if ((" " + title + " ").includes(" " + phrase + " ")) return -5;
+  if (title.includes(phrase)) return 5;
+  if (terms.every((term) => title.includes(term))) return 10;
+  const detail = entry.detail ??= _normalizeCommandText([call.formation, call.motion, call.play, call.basePlay,
+    call.oneWord, call.personnel, call.shift, call.protection, call.playTag1, call.playTag2].filter(Boolean).join(" "));
+  if ((" " + detail + " ").includes(" " + phrase + " ")) return 0;
+  if (terms.every((term) => detail.includes(term))) return 15;
+  return 35;
+}
+
 function _buildCommandPlayItems(parsed, searchablePlays, study) {
   const locations = parsed.fields.filter(([key]) => key === "location").map(([, name]) => name);
   if (locations.length && (study || locations.some((name) => !["plan", "sheet"].includes(name)))) return [];
@@ -682,14 +760,19 @@ function _buildCommandPlayItems(parsed, searchablePlays, study) {
       entries = _commandPlayEntries(play, study);
       _commandIndex.variants.set(play, entries);
     }
-    const entry = entries.find((candidate) => _commandVariantMatches(candidate, parsed, study));
+    let entry;
+    let priority = Infinity;
+    for (const candidate of entries) {
+      if (!_commandVariantMatches(candidate, parsed, study)) continue;
+      const score = _commandPlayScore(candidate, phrase, parsed.terms);
+      if (score < priority) {
+        entry = candidate;
+        priority = score;
+      }
+      if (!phrase || score === -50) break;
+    }
     if (!entry) continue;
     const title = _getCommandPlayTitle(play);
-    const normalized = _normalizeCommandText(title);
-    const priority = !phrase ? 25 : normalized === phrase ? -50 :
-      _normalizeCommandText(play.oneWord) === phrase ? -35 :
-      normalized.startsWith(phrase) ? -10 : normalized.includes(phrase) ? 5 :
-      parsed.terms.every((term) => normalized.includes(term)) ? 15 : 35;
     const where = locations.flatMap((name) => [..._commandIndex[name].get(play).get(entry.call.personnelVariantId || "base")]);
     const subtitle = [...where, entry.subtitle].filter(Boolean).join(" · ");
     const match = { play, title, subtitle, snapshot: entry.snapshot, locations, where,
@@ -702,6 +785,7 @@ function _buildCommandPlayItems(parsed, searchablePlays, study) {
 }
 
 function _buildCommandPaletteItems(rawQuery, searchablePlays, scopes) {
+  _commandIndex.distanceHint = "";
   if (_commandActionMatch) return _buildCommandPlayActionItems(_commandActionMatch);
   const query = _normalizeCommandText(rawQuery);
   const tokens = query.split(/\s+/).filter(Boolean);
@@ -715,7 +799,12 @@ function _buildCommandPaletteItems(rawQuery, searchablePlays, scopes) {
   const items = [];
   const include = (name) => scopes.includes(name) &&
     (numbered ? name === "Wristbands" : _commandScope === name || _commandScope === "All");
-  if (include("Commands")) {
+  const playFilter = include("Plays") && (parsed.fields.length || parsed.downs.length);
+  if (playFilter && parsed.bands.size) {
+    const labels = { Short: "Short (1–3 yards)", Medium: "Medium (4–6 yards)", Long: "Long (7+ yards)" };
+    _commandIndex.distanceHint = " · " + [...parsed.bands].map((key) => labels[key]).join(" / ");
+  }
+  if (include("Commands") && !playFilter) {
     for (const item of _buildCommandBaseItems()) {
       if (item.title === "Toggle Dark Mode" && !isDarkModeTestEnabled()) continue;
       if (!query && _commandScope === "All" && item.kind !== "Tab" &&
@@ -763,7 +852,7 @@ function _renderCommandExamples(input, count, scopes) {
   const suggestions = _commandScope === "Wristbands" ? ["#12"] :
     _commandScope === "Commands" || _commandScope === "Practices" || !scopes.includes("Plays") ? [] :
     _isPlayerPlaybookViewer() ? ["formation:", "motion:"] :
-      ["3rd & short", "formation:", "pers:11", "pre:", 'situation:"shot play"', "in:plan", "in:sheet"];
+      ["3rd & 2", "formation:", "pers:11", "pre:", 'situation:"shot play"', "in:plan", "in:sheet"];
   if (!count && scopes.includes("Plays") && ["All", "Plays"].includes(_commandScope)) {
     const word = _normalizeCommandText(input.value);
     const field = word.endsWith(":") && COMMAND_FIELDS[word.slice(0, -1)];
@@ -819,8 +908,7 @@ function _renderCommandPaletteResults() {
     : scopes.map((name) => `<button type="button" aria-pressed="${name === _commandScope}" data-command-scope="${name}">${name}</button>`).join("");
   _renderCommandExamples(input, count, scopes);
   meta.textContent = home ? scopes.includes("Plays") ? "Quick access" : "Type to search app commands" :
-    (count < all.length ? count + " of " : "") + all.length + (all.length === 1 ? " result" : " results");
-  results.scrollTop = 0;
+    (count < all.length ? count + " of " : "") + all.length + (all.length === 1 ? " result" : " results") + _commandIndex.distanceHint;
   if (!count) {
     results.innerHTML = '<div class="command-palette-empty"><strong>No matches</strong><br>' +
       (_commandScope === "All" ? "Try fewer words or a different spelling." :
@@ -841,6 +929,7 @@ function _renderCommandPaletteResults() {
       ${item.match ? `<button type="button" class="command-actions" data-command-actions="${index}"
         aria-label="Actions for ${_commandEscape(item.match.title)}" title="Play actions">•••</button>` : ""}
     </div>`).join("");
+  results.scrollTop = 0;
   input.setAttribute("aria-activedescendant", "commandPaletteResult-" + _commandPaletteActiveIndex);
 }
 
@@ -849,7 +938,8 @@ function _commandRefresh(match = null) {
   _commandPaletteActiveIndex = 0;
   _commandLimit = COMMAND_PALETTE_LIMIT;
   _renderCommandPaletteResults();
-  document.getElementById("commandPaletteInput").focus();
+  const input = document.getElementById("commandPaletteInput");
+  if (document.activeElement !== input) input.focus();
 }
 
 function _setCommandPaletteActiveIndex(nextIndex) {
@@ -882,7 +972,7 @@ function _runCommandPaletteItem(index = _commandPaletteActiveIndex) {
   const item = _commandPaletteItems[index];
   if (!item || typeof item.run !== "function") return;
   if ((item.current && !item.current()) || (item.source && !_commandMatchCurrent(item.source))) {
-    _commandIndex = { variants: new WeakMap() };
+    _commandIndex = _commandSearchIndex();
     _commandRefresh();
     if (item.source) showToast("The play or its placement changed. Review the results again.", { type: "warning" });
     return;
@@ -947,7 +1037,7 @@ function openCommandPalette(seed = "", returnFocus = document.activeElement) {
   _commandScope = "All";
   _commandActionMatch = null;
   _commandLimit = COMMAND_PALETTE_LIMIT;
-  _commandIndex = { variants: new WeakMap() };
+  _commandIndex = _commandSearchIndex();
   _commandPaletteOwner = getCurrentAuthUser();
   _commandPaletteReturnFocus = returnFocus instanceof HTMLElement ? returnFocus : null;
   overlay.hidden = false;
@@ -991,6 +1081,7 @@ function closeCommandPalette(options = {}) {
   _commandPaletteActiveIndex = 0;
   _commandPaletteOwner = null;
   _commandIndex = null;
+  _commandExpiry = setTimeout(() => { _commandReuse = null; }, 120000);
   document.getElementById("commandExamples").replaceChildren();
   _commandActionMatch = null;
   document.getElementById("commandPaletteResults").replaceChildren();
@@ -1086,7 +1177,8 @@ document.addEventListener("DOMContentLoaded", () => {
 });
 
 window.addEventListener("bc-auth-context-changed", () => {
-  if (_commandPaletteOwner && getCurrentAuthUser() !== _commandPaletteOwner) {
+  _commandReuse = null;
+  if (_commandPaletteOwner) {
     closeCommandPalette({ restoreFocus: false });
   }
 });

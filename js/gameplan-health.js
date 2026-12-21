@@ -545,10 +545,7 @@ function openGamePlanTendencyMirror() {
   const bucketOf = (down, dist) => {
     const d = String(down || "").trim();
     if (d === "1") return "1-Any";
-    const yards = parseFloat(dist);
-    const band = Number.isFinite(yards)
-      ? yards >= 7 ? "Long" : yards >= 4 ? "Medium" : yards >= 1 ? "Short" : ""
-      : playPreferenceLabel("preferredDistance", dist);
+    const band = playDistanceBand(dist);
     if (!["Short", "Medium", "Long"].includes(band)) return null;
     if (d === "2") return `2-${band}`;
     if (d === "3") return `3-${band}`;

@@ -1,6 +1,6 @@
 # How BCOffense labels a play
 
-Updated for v2260. Use this guide when a call looks assigned somewhere unexpected.
+Updated for v2261. Use this guide when a call looks assigned somewhere unexpected.
 
 ## What counts as a duplicate?
 
@@ -31,6 +31,8 @@ Open **Search** or press **⌘ K** on Mac or **Ctrl K** on Windows. Use **Plays*
 
 Search rechecks the selected saved document before switching tabs and after draft confirmation. If the record changed, was deleted or no longer has a unique ID, review the latest results before loading it. Search also rechecks the active opponent and matched placements when you run an action from a placement search.
 
+- In **All** or **Plays**, try `3rd & 2`, `3&5` or `third and 8`. The search shows the matching distance group. Short covers 1–3 yards, Medium covers 4–6 and Long covers 7 or more. A bare number stays free text.
+- Combine `12 personnel`, `pre-shift Hag`, `PA` (Play Action), `shot play`, `2-minute` or `high red zone` with a call name. These phrases check the Play Editor fields. Use double quotes around a phrase such as `"shot play"` to search literal text, including notes.
 - Try `3rd & short pers:12`, `formation:Rex motion:Odell`, `situation:"Shot Play"`, `zone:"High Red Zone"` or `pre:Hag`. A Pre-Shift search finds plays with that option in the editor. It does not assign the shift.
 - Use `in:plan` for placements on the active opponent board, including Holding, and `in:sheet` for the current Call Sheet. Combining the two requires the same source and personnel package in both. Placement filters do not check which Pre-Shift was selected.
 - Use the play’s **•••** button or **Alt/Option + Enter** for actions. Adding to Script uses the matched personnel package. The Game Plan and Call Sheet quick actions are available for primary packages. Use the destination’s personnel controls for alternate versions.

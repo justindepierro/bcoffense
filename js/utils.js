@@ -2489,6 +2489,14 @@ function withCurrentPlayPreferences(play) {
   return result;
 }
 
+// A yardage query uses the same distance groups as Game Plan scouting.
+// This is a read-time comparison, never an edit to a play's preferences.
+function playDistanceBand(distance) {
+  const yards = parseFloat(distance);
+  if (!Number.isFinite(yards)) return playPreferenceLabel("preferredDistance", distance);
+  return yards >= 7 ? "Long" : yards >= 4 ? "Medium" : yards >= 1 ? "Short" : "";
+}
+
 function playPreferenceValues(field, value) {
   return playPreferenceLabels(field, value).map((part) => part.toLowerCase());
 }
