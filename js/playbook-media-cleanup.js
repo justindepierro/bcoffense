@@ -8,10 +8,10 @@ function _pbMediaNormalize(value) {
     .toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
 }
 
-function _pbMediaCall(play) {
+function _pbMediaCall(play, includeLineCall = true) {
   return [
     play.formation, play.formTag1, play.formTag2, play.under, play.back,
-    play.shift, play.motion, play.protection, play.lineCall,
+    play.shift, play.motion, play.protection, includeLineCall && play.lineCall,
     play.play, play.playTag1, play.playTag2,
   ].filter(Boolean).join(" ");
 }
@@ -25,15 +25,21 @@ function _pbMediaRankFile(name, playbook) {
   if (!normalized) return [];
   const tokens = new Set(normalized.split(" "));
   return playbook.map((play) => {
-    const calls = [_pbMediaCall(play), play.oneWord].filter(Boolean).map(_pbMediaNormalize);
-    const exact = calls.includes(normalized);
-    const call = _pbMediaNormalize(_pbMediaCall(play));
-    const callTokens = new Set(call.split(" ").filter(Boolean));
+    // Diagram titles omit the separate line call. Keep older inline names
+    // and the bracketed line call at the end of a displayed full call.
+    const call = _pbMediaNormalize(_pbMediaCall(play, false));
+    const legacyCall = _pbMediaNormalize(_pbMediaCall(play));
+    const exact = normalized === call || normalized === _pbMediaNormalize(play.oneWord) ||
+      Boolean(play.lineCall && (
+        normalized === legacyCall ||
+        normalized === _pbMediaNormalize([call, play.lineCall].join(" "))
+      ));
+    const callTokens = new Set(legacyCall.split(" ").filter(Boolean));
     const shared = [...tokens].filter((token) => callTokens.has(token)).length;
     const score = exact ? 1 : shared / Math.max(tokens.size, callTokens.size, 1);
     return { play, score, exact };
   }).filter((match) => match.score >= 0.5)
-    .sort((a, b) => b.score - a.score || _pbMediaCall(a.play).localeCompare(_pbMediaCall(b.play)))
+    .sort((a, b) => Number(b.exact) - Number(a.exact) || b.score - a.score || _pbMediaCall(a.play).localeCompare(_pbMediaCall(b.play)))
     .slice(0, 5);
 }
 

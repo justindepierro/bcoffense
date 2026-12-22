@@ -15,7 +15,7 @@ test.beforeEach(async ({ page }, testInfo) => {
     route.fulfill({ json: { ok: true, mediaIds: ["media-tutorial"] } }));
   await page.evaluate(async () => {
     plays = [
-      { id: "mc-rip", mediaId: "media-rip", formation: "Rip", play: "Halo" },
+      { id: "mc-rip", mediaId: "media-rip", formation: "Rip", lineCall: "Jet", play: "Halo" },
       { id: "mc-liz", mediaId: "media-clip", formation: "Liz", play: "Halo" },
       { id: "mc-open", mediaId: "media-tutorial", formation: "Open", play: "Droid" },
       { id: "mc-unknown", mediaId: "media-unknown", formation: "Closed", play: "Apple" },
@@ -92,6 +92,22 @@ test("filename matching ignores separators and keeps ambiguous names for review"
     { id: "two", formation: "Rip", play: "Halo" },
   ]).filter((match) => match.exact).length);
   expect(ambiguous).toBe(2);
+});
+
+test("diagram titles match without repeating protection and preserve line-call variants", async ({ page }) => {
+  const result = await page.evaluate(() => {
+    const play = { formation: "Open", protection: "Jet", lineCall: "Jet", play: "Halo" };
+    const variant = { ...play, lineCall: "Slide" };
+    const exact = (name, plays) => _pbMediaRankFile(name, plays).filter(match => match.exact).length;
+    return [
+      exact("open-jet-halo.png", [play]),
+      exact("open-jet-jet-halo.png", [play]),
+      exact("Open Jet Halo [Slide].png", [variant]),
+      exact("open-jet-halo.png", [play, variant]),
+      exact("open-halo.png", [play]),
+    ];
+  });
+  expect(result).toEqual([1, 1, 1, 2, 0]);
 });
 
 test("approved batches attach once, skip existing images and block unknown media", async ({ page }) => {
