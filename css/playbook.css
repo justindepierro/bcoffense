@@ -9157,6 +9157,21 @@ body.shell-phone:has(#playbook.pb-filter-open) :is(.quick-tools, .mobile-primary
   border: 1px solid var(--color-border);
   border-radius: var(--radius-sm);
 }
+.pb-media-overwrite {
+  padding: var(--space-sm);
+  border: 1px solid var(--color-warning);
+  border-radius: var(--radius-sm);
+  background: var(--color-warning-light);
+  color: var(--color-text);
+}
+.pb-media-overwrite label {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  min-height: 44px;
+  font-weight: 600;
+  cursor: pointer;
+}
 .pb-media-match img,
 .pb-media-duplicate-choice img {
   width: 100px;

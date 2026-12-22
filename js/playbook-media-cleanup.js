@@ -95,6 +95,7 @@ function _pbMediaReconcileDuplicates(state) {
       copies.set(key, entry);
       return;
     }
+    entry.overwrite = null;
     entry.approved = false;
     entry.skipReason = "identical";
     entry.resultKind = "skipped";
@@ -115,6 +116,7 @@ function _pbMediaConflicts(state) {
 
 function _pbMediaEntryLabel(entry, existing = false) {
   if (entry.skipReason) return "Duplicate skipped";
+  if (entry.approved && entry.overwrite) return "Overwrite approved";
   return entry.resultKind === "uploaded" ? "Uploaded" : entry.resultKind === "queued" ? "Queued for upload" :
     entry.resultKind === "error" ? "Needs attention" : entry.resultKind === "skipped" || existing ? "Already has image" :
       entry.done ? "Saved locally" : entry.approved ? "Approved" :
@@ -124,13 +126,14 @@ function _pbMediaEntryLabel(entry, existing = false) {
 
 function _pbMediaUpdateSummary(state) {
   const approved = state.entries.filter((entry) => entry.approved && !entry.done).length;
+  const replacements = state.entries.filter(entry => entry.approved && entry.overwrite && !entry.done).length;
   const unmatched = state.entries.filter((entry) => !entry.playId && !entry.done && !entry.skipReason).length;
   const counts = { uploaded: 0, queued: 0, skipped: 0, error: 0 };
   state.entries.forEach((entry) => {
     if (Object.hasOwn(counts, entry.resultKind)) counts[entry.resultKind] += 1;
   });
   state.overlay.querySelector("#pbMediaSummary").textContent = state.entries.length
-    ? `${state.entries.length} files · ${approved} approved · ${unmatched} need a play · ${counts.uploaded} uploaded · ${counts.queued} queued · ${counts.skipped} skipped · ${counts.error} need attention`
+    ? `${state.entries.length} files · ${approved} approved${replacements ? ` (${replacements} to overwrite)` : ""} · ${unmatched} need a play · ${counts.uploaded} uploaded · ${counts.queued} queued · ${counts.skipped} skipped · ${counts.error} need attention`
     : "Choose a folder or image files to begin. Nothing uploads until you approve it.";
   state.overlay.querySelector("#pbMediaApply").textContent = approved > _pbMediaBatchSize
     ? `Attach next ${_pbMediaBatchSize} approved (${approved} total)`
@@ -143,6 +146,7 @@ function _pbMediaUpdateProgress(state, completed, total, entry) {
   state.overlay.querySelector("#pbMediaStatus").textContent = `${state.progress} Keep this tab open.`;
   if (!entry) return;
   const row = state.overlay.querySelector(`[data-media-entry="${state.entries.indexOf(entry)}"]`);
+  if (!row) return; // The active review filter can hide approved files.
   row.className = `pb-media-match pb-media-match-${entry.resultKind || "review"}`;
   row.querySelector(".pb-media-file-status").textContent = _pbMediaEntryLabel(entry);
   row.querySelector("p").textContent = entry.result;
@@ -186,8 +190,15 @@ async function _pbMediaScan(state) {
     const tutorial = indexes[1].status === "fulfilled"
       ? indexes[1].value.has(playVideos.mediaIdFor(play)) : null;
     const video = clip || tutorial ? "has" : clip === false && tutorial === false ? "missing" : "unknown";
-    return [play.id, { image, video }];
+    return [play.id, { image, video, version: remote?.published ? remote.version : "", published: !!remote?.published }];
   }));
+  for (const entry of state.entries) {
+    if (entry.overwrite || state.availability.get(entry.playId)?.image === "has") {
+      entry.overwrite = null;
+      entry.approved = false;
+      entry.retryable = false;
+    }
+  }
   state.notice = indexes.some((result) => result.status === "rejected")
     ? "Some video availability could not be verified. Unknown does not mean missing."
     : "Availability checked. Video means a game clip or a ready tutorial.";
@@ -250,7 +261,7 @@ async function openPlaybookMediaCleanup() {
             data-onchange="selectPlaybookMediaFiles" data-pass="event">
         </div>
         <p>Scroll all files below. Choose a play and check Approve attachment.
-          Files are matched by filename, not by reading the diagram. Existing images are never replaced.</p>
+          Files are matched by filename, not by reading the diagram. To replace images, review Existing and approve each overwrite individually.</p>
         <div class="pb-media-controls">
           <button class="btn btn-sm" id="pbMediaApproveExact" data-action="approvePlaybookMediaExactMatches">Approve exact matches without images</button>
           <span>Upload up to ${_pbMediaBatchSize} approved images per action.</span>
@@ -262,7 +273,7 @@ async function openPlaybookMediaCleanup() {
             <option value="all">All files</option><option value="ready">Ready</option>
             <option value="unmatched">Unmatched</option><option value="conflict">Conflicting</option>
             <option value="duplicate">Duplicates</option><option value="similar">Similar images</option>
-            <option value="existing">Existing</option><option value="unknown">Unknown</option>
+            <option value="existing">Existing – review overwrites</option><option value="unknown">Unknown</option>
             <option value="blocked">Blocked</option><option value="failed">Failed</option>
             <option value="completed">Completed</option>
           </select></label>
@@ -355,16 +366,17 @@ function renderPlaybookMediaCleanup() {
   state.overlay.querySelector("#pbMediaDuplicates").innerHTML = conflicts.length
     ? `<h4>Choose one diagram per play</h4>` + conflicts.map((entries, group) => {
       const play = state.plays.find((item) => item.id === entries[0].playId);
-      const approved = entries.filter((entry) => entry.approved);
+      const existing = state.availability.get(play.id)?.image === "has";
+      const approved = entries.filter((entry) => existing ? !entry.skipReason : entry.approved);
       return `<fieldset class="pb-media-duplicates">
         <legend>${escapeHtml(_pbMediaCall(play) || play.oneWord || "Unnamed play")}</legend>
-        <p>Choose and approve one file. Other choices stay listed and will be skipped.</p>
+        <p>${existing ? "Choose one file, then approve its overwrite below." : "Choose and approve one file. Other choices stay listed and will be skipped."}</p>
         ${entries.map((entry) => `<label class="pb-media-duplicate-choice">
           <input type="radio" name="pbMediaDuplicate${group}" data-onchange="resolvePlaybookMediaDuplicate"
             data-pass="event" data-media-choice="${state.entries.indexOf(entry)}"
             ${approved.length === 1 && entry.approved ? "checked" : ""}>
           <img src="${escapeHtml(entry.url)}" loading="lazy" alt="">
-          <span>Approve and use ${escapeHtml(entry.file.webkitRelativePath || entry.file.name)}</span>
+          <span>${existing ? "Choose" : "Approve and use"} ${escapeHtml(entry.file.webkitRelativePath || entry.file.name)}</span>
         </label>`).join("")}
       </fieldset>`;
     }).join("") : "";
@@ -385,7 +397,7 @@ function renderPlaybookMediaCleanup() {
         const selectedPlay = state.plays.find((play) => play.id === entry.playId);
         const choices = entry.candidates.map((candidate) => candidate.play).filter((play) => visible.includes(play));
         if (selectedPlay && !choices.includes(selectedPlay)) choices.push(selectedPlay);
-        const existing = selectedPlay && state.availability.get(selectedPlay.id)?.image === "has";
+        const existing = !entry.done && !entry.blocked && selectedPlay && state.availability.get(selectedPlay.id)?.image === "has";
         const label = _pbMediaEntryLabel(entry, existing);
         return `<div class="pb-media-match pb-media-match-${entry.resultKind || "review"}" data-media-entry="${index}">
           ${entry.url ? `<img src="${escapeHtml(entry.url)}" loading="lazy" alt="Preview of ${escapeHtml(entry.file.name)}">` : "<span>Unavailable</span>"}
@@ -407,8 +419,12 @@ function renderPlaybookMediaCleanup() {
               }).join("")}
               <option value="__browse__">Browse all matching plays…</option>
             </select>
-            <label><input type="checkbox" data-onchange="approvePlaybookMediaMatch" data-pass="event"
-              ${entry.approved ? "checked" : ""} ${entry.done || state.busy ? "disabled" : ""}> Approve attachment</label>
+            ${existing ? `<div class="pb-media-overwrite"><strong>Warning</strong> · This will replace the existing diagram for
+              <strong>${escapeHtml(_pbMediaCall(selectedPlay, false) || selectedPlay.oneWord || "this play")}</strong>.
+              <label><input type="checkbox" data-onchange="approvePlaybookMediaMatch" data-pass="event" data-overwrite
+                ${entry.approved && entry.overwrite ? "checked" : ""}> I approve overwriting this diagram</label></div>` :
+              `<label><input type="checkbox" data-onchange="approvePlaybookMediaMatch" data-pass="event"
+              ${entry.approved ? "checked" : ""} ${entry.done || state.busy ? "disabled" : ""}> Approve attachment</label>`}
           </div>
         </div>`;
       }).join("") : `<p class="pb-media-empty">No files selected. PNG, JPEG, and WebP are supported.</p>`;
@@ -511,6 +527,7 @@ async function choosePlaybookMediaMatch(event) {
       if (id === null) { event.target.value = entry.playId; return; }
     }
     entry.playId = id;
+    entry.overwrite = null;
     entry.approved = false;
     entry.result = "";
     entry.resultKind = "";
@@ -526,7 +543,10 @@ function approvePlaybookMediaMatch(event) {
   const entry = _pbMediaCleanup?.entries[Number(event.target.closest("[data-media-entry]").dataset.mediaEntry)];
   if (entry && !entry.blocked && !_pbMediaCleanup.busy) {
     entry.retryable = false;
+    const status = _pbMediaCleanup.availability.get(entry.playId);
     entry.approved = event.target.checked;
+    entry.overwrite = entry.approved && event.target.hasAttribute("data-overwrite") && status?.image === "has"
+      ? status : null;
     entry.skipReason = "";
     entry.result = "";
     entry.resultKind = "";
@@ -544,7 +564,9 @@ function resolvePlaybookMediaDuplicate(event) {
   const group = _pbMediaConflicts(state).find((entries) => entries.includes(selected));
   if (!group) return;
   group.forEach((entry) => {
-    entry.approved = entry === selected;
+    entry.overwrite = null;
+    entry.retryable = false;
+    entry.approved = entry === selected && state.availability.get(entry.playId)?.image !== "has";
     entry.skipReason = entry === selected ? "" : "target";
     entry.resultKind = entry === selected ? "" : "skipped";
     entry.result = entry === selected ? "" : `Skipped in favor of ${selected.file.name}; not deleted.`;
@@ -566,6 +588,7 @@ function approvePlaybookMediaExactMatches() {
     if (entry.done || entry.skipReason || conflicts.has(entry) || entry.resultKind === "error" || exact.length !== 1 ||
         entry.playId !== exact[0].play.id || !visible.has(entry.playId) || targets.has(entry.playId) ||
         state.availability.get(entry.playId)?.image !== "missing") return;
+    entry.overwrite = null;
     entry.approved = true;
     targets.add(entry.playId);
     approved += 1;
@@ -604,14 +627,19 @@ async function applyPlaybookMediaBatch(mode) {
   }
   const batch = approved.slice(0, _pbMediaBatchSize);
   const reviewedTargets = new Map(batch.map((entry) => [entry, entry.playId]));
-  if (!await showConfirm(`Attach ${batch.length} reviewed ${batch.length === 1 ? "image" : "images"}? Existing diagrams will be skipped.`, { title: "Attach batch" })) return;
+  const replacements = batch.filter(entry => entry.overwrite);
+  const warning = replacements.length
+    ? `This will overwrite ${replacements.length} existing diagram${replacements.length === 1 ? "" : "s"}. Unchecked diagrams stay unchanged.`
+    : "Existing diagrams will be skipped.";
+  if (!await showConfirm(`Attach ${batch.length} reviewed ${batch.length === 1 ? "image" : "images"}? ${warning}`, { title: "Attach batch" })) return;
   if (state.busy || state !== _pbMediaCleanup) return;
   _pbMediaSetFeedback(state, "");
   state.busy = true;
   renderPlaybookMediaCleanup();
   try {
     _pbMediaAssertCurrent(state);
-    if (batch.some((entry) => !state.entries.includes(entry) || !eligible(entry) || entry.playId !== reviewedTargets.get(entry))) {
+    if (batch.some((entry) => !state.entries.includes(entry) || !eligible(entry) || entry.playId !== reviewedTargets.get(entry) ||
+        replacements.includes(entry) !== Boolean(entry.overwrite))) {
       throw new Error("The file selections changed during confirmation. Review and confirm this batch again.");
     }
     let cursor = 0;
@@ -655,6 +683,7 @@ async function applyPlaybookMediaBatch(mode) {
 async function _pbMediaAttachEntry(state, entry) {
   _pbMediaAssertCurrent(state);
   entry.retryable = false;
+  const overwrite = entry.overwrite;
   let compressing = false;
   const original = state.plays.find((play) => play.id === entry.playId);
   const play = plays.find((item) => item.id === entry.playId);
@@ -666,13 +695,22 @@ async function _pbMediaAttachEntry(state, entry) {
       const remote = await playImages.checkRemoteForPlay(play, { fresh: true });
       assertReady();
       _pbMediaAssertCurrent(state);
-      if (playImages.hasDisplayForPlayFast(play) || remote.published) {
-        entry.result = "Skipped: this play already has an image.";
+      if (overwrite) {
+        if (overwrite !== state.availability.get(play.id) ||
+            (overwrite.published ? !remote.published || !remote.version || remote.version !== overwrite.version
+              : remote.status !== "unpublished" || !playImages.hasDisplayForPlayFast(play))) {
+          throw new Error("The existing diagram changed or could not be verified. Refresh availability and approve it again.");
+        }
+      } else if (playImages.hasDisplayForPlayFast(play) || remote.published) {
+        state.availability.set(play.id, { ...state.availability.get(play.id), image: "has",
+          published: !!remote.published, version: remote.version || "" });
+        entry.result = "Skipped: this play already has an image. Review the overwrite warning.";
         entry.resultKind = "skipped";
         entry.approved = false;
         return;
+      } else if (remote.status !== "unpublished") {
+        throw new Error("Could not verify that this play has no cloud image. Retry when online.");
       }
-      if (remote.status !== "unpublished") throw new Error("Could not verify that this play has no cloud image. Retry when online.");
       const evidence = mediaUploadOutbox.captureDiagramContextEvidence();
       if (!evidence?.originEvidence) throw new Error("The workspace season is not verified. Save or refresh the team workspace before attaching images.");
       compressing = true;
@@ -684,14 +722,17 @@ async function _pbMediaAttachEntry(state, entry) {
           _pbMediaFingerprint(play) !== state.fingerprints.get(play.id)) {
         throw new Error("This play changed while preparing its image. Reopen Media Cleanup.");
       }
-      if (playImages.hasDisplayForPlayFast(play)) {
+      if (!overwrite && playImages.hasDisplayForPlayFast(play)) {
+        state.availability.set(play.id, { ...state.availability.get(play.id), image: "has" });
         entry.result = "Skipped: this play already has an image.";
         entry.resultKind = "skipped";
+        entry.overwrite = null;
         entry.approved = false;
         return;
       }
       if (!await playImages.set(playClips.sigForPlay(play), blob)) throw new Error("The diagram could not be saved locally.");
       entry.done = true;
+      entry.overwrite = null;
       entry.approved = false;
       entry.result = "Saved locally; cloud upload not yet confirmed.";
       entry.resultKind = "local";
@@ -699,27 +740,29 @@ async function _pbMediaAttachEntry(state, entry) {
       const result = await playImages.pushRemote(play, blob, {
         originEvidence: evidence.originEvidence,
         workspaceRevisionEvidence: evidence.workspaceRevisionEvidence,
-        createOnly: true,
+        createOnly: !overwrite?.published,
+        expectedVersion: overwrite?.published ? overwrite.version : undefined,
       });
       assertReady();
       _pbMediaAssertCurrent(state);
-      entry.done = true;
-      entry.approved = false;
       entry.result = result.blocked ? `Saved locally; review required: ${result.error}` :
         result.ok ? (result.queued ? "Saved locally; cloud upload queued." : "Attached and uploaded.") :
           `Saved locally; cloud upload failed: ${result.error || "Unknown error"}`;
       entry.resultKind = !result.ok || result.blocked ? "error" : result.queued ? "queued" : "uploaded";
       if (entry.resultKind === "error") _pbMediaSetFeedback(state, `${entry.file.name}: ${entry.result} Open View upload queue for details.`);
       if (!result.ok) console.warn("Media Cleanup diagram upload needs attention:", result);
-      state.availability.set(play.id, { ...state.availability.get(play.id), image: "has" });
+      const latest = playImages.getCachedRemoteManifestForPlay(play);
+      state.availability.set(play.id, { ...state.availability.get(play.id), image: "has",
+        published: !!latest?.published, version: latest?.version || "" });
     });
   } catch (error) {
-    entry.retryable = !compressing && !entry.done && !entry.blocked && !!entry.hash && original === play && !!play &&
+    entry.retryable = !overwrite && !compressing && !entry.done && !entry.blocked && !!entry.hash && original === play && !!play &&
       _pbMediaFingerprint(play) === state.fingerprints.get(play.id) && !String(error.code || "").startsWith("BC_TAB_");
     console.error("Media Cleanup attachment failed:", error);
     entry.result = `${entry.done ? "Saved locally; cloud upload not confirmed" : "Not confirmed"}: ${error.message}`;
     entry.resultKind = "error";
     _pbMediaSetFeedback(state, `${entry.file.name}: ${entry.result}`);
+    entry.overwrite = null;
     entry.approved = false;
     _pbMediaAssertCurrent(state);
     if (String(error.code || "").startsWith("BC_TAB_")) throw error;

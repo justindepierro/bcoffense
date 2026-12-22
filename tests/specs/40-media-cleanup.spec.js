@@ -114,16 +114,90 @@ test("approved batches attach once, skip existing images and block unknown media
   await page.locator("#pbMediaFiles").setInputFiles([
     imageFile("rip-halo.png"), imageFile("liz-halo.png"), imageFile("closed-apple.png"),
   ]);
-  for (const input of await page.locator(".pb-media-match input[type=checkbox]").all()) await input.check();
+  for (const input of await page.locator(".pb-media-match input:not([data-overwrite])").all()) await input.check();
   await page.locator("#pbMediaApply").click();
   await page.locator('[id^="modalConfirmBtn"]').click();
   await expect(page.locator("#pbMediaStatus")).toContainText("Batch finished");
   await expect(page.locator(".pb-media-match").nth(0)).toContainText("cloud upload queued");
-  await expect(page.locator(".pb-media-match").nth(1)).toContainText("already has an image");
+  await expect(page.locator(".pb-media-match").nth(1)).toContainText("I approve overwriting");
   await expect(page.locator(".pb-media-match").nth(2)).toContainText("Could not verify");
   expect(await page.evaluate(() => window.mediaCleanupSaved)).toEqual(["media-rip"]);
   expect(await page.evaluate(() => window.mediaCleanupUploaded)).toEqual(["mc-rip"]);
   await expect(page.locator(".pb-media-match input").first()).toBeDisabled();
+});
+
+test("only individually approved replacements upload, including across filters", async ({ page }) => {
+  await page.evaluate(async () => {
+    playImages.getCachedRemoteManifestForPlay = play => play.id === "mc-open"
+      ? { published: true, version: "reviewed" } : { published: false, status: "unpublished" };
+    playImages.checkRemoteForPlay = async play => playImages.getCachedRemoteManifestForPlay(play);
+    playImages.pushRemote = async (play, blob, options) => {
+      window.mediaCleanupUploaded.push([play.id, options.createOnly, options.expectedVersion || ""]);
+      return { ok: true };
+    };
+    await refreshPlaybookMediaCleanup();
+  });
+  await page.locator("#pbMediaFiles").setInputFiles([
+    imageFile("rip-halo.png"), imageFile("liz-halo.png"), imageFile("open-droid.png"),
+  ]);
+  await page.locator("#pbMediaApproveExact").click();
+  await page.locator("#pbMediaReviewFilter").selectOption("existing");
+  const warnings = page.locator(".pb-media-overwrite");
+  await expect(warnings).toHaveCount(2);
+  await expect(warnings.locator(":checked")).toHaveCount(0);
+  await warnings.last().getByRole("checkbox").check();
+  await page.locator("#pbMediaApply").click();
+  await expect(page.getByText(/This will overwrite 1 existing diagram/)).toBeVisible();
+  await page.locator('[id^="modalConfirmBtn"]').click();
+  await expect(page.locator("#pbMediaStatus")).toContainText("Batch finished");
+  expect(await page.evaluate(() => window.mediaCleanupUploaded.sort())).toEqual([
+    ["mc-open", false, "reviewed"], ["mc-rip", true, ""],
+  ]);
+  await expect(warnings).toHaveCount(1);
+  await expect(page.locator('[id^="modalConfirmBtn"]')).toHaveCount(0);
+  await warnings.getByRole("checkbox").check();
+  await page.locator("#pbMediaApply").click();
+  await page.locator('[id^="modalConfirmBtn"]').click();
+  await expect(page.locator("#pbMediaSummary")).toContainText("3 uploaded");
+  expect(await page.evaluate(() => window.mediaCleanupUploaded.at(-1))).toEqual(["mc-liz", true, ""]);
+});
+
+test("several overwrites require separate checks and a batch confirmation", async ({ page }) => {
+  await page.evaluate(async () => {
+    window.mediaCleanupPresent.add("mc-open");
+    await refreshPlaybookMediaCleanup();
+  });
+  await page.locator("#pbMediaFiles").setInputFiles([imageFile("liz-halo.png"), imageFile("open-droid.png")]);
+  const boxes = page.locator("[data-overwrite]");
+  await boxes.first().check();
+  await expect(boxes.last()).not.toBeChecked();
+  await boxes.last().check();
+  await expect(page.locator("#pbMediaSummary")).toContainText("2 to overwrite");
+  await page.locator("#pbMediaApply").click();
+  await expect(page.getByText(/This will overwrite 2 existing diagrams/)).toBeVisible();
+  expect(await page.evaluate(() => window.mediaCleanupSaved)).toEqual([]);
+  await page.locator('[id^="modalConfirmBtn"]').click();
+  await expect(page.locator("#pbMediaSummary")).toContainText("2 queued");
+  expect(await page.evaluate(() => window.mediaCleanupUploaded.sort())).toEqual(["mc-liz", "mc-open"]);
+});
+
+test("changed diagrams require fresh overwrite approval and cannot be retried automatically", async ({ page }) => {
+  await page.locator("#pbMediaFiles").setInputFiles(imageFile("liz-halo.png"));
+  const box = page.locator("[data-overwrite]");
+  await box.check();
+  await page.locator("#pbMediaCoverageToggle").click();
+  await page.getByRole("button", { name: "Refresh availability" }).click();
+  await expect(box).not.toBeChecked();
+  await box.check();
+  await page.evaluate(() => {
+    playImages.checkRemoteForPlay = async () => ({ published: true, version: "new" });
+  });
+  await page.locator("#pbMediaApply").click();
+  await page.locator('[id^="modalConfirmBtn"]').click();
+  await expect(page.locator("#pbMediaFeedback")).toContainText("changed or could not be verified");
+  await expect(box).not.toBeChecked();
+  await expect(page.locator("#pbMediaRetry")).toBeDisabled();
+  expect(await page.evaluate(() => window.mediaCleanupSaved)).toEqual([]);
 });
 
 test("the entire file list scrolls, retains choices and rejects duplicate targets", async ({ page }) => {

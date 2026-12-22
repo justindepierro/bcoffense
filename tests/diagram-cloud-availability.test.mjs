@@ -622,6 +622,12 @@ assert.equal(imageRuntime.window.playImages.getCachedRemoteManifestForPlay(faile
   await runtime.window.testImageWrites.flush(() => {});
   assert.equal(uploads[2], "", "durable retry preserves the create-only condition");
   assert.equal(retryResults[0].terminal, true, "a conflicting image stops retries for coach review");
+  jobs.length = 0;
+  await runtime.window.testImageWrites.queue("create-only", "create-only", "Offline", {
+    blob, originEvidence: origin, expectedVersion: "coach-reviewed-image",
+  });
+  await runtime.window.testImageWrites.flush(() => {});
+  assert.equal(uploads[3], "coach-reviewed-image", "replacement retries stay pinned to the approved version");
 }
 
 for (const outputType of ["image/webp", "image/png"]) {
