@@ -3707,3 +3707,24 @@ test.describe("Player iPad visual audit", () => {
     await captureLocator("questions", questions);
   });
 });
+
+test("player can fit a zoomed diagram after rotating to portrait", async ({ page }, info) => {
+  test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1" || !info.project.use.hasTouch, "Local touch devices");
+  await login(page, { role: "player", username: "player" });
+  await dismissFirstUse(page);
+  await page.setViewportSize({ width: 852, height: 393 });
+  await page.evaluate((calls) => {
+    playImages.ensureDisplayReadinessForPlay = async () => ({ status: "ready", url: "/icons/icon-192.png" });
+    openPlayPresentation(calls.map((play, sourceIndex) => ({ play, sourceIndex })), 0, "script");
+  }, PLAYER_PLAYS);
+  await page.locator("#playPresentationZoomIn").tap();
+  const fit = page.locator("#playPresentationZoomReset");
+  await expect(fit).toHaveText("150%");
+  await page.setViewportSize({ width: 393, height: 852 });
+  await expect(page.locator("body")).toHaveClass(/is-portrait-screen/);
+  await fit.tap();
+  await expect(fit).toHaveText("100%");
+  await expect(page.locator("#playPresentationDownload")).toBeHidden();
+  await page.locator("#playPresentationNext").tap();
+  await expect(page.locator("#playPresentationCounter")).toHaveText(/^2 \//);
+});

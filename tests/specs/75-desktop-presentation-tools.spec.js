@@ -225,3 +225,82 @@ test("Download Image saves the full diagram at source resolution", async ({ page
   const bytes = fs.readFileSync(await download.path());
   expect(bytes.subarray(0, 24)).toEqual(diagram.subarray(0, 24));
 });
+
+test("Ink stays on its source marker across mode and aspect changes", async ({ page }) => {
+  const { presenter } = await openPresentation(page);
+  await page.evaluate(() => {
+    const image = document.createElement("canvas");
+    image.width = 600;
+    image.height = 400;
+    const ctx = image.getContext("2d");
+    ctx.fillStyle = "white";
+    ctx.fillRect(0, 0, 600, 400);
+    ctx.strokeRect(2, 2, 596, 396);
+    ctx.fillStyle = "red";
+    ctx.fillRect(280, 80, 40, 40);
+    const url = image.toDataURL();
+    playImages.ensureDisplayReadinessForPlay = async () => ({ url, status: "ready" });
+    setPlayPresentationMode("coaches");
+  });
+  await presenter.locator("#playPresentationTeleBtn").click();
+  const ink = presenter.locator(".pp-telestrator-canvas");
+  const marker = presenter.locator(".pp-diagram-canvas");
+  const center = (canvas, isInk) => canvas.evaluate((el, inkLayer) => {
+    const pixels = el.getContext("2d").getImageData(0, 0, el.width, el.height).data;
+    let sum = 0;
+    let count = 0;
+    for (let i = 0; i < pixels.length; i += 4) {
+      if (inkLayer ? pixels[i + 3] > 100 : pixels[i] > 190 && pixels[i + 1] < 60) {
+        sum += Math.floor(i / 4 / el.width) + 0.5;
+        count++;
+      }
+    }
+    return sum / count / el.height;
+  }, isInk);
+  const y = await center(marker, false);
+  await draw(page, ink, [0.47, y], [0.53, y]);
+  const aligned = () => expect.poll(async () => {
+    const delta = Math.abs(await center(marker, false) - await center(ink, true));
+    return delta * (await ink.boundingBox()).height;
+  }).toBeLessThan(3);
+  await aligned();
+  await page.keyboard.press("1");
+  await expect(presenter.locator(".pp-layout-minimum")).toBeVisible();
+  await aligned();
+  // Chromium requires a normal window before changing the viewport.
+  await page.evaluate(async () => {
+    if (document.fullscreenElement) await document.exitFullscreen();
+  });
+  await expect(page.locator("#playPresentationOverlay")).toBeVisible();
+  await page.setViewportSize({ width: 900, height: 1000 });
+  await expect.poll(() => ink.evaluate(el => el.width)).toBeLessThan(900);
+  await aligned();
+});
+
+test("Missing and late diagrams leave no active image tools or stale renderer", async ({ page }) => {
+  const { presenter } = await openPresentation(page);
+  await presenter.locator("#playPresentationTeleBtn").click();
+  await page.evaluate(() => {
+    playImages.ensureDisplayReadinessForPlay = async () => ({ status: "missing" });
+    movePlayPresentation(1);
+  });
+  await expect(presenter.locator(".pp-diagram-empty")).toBeVisible();
+  await expect(presenter.locator("#playPresentationZoomIn")).toBeDisabled();
+  await expect(presenter.locator("#playPresentationTeleBtn")).toBeDisabled();
+  await expect(presenter.locator("#playPresentationTeleBar")).toBeHidden();
+  await expect(presenter.locator("#playPresentationDownload")).toBeHidden();
+  await expect(presenter.locator(".pp-diagram-empty details")).not.toHaveAttribute("open");
+  await presenter.getByText("Diagram diagnostics").click();
+  await expect(presenter.locator(".pp-diagram-empty details")).toContainText("status=missing");
+  await page.evaluate(() => {
+    playImages.ensureDisplayReadinessForPlay = () => new Promise(resolve => { window.finishImage = resolve; });
+    movePlayPresentation(-1);
+    closePlayPresentation();
+    window.finishImage({ status: "ready", url: "/icons/icon-192.png" });
+  });
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  expect(await page.evaluate(() => [
+    !!playPresentationSourceImage, !!playPresentationDiagramResizeObserver,
+    document.getElementById("playPresentationDownload").hidden,
+  ])).toEqual([false, false, true]);
+});

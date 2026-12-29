@@ -87,7 +87,7 @@ function capturePlayPresentationResume() {
       scriptRevision: playPresentationState.source === "script" ? String(activeScriptSavedAt || "") : "",
       single: playPresentationState.source === "playbook" && playPresentationState.items.length === 1,
       order: playPresentationOptions.order,
-      mode: String(playPresentationState.mode || "minimum"),
+      mode: playPresentationCleanView ? "minimum" : String(playPresentationState.mode || "minimum"),
       savedAt: Date.now(),
     };
     sessionStorage.setItem(PLAY_PRESENTATION_RESUME_KEY, JSON.stringify(snapshot));
@@ -167,13 +167,13 @@ function restorePlayPresentationResume() {
   if (tab && typeof canAccessTab === "function" && canAccessTab(tab) && typeof showTab === "function") {
     showTab(tab);
   }
-  if (PLAY_PRESENTATION_MODES.has(snapshot.mode)) playPresentationState.mode = snapshot.mode;
+  const resumeMode = PLAY_PRESENTATION_MODES.has(snapshot.mode) ? snapshot.mode : null;
   if (["listed", "reverse"].includes(snapshot.order)) playPresentationOptions.order = snapshot.order;
   const opened = openPlayPresentation(
     items,
     items.indexOf(match),
     source,
-    { returnContext: tab ? { tab, scrollY: Number(window.scrollY || 0) } : null },
+    { resumeMode, returnContext: tab ? { tab, scrollY: Number(window.scrollY || 0) } : null },
   );
   clearPlayPresentationResume();
   if (typeof appDiagnostics !== "undefined") {
@@ -203,6 +203,10 @@ async function restorePlayPresentationAfterMobileWake() {
 }
 
 let playPresentationSourceImage = null;
+// The full source image rectangle in normalized frame coordinates, including
+// offscreen portions of a smart crop. Ink lives in source coordinates.
+let playPresentationImageRect = null;
+let playPresentationHeaderObserver = null;
 let playPresentationDiagramResizeObserver = null;
 let playPresentationDiagramResizeFrame = 0;
 let playPresentationDiagramSizeKey = "";
@@ -249,6 +253,7 @@ let playPresentationTeleHistory = [];
 let playPresentationTeleHistoryIndex = 0;
 let playPresentationTeleHistoryBaseStrokes = [];
 let playPresentationTeleActive = null;
+let playPresentationRenderPending = false;
 let playPresentationTeleCanvas = null;
 let playPresentationTeleCtx = null;
 
@@ -357,8 +362,8 @@ function startPlayPresentationAutoAdvance() {
 
 // Reset the running timer whenever the user navigates manually so they keep
 // full dwell time on the play they jumped to.
-function restartPlayPresentationAutoAdvanceIfRunning() {
-  if (playPresentationAutoAdvanceTimer) startPlayPresentationAutoAdvance();
+function restartPlayPresentationAutoAdvance() {
+  if (playPresentationOptions.autoAdvanceSeconds > 0) startPlayPresentationAutoAdvance();
 }
 
 // ---- Projector Clean View + HUD auto-hide (M-042) ---------------------------
@@ -424,7 +429,13 @@ function setPlayPresentationCleanView(on) {
 }
 
 function togglePlayPresentationCleanView() {
+  if (!playPresentationCleanView) {
+    setPlayPresentationDetailPanel(false);
+    if (typeof closePresentationDiscussion === "function") closePresentationDiscussion({ returnFocus: false });
+  }
   setPlayPresentationCleanView(!playPresentationCleanView);
+  document.getElementById("playPresentationBody").scrollTop = 0;
+  renderPlayPresentation();
   if (typeof showToast === "function" && !playPresentationCleanView) {
     // Confirm exit (suppressed while clean view is active).
     showToast("Projector Clean View off", { duration: 1500 });
@@ -893,10 +904,14 @@ function updatePlayPresentationZoomControls() {
   const inBtn = document.getElementById("playPresentationZoomIn");
   const reset = document.getElementById("playPresentationZoomReset");
   const z = playPresentationZoom;
-  if (out) out.disabled = z.scale <= PLAY_PRESENTATION_ZOOM_MIN + 0.001;
-  if (inBtn) inBtn.disabled = z.scale >= PLAY_PRESENTATION_ZOOM_MAX - 0.001;
+  const ready = !!playPresentationImageRect;
+  const tele = document.getElementById("playPresentationTeleBtn");
+  if (tele) tele.disabled = !ready;
+  if (out) out.disabled = !ready || z.scale <= PLAY_PRESENTATION_ZOOM_MIN + 0.001;
+  if (inBtn) inBtn.disabled = !ready || z.scale >= PLAY_PRESENTATION_ZOOM_MAX - 0.001;
   if (reset) {
-    reset.disabled = z.scale <= 1.001 && z.x === 0 && z.y === 0;
+    reset.disabled = !ready || (z.scale <= 1.001 && z.x === 0 && z.y === 0);
+    reset.closest(".pp-zoom-controls")?.classList.toggle("pp-can-reset", !reset.disabled);
     reset.textContent = `${Math.round(z.scale * 100)}%`;
   }
 }
@@ -928,6 +943,7 @@ function clampPlayPresentationPan() {
 }
 
 function setPlayPresentationZoomScale(scale) {
+  if (!playPresentationImageRect) return;
   const z = playPresentationZoom;
   z.scale = Math.max(
     PLAY_PRESENTATION_ZOOM_MIN,
@@ -1072,9 +1088,10 @@ function getPlayPresentationTeleNormPoint(canvas, event) {
   const height = Math.max(1, rect.height);
   const pointerX = Math.max(0, Math.min(width, event.clientX - rect.left));
   const pointerY = Math.max(0, Math.min(height, event.clientY - rect.top));
+  const image = playPresentationImageRect;
   return {
-    x: 0.5 + ((pointerX - x) / width - 0.5) / scale,
-    y: 0.5 + ((pointerY - y) / height - 0.5) / scale,
+    x: (0.5 + ((pointerX - x) / width - 0.5) / scale - image.x) / image.width,
+    y: (0.5 + ((pointerY - y) / height - 0.5) / scale - image.y) / image.height,
   };
 }
 
@@ -1088,7 +1105,11 @@ function drawPlayPresentationTeleStroke(ctx, stroke, w, h) {
   ctx.fillStyle = stroke.color;
   ctx.lineWidth =
     stroke.tool === "eraser" ? stroke.width * dpr * 4 : stroke.width * dpr;
-  const toPx = (p) => ({ x: p.x * w, y: p.y * h });
+  const image = playPresentationImageRect;
+  const toPx = (p) => ({
+    x: (image.x + p.x * image.width) * w,
+    y: (image.y + p.y * image.height) * h,
+  });
 
   if (stroke.tool === "arrow" && pts.length >= 2) {
     const a = toPx(pts[0]);
@@ -1141,7 +1162,7 @@ function drawPlayPresentationTeleStroke(ctx, stroke, w, h) {
 function redrawPlayPresentationTele() {
   const ctx = playPresentationTeleCtx;
   const canvas = playPresentationTeleCanvas;
-  if (!ctx || !canvas) return;
+  if (!ctx || !canvas || !playPresentationImageRect) return;
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.clearRect(0, 0, canvas.width, canvas.height);
   const { scale, x, y } = playPresentationZoom;
@@ -1197,6 +1218,7 @@ function commitPlayPresentationTeleAction(action) {
 }
 
 function resetPlayPresentationTeleBoard() {
+  playPresentationRenderPending = false;
   playPresentationTeleStrokes = [];
   playPresentationTeleHistory = [];
   playPresentationTeleHistoryIndex = 0;
@@ -1222,7 +1244,7 @@ function resizePlayPresentationTeleCanvas() {
 
 function attachPlayPresentationTelePointer(canvas) {
   canvas.addEventListener("pointerdown", (event) => {
-    if (!playPresentationTeleEnabled || !event.isPrimary) return;
+    if (!playPresentationImageRect || !playPresentationTeleEnabled || !event.isPrimary) return;
     if (event.button && event.button !== 0) return;
     canvas.setPointerCapture?.(event.pointerId);
     playPresentationTeleActive = {
@@ -1277,10 +1299,7 @@ function attachPlayPresentationTelePointer(canvas) {
       // work can no longer be replayed.
       commitPlayPresentationTeleAction({ type: "stroke", stroke });
     }
-    if (!stroke.points.length) {
-      updatePlayPresentationTeleControls();
-      redrawPlayPresentationTele();
-    }
+    if (playPresentationRenderPending) renderPlayPresentation();
   };
   canvas.addEventListener("pointerup", finishStroke);
   canvas.addEventListener("pointercancel", finishStroke);
@@ -1295,7 +1314,7 @@ function ensurePlayPresentationTeleCanvas() {
     return;
   }
   let canvas = frame.querySelector(".pp-telestrator-canvas");
-  if (!playPresentationTeleEnabled) {
+  if (!playPresentationTeleEnabled || !playPresentationImageRect) {
     if (canvas) canvas.remove();
     playPresentationTeleCanvas = null;
     playPresentationTeleCtx = null;
@@ -1812,10 +1831,11 @@ function openScriptPresentation(scriptIndex, options = {}) {
     ? items.findIndex((item) => item.sourceIndex === targetIndex)
     : -1;
   const selectedIndex = items.findIndex((item) => bulkSelectedRows.has(script[item.sourceIndex]));
+  const defaultIndex = playPresentationOptions.order === "reverse" ? items.length - 1 : 0;
   const returnFocus = options.returnContext?.focus || getScriptPresentationRowReturnFocus(items[requestedIndex], options.trigger);
   return openPlayPresentation(
     items,
-    requestedIndex >= 0 ? requestedIndex : Math.max(0, selectedIndex),
+    requestedIndex >= 0 ? requestedIndex : selectedIndex >= 0 ? selectedIndex : defaultIndex,
     "script",
     returnFocus ? { ...options, returnContext: { ...options.returnContext, focus: returnFocus } } : options,
   );
@@ -2080,7 +2100,9 @@ function openPlayPresentation(items, startIndex, source, options = {}) {
     playPresentationState.mode,
   );
   if (isTeamStream) clearPlayPresentationResume();
-  if (isTeamStream || (isPlayerPresentationRole() && playPresentationState.source === "script")) {
+  if (!isTeamStream && getAllowedPlayPresentationModes().includes(options.resumeMode)) {
+    playPresentationState.mode = options.resumeMode;
+  } else if (isTeamStream || (isPlayerPresentationRole() && playPresentationState.source === "script")) {
     playPresentationState.mode = "player";
   } else if (
     playPresentationState.source === "script" &&
@@ -2093,6 +2115,11 @@ function openPlayPresentation(items, startIndex, source, options = {}) {
   playPresentationRotateHintDismissed = false;
 
   setPlayPresentationOverlayOpen(overlay, true);
+  // Late media can wrap the toolbar after the initial viewport measurement.
+  if (!playPresentationHeaderObserver && typeof ResizeObserver === "function") {
+    playPresentationHeaderObserver = new ResizeObserver(syncPlayPresentationHeaderOffset);
+    playPresentationHeaderObserver.observe(overlay.querySelector(".pp-header"));
+  }
   document.body.classList.add("play-presentation-open");
   setPlayPresentationCleanView(false);
   playPresentationProjectorPromptDismissed = false;
@@ -2184,6 +2211,8 @@ function closePlayPresentation(opts = {}) {
   setPlayPresentationDetailPanel(false);
   if (typeof closePresentationDiscussion === "function") closePresentationDiscussion({ returnFocus: false });
   playPresentationState.imageToken += 1;
+  playPresentationHeaderObserver?.disconnect();
+  playPresentationHeaderObserver = null;
   cleanupPlayPresentationDiagramRenderer();
   cleanupPlayPresentationMobileLandscape();
   if (typeof closeLayer === "function") {
@@ -2236,6 +2265,7 @@ function closePlayPresentationOverlay() {
 }
 
 function setPlayPresentationMode(mode) {
+  if (playPresentationCleanView) return;
   if (!PLAY_PRESENTATION_MODES.has(mode)) return;
   if (!getAllowedPlayPresentationModes().includes(mode)) return;
   playPresentationState.mode = mode;
@@ -2326,13 +2356,13 @@ function movePlayPresentation(direction) {
     // fall through to another launcher, script, or page-level navigation.
     // Restart the same immutable presentation list from its first play.
     showPlayPresentationSlide(0);
-    restartPlayPresentationAutoAdvanceIfRunning();
+    restartPlayPresentationAutoAdvance();
     tracePlayPresentationAction("script restarted", { action: "movePlayPresentation" });
     return true;
   }
   if (nextIndex < 0 || nextIndex >= itemCount) return false;
   showPlayPresentationSlide(nextIndex);
-  restartPlayPresentationAutoAdvanceIfRunning();
+  restartPlayPresentationAutoAdvance();
   return true;
 }
 
@@ -2368,7 +2398,9 @@ function getPlayPresentationScoreRailMarkup(play) {
   return renderPlayReadinessPresentationScoreRail(play);
 }
 
-function setPlayPresentationDiagramMessage(frame, message, retry) {
+function setPlayPresentationDiagramMessage(frame, message, retry, diagnostic = "") {
+  resetPlayPresentationZoom();
+  if (playPresentationTeleEnabled) setPlayPresentationTelestrator(false);
   if (!frame) return;
   const emptyState = document.createElement("div");
   emptyState.className = "pp-diagram-empty";
@@ -2376,6 +2408,13 @@ function setPlayPresentationDiagramMessage(frame, message, retry) {
   text.setAttribute("role", "status");
   text.textContent = message;
   emptyState.appendChild(text);
+  if (diagnostic && !playPresentationCleanView) {
+    const details = document.createElement("details");
+    const summary = document.createElement("summary");
+    summary.textContent = "Diagram diagnostics";
+    details.append(summary, document.createTextNode(diagnostic));
+    emptyState.appendChild(details);
+  }
   if (retry) {
     const button = document.createElement("button");
     button.type = "button";
@@ -2456,6 +2495,11 @@ function getPlayPresentationDiagramStatusCopy(status) {
 
 function cleanupPlayPresentationDiagramRenderer() {
   playPresentationSourceImage = null;
+  playPresentationImageRect = null;
+  playPresentationTeleCanvas = null;
+  playPresentationTeleCtx = null;
+  playPresentationTeleActive = null;
+  updatePlayPresentationZoomControls();
   const download = document.getElementById("playPresentationDownload");
   if (download) download.hidden = true;
   if (playPresentationDiagramResizeObserver) {
@@ -2711,6 +2755,14 @@ function drawPlayPresentationDiagram(canvas, frame, image, contentBounds) {
     drawHeight,
   );
   context.filter = "none";
+  const unitX = drawWidth / (crop.width * canvas.width);
+  const unitY = drawHeight / (crop.height * canvas.height);
+  playPresentationImageRect = {
+    x: drawX / canvas.width - crop.x * unitX,
+    y: drawY / canvas.height - crop.y * unitY,
+    width: image.naturalWidth * unitX,
+    height: image.naturalHeight * unitY,
+  };
   canvas.dataset.smartFit = crop.smartFit
     ? "fill"
     : crop.whitespaceTrimmed
@@ -2721,10 +2773,11 @@ function drawPlayPresentationDiagram(canvas, frame, image, contentBounds) {
   canvas.dataset.pixelRatio = size.pixelRatio.toFixed(2);
 }
 
-function isCurrentPlayPresentationDiagram(play) {
+function isCurrentPlayPresentationDiagram(play, token) {
   const currentItem =
     playPresentationState.items[playPresentationState.index];
-  return Boolean(currentItem?.play && currentItem.play === play);
+  return currentItem?.play === play && token === playPresentationState.imageToken &&
+    document.getElementById("playPresentationOverlay")?.classList.contains("is-open");
 }
 
 function installPlayPresentationDiagramRenderer(frame, image, token) {
@@ -2737,9 +2790,6 @@ function installPlayPresentationDiagramRenderer(frame, image, token) {
   frame.replaceChildren(canvas);
   updatePlayPresentationDiagramStatus("ready", "Diagram ready");
   attachPlayPresentationPan(frame);
-  applyPlayPresentationZoomTransform();
-  ensurePlayPresentationTeleCanvas();
-
   const getFrameSizeKey = () => {
     const rect = frame.getBoundingClientRect();
     return `${Math.round(rect.width)}x${Math.round(rect.height)}`;
@@ -2758,6 +2808,8 @@ function installPlayPresentationDiagramRenderer(frame, image, token) {
     drawPlayPresentationDiagram(canvas, frame, image, contentBounds);
   };
   draw(true);
+  applyPlayPresentationZoomTransform();
+  ensurePlayPresentationTeleCanvas();
 
   if (typeof ResizeObserver === "function") {
     playPresentationDiagramResizeObserver = new ResizeObserver(() => {
@@ -2768,6 +2820,8 @@ function installPlayPresentationDiagramRenderer(frame, image, token) {
       playPresentationDiagramResizeFrame = requestAnimationFrame(() => {
         playPresentationDiagramResizeFrame = 0;
         draw();
+        clampPlayPresentationPan();
+        applyPlayPresentationZoomTransform();
         resizePlayPresentationTeleCanvas();
       });
     });
@@ -2783,7 +2837,7 @@ async function loadPlayPresentationDiagram(item, token, options = {}) {
   cleanupPlayPresentationDiagramRenderer();
   updatePlayPresentationDiagramStatus("checking", "Diagram checking");
   const retry = () => {
-    if (isCurrentPlayPresentationDiagram(play)) {
+    if (isCurrentPlayPresentationDiagram(play, token)) {
       loadPlayPresentationDiagram(item, playPresentationState.imageToken, { fresh: true });
     }
   };
@@ -2804,30 +2858,31 @@ async function loadPlayPresentationDiagram(item, token, options = {}) {
             ? await window.ensurePlayImageUrl(play)
             : null,
         };
-    // A player-panel update can rebuild the presentation markup while this
-    // request is in flight. Keep the result when it still belongs to the
-    // displayed play; the old token alone is not enough to decide that this
-    // request is stale.
-    if (!isCurrentPlayPresentationDiagram(play)) return;
+    // Each render starts its own load. Discard completions from a previous
+    // slide, a closed session or a replaced frame, even for the same play.
+    if (!isCurrentPlayPresentationDiagram(play, token)) return;
     const currentFrame = document.getElementById("playPresentationDiagram");
     if (!currentFrame) return;
     if (!readiness?.url) {
       const copy = getPlayPresentationDiagramStatusCopy(readiness?.status || "missing");
       const diagnosticUser = typeof getCurrentAuthUser === "function" ? getCurrentAuthUser() : null;
-      const diagnosticLine = diagnosticUser && diagnosticUser.role !== "player"
+      const diagnosticLine = diagnosticUser && diagnosticUser.role !== "player" && !diagnosticUser.managedCoach
         ? `\nDiagnostic: status=${readiness?.status || "none"}, key=${typeof getPlayMediaId === "function" ? getPlayMediaId(play) || "(none)" : "?"}${readiness?.message ? `, ${readiness.message}` : ""}`
         : "";
       const canRetry = readiness?.status === "load-error" || readiness?.status === "offline";
-      setPlayPresentationDiagramMessage(currentFrame, copy.message + diagnosticLine, canRetry ? retry : null);
+      setPlayPresentationDiagramMessage(currentFrame, copy.message, canRetry ? retry : null, diagnosticLine);
       updatePlayPresentationDiagramStatus(copy.pill, copy.label);
       return;
     }
     const image = await loadPlayPresentationImage(readiness.url, label);
-    if (!isCurrentPlayPresentationDiagram(play) || !currentFrame.isConnected) return;
+    if (!isCurrentPlayPresentationDiagram(play, token) || !currentFrame.isConnected) return;
     try {
       installPlayPresentationDiagramRenderer(currentFrame, image, playPresentationState.imageToken);
     } catch (renderError) {
       console.warn("smart diagram rendering failed:", renderError);
+      cleanupPlayPresentationDiagramRenderer();
+      resetPlayPresentationZoom();
+      if (playPresentationTeleEnabled) setPlayPresentationTelestrator(false);
       image.className = "pp-diagram-image";
       currentFrame.replaceChildren(image);
       updatePlayPresentationDiagramStatus("ready", "Diagram ready");
@@ -2838,7 +2893,7 @@ async function loadPlayPresentationDiagram(item, token, options = {}) {
     }
   } catch (err) {
     console.warn("play presentation image load failed:", err);
-    if (!isCurrentPlayPresentationDiagram(play)) return;
+    if (!isCurrentPlayPresentationDiagram(play, token)) return;
     const currentFrame = document.getElementById("playPresentationDiagram");
     const copy = getPlayPresentationDiagramStatusCopy("load-error");
     setPlayPresentationDiagramMessage(
@@ -3334,6 +3389,13 @@ function getPlayPresentationCoachMarkup(item) {
 }
 
 function renderPlayPresentation() {
+  // A readiness refresh must not detach the pointer capture mid-stroke.
+  // Slide changes and close reset the board before replacing the frame.
+  if (playPresentationTeleActive) {
+    playPresentationRenderPending = true;
+    return;
+  }
+  playPresentationRenderPending = false;
   const item = playPresentationState.items[playPresentationState.index];
   const body = document.getElementById("playPresentationBody");
   if (!item || !body) return;
@@ -3348,7 +3410,9 @@ function renderPlayPresentation() {
     playPresentationState.mode,
   );
   const overlay = document.getElementById("playPresentationOverlay");
-  if (overlay) overlay.dataset.ppMode = playPresentationState.mode;
+  // Projection is temporary. Keep the underlying mode and position intact.
+  const displayMode = playPresentationCleanView ? "minimum" : playPresentationState.mode;
+  if (overlay) overlay.dataset.ppMode = displayMode;
   syncPlayPresentationRoleUi();
   syncPlayPresentationHeaderOffset();
 
@@ -3393,14 +3457,19 @@ function renderPlayPresentation() {
   syncPlayPresentationPlayerPosition(item);
 
   let markup = "";
-  if (playPresentationState.mode === "player") {
+  if (playPresentationCleanView) {
+    markup = `<div class="pp-layout pp-projection">
+      <div class="pp-call pp-minimum-call">${getPlayPresentationCallMarkup(item)}</div>
+      ${getPlayPresentationDiagramMarkup(item.play)}
+    </div>`;
+  } else if (displayMode === "player") {
     markup = getPlayPresentationPlayerMarkup(item);
   } else if (playPresentationState.mode === "coaches") {
     markup = getPlayPresentationCoachMarkup(item);
   } else {
     markup = getPlayPresentationMinimumMarkup(item);
   }
-  markup += getPlayPresentationScoreRailMarkup(item.play);
+  if (!playPresentationCleanView) markup += getPlayPresentationScoreRailMarkup(item.play);
 
   setInnerHTML(body, markup);
   if (playPresentationState.source === "script") {
@@ -3414,7 +3483,7 @@ function renderPlayPresentation() {
     headline?.querySelector(".script-call-prefix")?.style.setProperty("color", prefixColor);
     headline?.querySelector(".script-call-suffix")?.style.setProperty("color", suffixColor);
   }
-  if (playPresentationState.mode === "player") {
+  if (displayMode === "player") {
     hydratePlayPresentationPlayerControls();
     if (focusedPosition) {
       body.querySelector(`#playPresentationPositionPicker [data-arg="${focusedPosition}"]`)?.focus({ preventScroll: true });
@@ -3951,7 +4020,7 @@ function setPlayPresentationStartPlay(value) {
   if (!Number.isInteger(index)) return;
   if (index < 0 || index >= playPresentationState.items.length) return;
   showPlayPresentationSlide(index);
-  restartPlayPresentationAutoAdvanceIfRunning();
+  restartPlayPresentationAutoAdvance();
 }
 
 function togglePlayPresentationOption(key) {

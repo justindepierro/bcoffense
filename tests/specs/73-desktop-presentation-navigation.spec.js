@@ -248,3 +248,93 @@ test("Setup preferences survive reopening and auto-advance gives a full interval
   await page.clock.fastForward(10_000);
   await expectSlide(page, "Audit Counter", "1 / 3");
 });
+
+test("Reverse starts Present All at the last source row, preserves explicit rows and restores Minimum", async ({ page }) => {
+  await goToTab(page, "script");
+  const all = page.getByRole("button", { name: "Present All", exact: true });
+  await all.click();
+  await page.locator("#playPresentationSetupBtn").click();
+  await page.getByRole("button", { name: "Reverse", exact: true }).click();
+  await expectSlide(page, "Audit Counter", "3 / 3");
+  await page.getByRole("button", { name: "Close setup" }).click();
+  await page.locator("#playPresentationClose").click();
+  await all.click();
+  await expectSlide(page, "Audit Screen", "1 / 3");
+  await page.locator("#playPresentationClose").click();
+  await page.evaluate(() => openScriptPresentation(2));
+  await expectSlide(page, "Audit Slide", "2 / 3");
+  await page.keyboard.press("1");
+  expect(await page.evaluate(() => {
+    capturePlayPresentationResume();
+    const saved = sessionStorage.getItem(PLAY_PRESENTATION_RESUME_KEY);
+    closePlayPresentation();
+    sessionStorage.setItem(PLAY_PRESENTATION_RESUME_KEY, saved);
+    return restorePlayPresentationResume();
+  })).toBe(true);
+  await expectSlide(page, "Audit Slide", "2 / 3");
+  await expect(presenter(page)).toHaveAttribute("data-pp-mode", "minimum");
+});
+
+test("Restart re-arms auto-advance after the last interval has elapsed", async ({ page }) => {
+  await page.clock.install();
+  await page.evaluate(() => {
+    openScriptPresentation(4);
+    setPlayPresentationAutoAdvance(5);
+  });
+  await page.clock.fastForward(6000);
+  await expectSlide(page, "Audit Screen", "3 / 3");
+  await page.locator("#playPresentationNext").click();
+  await page.clock.fastForward(4700);
+  await expectSlide(page, "Audit Counter", "1 / 3");
+  await page.clock.fastForward(600);
+  await expectSlide(page, "Audit Slide", "2 / 3");
+});
+
+test("Clean View hides the coach slide, drawers and scores until exit", async ({ page }) => {
+  await page.evaluate(() => openScriptPresentation(1));
+  await expect(presenter(page)).toContainText("Bear");
+  await page.locator("#playPresentationDetailBtn").click();
+  await page.locator("#playPresentationDiscBtn").click();
+  await page.locator("#playPresentationCleanBtn").click();
+  await page.keyboard.press("3");
+  await expect(presenter(page).locator(".pp-projection .pp-diagram-canvas")).toBeVisible();
+  await expect(page.locator("#playPresentationBody")).not.toContainText("Bear");
+  await expect(page.locator("#playPresentationDetailPanel")).toBeHidden();
+  await expect(page.locator("#ppDiscDrawer")).toBeHidden();
+  await expect(page.locator(".pp-readiness-score-rail")).toHaveCount(0);
+  await page.locator("#playPresentationCleanBtn").click();
+  await expect(presenter(page)).toHaveAttribute("data-pp-mode", "coaches");
+  await expect(page.locator("#playPresentationBody")).toContainText("Bear");
+});
+
+test("Late media cannot cover mode buttons or truncate the coach headline", async ({ page }) => {
+  await page.evaluate(() => {
+    // Keep this layout sweep in the resizable in-app window.
+    document.getElementById("playPresentationOverlay").requestFullscreen = undefined;
+    script[1].play = "Texas Flood Y Cross Alert Bubble";
+    script[1].formation = "Trips Right Tight";
+    script[1].motion = "Jet";
+    script[1].protection = "Half Slide";
+    openScriptPresentation(1);
+  });
+  for (const media of [false, true]) {
+    await page.evaluate((available) => {
+      playClips.hasForPlay = playVideos.hasForPlay = () => available;
+      getSignalCountForPlay = () => available ? 2 : 0;
+      renderPlayPresentation();
+    }, media);
+    await expect(page.locator("#playPresentationDownload")).toBeVisible();
+    for (const width of [800, 900, 1024, 1152, 1280, 1440]) {
+      await page.setViewportSize({ width, height: 768 });
+      await expect.poll(() => page.evaluate(() => {
+        const buttons = [...document.querySelectorAll(".pp-header button")].filter(b => b.offsetWidth);
+        return buttons.filter(b => {
+          const r = b.getBoundingClientRect();
+          return !b.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+        }).map(b => b.id || b.innerText);
+      })).toEqual([]);
+      expect(await page.locator(".pp-coach-call").evaluate(e => e.scrollWidth <= e.clientWidth &&
+        e.scrollHeight <= e.clientHeight + 1)).toBe(true);
+    }
+  }
+});

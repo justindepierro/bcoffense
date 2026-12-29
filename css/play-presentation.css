@@ -543,8 +543,10 @@ body.play-presentation-mobile.is-portrait-screen .pp-body > .pp-readiness-score-
   box-sizing: border-box;
 }
 
-.pp-diagram-empty:has(.pp-diagram-retry) {
-  align-content: center;
+.pp-diagram-empty:has(.pp-diagram-retry, details) {
+  overflow: auto;
+  overflow-wrap: anywhere;
+  align-content: safe center;
   gap: var(--space-md);
 }
 
@@ -2144,7 +2146,7 @@ body.play-presentation-mobile .pp-disc-drawer .disc-composer-actions .btn {
 .play-presentation-overlay[data-pp-clean="1"] .pp-source,
 .play-presentation-overlay[data-pp-clean="1"] .pp-header-play-title,
 .play-presentation-overlay[data-pp-clean="1"] .pp-footer,
-.play-presentation-overlay[data-pp-clean="1"] .pp-coach-section-notes {
+.play-presentation-overlay[data-pp-clean="1"] :is(#playPresentationDiscBtn, #playPresentationDetailBtn, #playPresentationProjectorPrompt) {
   display: none;
 }
 
@@ -2213,7 +2215,7 @@ body.play-presentation-mobile .pp-disc-drawer .disc-composer-actions .btn {
 
 body.play-presentation-mobile.is-portrait-screen.is-phone-screen
   .play-presentation-overlay[data-pp-mode="player"]
-  .pp-zoom-controls {
+  .pp-zoom-controls:not(.pp-can-reset) {
   display: none;
 }
 
@@ -4013,4 +4015,64 @@ body.play-presentation-mobile.is-portrait-screen:not(.is-phone-screen)
     font-size: var(--font-size-lg);
   }
   .pp-touch-layout .pp-coach-section-head > span { display: none; }
+}
+
+/* Reserve space for every action even when the media index arrives late. */
+#playPresentationOverlay:not(.pp-touch-layout) .pp-header {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+}
+#playPresentationOverlay:not(.pp-touch-layout) .pp-header-context {
+  flex: 1 1 120px;
+}
+#playPresentationOverlay:not(.pp-touch-layout) .pp-header-actions {
+  margin-inline-start: auto;
+  flex-wrap: wrap;
+}
+#playPresentationOverlay:not(.pp-touch-layout) .pp-coach-call {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  overflow-y: auto;
+  max-height: 24dvh;
+  line-height: 1.2;
+  padding-block: 2px;
+  font-size: 1.75rem;
+}
+.pp-projection {
+  grid-template-rows: auto minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-sm);
+  padding: var(--space-sm);
+}
+#playPresentationOverlay .pp-projection .pp-minimum-call {
+  font-size: 2.5rem;
+  max-height: 28dvh;
+  overflow: auto;
+  text-align: center;
+}
+#playPresentationOverlay .pp-projection .pp-diagram-frame {
+  min-height: 0;
+}
+.pp-diagram-empty details {
+  font-size: var(--font-size-sm);
+  font-weight: 500;
+}
+.pp-diagram-empty summary {
+  cursor: pointer;
+  padding: var(--space-sm);
+}
+
+@media (max-width: 1024px), (max-height: 640px) {
+  #playPresentationOverlay:not(.pp-touch-layout) .pp-coach-call {
+    font-size: 1.375rem;
+  }
+  #playPresentationOverlay .pp-projection .pp-minimum-call {
+    font-size: 1.5rem;
+  }
+}
+@media (max-height: 500px), (max-width: 500px) {
+  #playPresentationOverlay .pp-projection .pp-minimum-call {
+    font-size: 1.125rem;
+  }
 }
