@@ -284,7 +284,7 @@ assert.match(indexHtml, /id="playPresentationTeleRedo" data-action="redoPlayPres
 assert.match(indexHtml, /id="playPresentationTeleClear" data-action="clearPlayPresentationTele"[\s\S]*?>Clear</, "presentation markup exposes an explicit Clear Board control");
 assert.match(indexHtml, /id="playPresentationTeleExport" data-action="exportPlayPresentationTeleJpg"[\s\S]*?>⬇ JPG</, "presentation markup exposes a local JPG export control");
 assert.match(playPresentation, /function exportPlayPresentationTeleJpg\(\)[\s\S]*?context\.drawImage\(diagram[\s\S]*?context\.drawImage\(markup[\s\S]*?output\.toBlob\(/, "telestrator JPG export composites the rendered diagram and markup locally");
-assert.match(playPresentation, /const filename = getPlayPresentationTeleExportFilename\(\);[\s\S]*?output\.toBlob\([\s\S]*?link\.download = filename/, "telestrator JPG export retains the play name when encoding completes after navigation");
+assert.match(playPresentation, /const filename = .*getPlayPresentationImageBasename\(\).*telestration\.jpg.*;[\s\S]*?output\.toBlob\([\s\S]*?downloadPlayPresentationBlob\(blob, filename\)/, "telestrator JPG export retains the play name when encoding completes after navigation");
 assert.match(indexHtml, /id="playPresentationTeleStatus" aria-live="polite"/, "telestrator announces destructive and recovery actions to assistive technology");
 
 const gamePlanIndexCards = await source("js/gameplan-index-cards.js");

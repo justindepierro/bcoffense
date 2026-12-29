@@ -215,3 +215,13 @@ test("Projector Clean View wakes for pointer and keyboard without losing the dia
   await presenter.getByRole("button", { name: "Close presentation" }).click();
   await expect(trigger).toBeFocused();
 });
+
+test("Download Image saves the full diagram at source resolution", async ({ page }) => {
+  const { presenter } = await openPresentation(page);
+  const pending = page.waitForEvent("download");
+  await presenter.getByRole("button", { name: "Download Image" }).click();
+  const download = await pending;
+  expect(download.suggestedFilename()).toBe("Trips-QA-Draw-Counter.png");
+  const bytes = fs.readFileSync(await download.path());
+  expect(bytes.subarray(0, 24)).toEqual(diagram.subarray(0, 24));
+});

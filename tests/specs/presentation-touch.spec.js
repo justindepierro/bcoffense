@@ -131,3 +131,26 @@ test("horizontal ink and a second finger cannot advance a slide", async ({ page,
   await page.clock.fastForward(1200);
   await expect(page.locator("#playPresentationCounter")).toHaveText("2 / 2");
 });
+
+test("More shares the current diagram as an image file and respects cancellation", async ({ page }) => {
+  await page.evaluate(() => {
+    playImages.ensureDisplayReadinessForPlay = async () => ({ url: "/icons/icon-192.png" });
+    Object.defineProperties(navigator, {
+      canShare: { value: ({ files }) => files[0] instanceof File },
+      share: { value: async ({ files }) => {
+        const [file] = files;
+        window.sharedDiagram = [file.name, file.type, file.size > 0];
+        throw new DOMException("Cancelled", "AbortError");
+      } },
+    });
+    renderPlayPresentation();
+  });
+  const downloads = [];
+  page.on("download", (download) => downloads.push(download));
+  await page.locator("#playPresentationMore").tap();
+  await page.getByRole("button", { name: "Download Image" }).tap();
+  await expect.poll(() => page.evaluate(() => window.sharedDiagram)).toEqual(["Trips-Sweep.png", "image/png", true]);
+  await page.locator("#playPresentationMore").tap();
+  await expect(page.locator("#playPresentationDownload")).toBeVisible();
+  expect(downloads).toHaveLength(0);
+});

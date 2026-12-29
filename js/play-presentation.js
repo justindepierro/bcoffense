@@ -202,6 +202,7 @@ async function restorePlayPresentationAfterMobileWake() {
   return playPresentationResumeRestorePromise;
 }
 
+let playPresentationSourceImage = null;
 let playPresentationDiagramResizeObserver = null;
 let playPresentationDiagramResizeFrame = 0;
 let playPresentationDiagramSizeKey = "";
@@ -1391,14 +1392,57 @@ function clearPlayPresentationTele() {
   announcePlayPresentationTele("Board cleared. Undo is available.");
 }
 
-function getPlayPresentationTeleExportFilename() {
+function getPlayPresentationImageBasename() {
   const item = playPresentationState.items[playPresentationState.index];
   const label = getPlayPresentationSlideLabel(item);
   const safeLabel = String(label || "play")
     .replace(/[^a-z0-9]+/gi, "-")
     .replace(/^-+|-+$/g, "")
     .slice(0, 96) || "play";
-  return `${safeLabel}-telestration.jpg`;
+  return safeLabel;
+}
+
+function downloadPlayPresentationBlob(blob, filename) {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 30000);
+}
+
+async function downloadPlayPresentationImage() {
+  const image = playPresentationSourceImage;
+  if (!image || isPlayerPresentationRole()) return;
+  const filename = `${getPlayPresentationImageBasename()}.png`;
+  try {
+    // Export the full decoded diagram independently of pan, zoom and ink.
+    const canvas = document.createElement("canvas");
+    canvas.width = image.naturalWidth;
+    canvas.height = image.naturalHeight;
+    canvas.getContext("2d").drawImage(image, 0, 0);
+    const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
+    if (!blob) throw new Error("PNG encoding failed");
+    if (image !== playPresentationSourceImage || isPlayerPresentationRole()) return;
+    if ((navigator.maxTouchPoints || matchMedia("(pointer: coarse)").matches) && navigator.share && navigator.canShare) {
+      try {
+        const files = [new File([blob], filename, { type: blob.type })];
+        if (navigator.canShare({ files })) {
+          await navigator.share({ files });
+          return;
+        }
+      } catch (error) {
+        if (error.name === "AbortError") return;
+        showToast("Sharing unavailable. Downloading the image instead.", { type: "info" });
+      }
+    }
+    downloadPlayPresentationBlob(blob, filename);
+  } catch (error) {
+    console.warn("Diagram download failed:", error);
+    showToast("Could not save the diagram. Please try again.", { type: "error" });
+  }
 }
 
 function exportPlayPresentationTeleJpg() {
@@ -1421,7 +1465,7 @@ function exportPlayPresentationTeleJpg() {
     const markupRect = markup.getBoundingClientRect();
     const sx = output.width / markupRect.width;
     const sy = output.height / markupRect.height;
-    const filename = getPlayPresentationTeleExportFilename();
+    const filename = `${getPlayPresentationImageBasename()}-telestration.jpg`;
     context.fillStyle = "#ffffff";
     context.fillRect(0, 0, output.width, output.height);
     context.drawImage(diagram,
@@ -1436,14 +1480,7 @@ function exportPlayPresentationTeleJpg() {
         showToast("Could not create the JPG. Please try again.", { type: "error" });
         return;
       }
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement("a");
-      link.href = url;
-      link.download = filename;
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-      window.setTimeout(() => URL.revokeObjectURL(url), 0);
+      downloadPlayPresentationBlob(blob, filename);
       announcePlayPresentationTele("Marked-up diagram downloaded as JPG.");
       showToast("✅ Marked-up diagram downloaded as JPG", { type: "success" });
     }, "image/jpeg", 0.92);
@@ -2418,6 +2455,9 @@ function getPlayPresentationDiagramStatusCopy(status) {
 }
 
 function cleanupPlayPresentationDiagramRenderer() {
+  playPresentationSourceImage = null;
+  const download = document.getElementById("playPresentationDownload");
+  if (download) download.hidden = true;
   if (playPresentationDiagramResizeObserver) {
     playPresentationDiagramResizeObserver.disconnect();
     playPresentationDiagramResizeObserver = null;
@@ -2783,7 +2823,7 @@ async function loadPlayPresentationDiagram(item, token, options = {}) {
       return;
     }
     const image = await loadPlayPresentationImage(readiness.url, label);
-    if (!isCurrentPlayPresentationDiagram(play)) return;
+    if (!isCurrentPlayPresentationDiagram(play) || !currentFrame.isConnected) return;
     try {
       installPlayPresentationDiagramRenderer(currentFrame, image, playPresentationState.imageToken);
     } catch (renderError) {
@@ -2791,6 +2831,10 @@ async function loadPlayPresentationDiagram(item, token, options = {}) {
       image.className = "pp-diagram-image";
       currentFrame.replaceChildren(image);
       updatePlayPresentationDiagramStatus("ready", "Diagram ready");
+    }
+    if (!isPlayerPresentationRole()) {
+      playPresentationSourceImage = image;
+      document.getElementById("playPresentationDownload").hidden = false;
     }
   } catch (err) {
     console.warn("play presentation image load failed:", err);
