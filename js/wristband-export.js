@@ -180,7 +180,7 @@ function _buildClassicWristbandPrintCard(card, cardIdx, opts, printDisplayCache,
   return html + "</div></div>";
 }
 
-function _executeClassicWristbandPrint(cardIndexes, layoutMode = "sheet", profileId = null) {
+function _executeClassicWristbandPrint(cardIndexes, layoutMode = "sheet", profileId = null, preview = false) {
   try {
     const profile = _getWbPrintProfile(profileId);
     const cellsPerCard = getActiveWristbandCellCount();
@@ -192,11 +192,13 @@ function _executeClassicWristbandPrint(cardIndexes, layoutMode = "sheet", profil
       return;
     }
 
-    showToast(`Print at 100% or Actual Size for a ${profile.sizeLabel} wristband.`, {
+    if (!preview) showToast(`Print at 100% or Actual Size for a ${profile.sizeLabel} wristband.`, {
       duration: 4000,
       type: "info",
     });
-    const container = document.getElementById("wristbandPrintCards");
+    const root = document.getElementById("wristbandPrint");
+    const snapshot = root.cloneNode(true);
+    const container = snapshot.querySelector("#wristbandPrintCards");
     const opts = getWristbandDisplayOptions();
     const printDisplayCache = new Map();
     const cardHtml = _fitWbClassicPrintJob(selectedCards.map(({ card, cardIdx }) =>
@@ -224,34 +226,16 @@ function _executeClassicWristbandPrint(cardIndexes, layoutMode = "sheet", profil
       container.className = "wristband-print-sheets multi-card-layout";
     }
 
-    document.getElementById("wristbandPrint").classList.remove("hidden");
-    document.body.dataset.printMode = "wristband";
-    const restorePrintDimensions = _applyWristbandPrintDimensions(profile.id);
-    setupPrintPageStyle(profile.page
-      ? `
-      @media print {
-        @page { size: ${profile.page.width} ${profile.page.height}; margin: 0; }
-        html, body { width: ${profile.page.width} !important; }
-      }
-    `
-      : `
-      @media print {
-        @page { size: letter portrait; margin: 0; }
-        html, body { width: 8.5in !important; }
-      }
-    `);
-
-    setTimeout(() => {
-      const restoreTitle = setPrintTitle("Wristband");
-      try {
-        window.print();
-      } finally {
-        restoreTitle();
-        restorePrintDimensions();
-        document.getElementById("wristbandPrint").classList.add("hidden");
-        delete document.body.dataset.printMode;
-      }
-    }, 100);
+    const size = profile.page ? `${profile.page.width} ${profile.page.height}` : "letter portrait";
+    printLiveArtifact(root, snapshot, {
+      mode: "wristband", profile, preview, sheets: ".wristband-print-sheet",
+      beforePrint: closeWristbandPrintPreview,
+      title: buildPrintStudioFilename("Wristband"),
+      pageStyle: `@media print {
+        @page { size: ${size}; margin: 0; }
+        html, body { width: ${profile.page?.width || "8.5in"} !important; }
+      }`,
+    });
   } catch (err) {
     console.error("printWristband error:", err);
     showToast("❌ Error printing wristband.", {
@@ -974,36 +958,38 @@ function renderWristbandPrintPreview() {
   if (executeButton) {
     executeButton.disabled =
       cardIndexes.length === 0 || (isPlayer && positionKeys.length === 0);
+    document.getElementById("wbPreviewSheetsBtn").disabled = executeButton.disabled;
   }
 }
 
-function executeWristbandPrintPreview() {
+function previewWristbandSheets() { executeWristbandPrintPreview(true); }
+
+function executeWristbandPrintPreview(preview = false) {
   const cardIndexes = _getSelectedWbPrintCards();
   const positionKeys = _getSelectedWbPrintPositions();
   const blankRules = _getWbPrintBlankRules();
   const printProfile = _getSelectedWbPrintProfile();
   if (cardIndexes.length === 0) return;
-  closeWristbandPrintPreview();
 
   if (wbPrintPreviewMode === "classic-one") {
-    _executeClassicWristbandPrint(cardIndexes, "one-per-page", printProfile.id);
+    _executeClassicWristbandPrint(cardIndexes, "one-per-page", printProfile.id, preview);
   } else if (wbPrintPreviewMode === "classic-three") {
-    _executeClassicWristbandPrint(cardIndexes, "three-copies", printProfile.id);
+    _executeClassicWristbandPrint(cardIndexes, "three-copies", printProfile.id, preview);
   } else if (wbPrintPreviewMode === "classic-sheet") {
-    _executeClassicWristbandPrint(cardIndexes, "sheet", printProfile.id);
+    _executeClassicWristbandPrint(cardIndexes, "sheet", printProfile.id, preview);
   } else if (wbPrintPreviewMode === "player-one") {
     _executePrintOnePlayerCard(cardIndexes, positionKeys[0], {
-      blankRules,
+      blankRules, preview,
       printSize: printProfile.id,
     });
   } else if (wbPrintPreviewMode === "player-three") {
     _executePrintThreePlayerCardCopies(cardIndexes, positionKeys[0], {
-      blankRules,
+      blankRules, preview,
       printSize: printProfile.id,
     });
   } else {
     _executePrintAllPlayerCards(cardIndexes, positionKeys, {
-      blankRules,
+      blankRules, preview,
       printSize: printProfile.id,
     });
   }
@@ -1057,7 +1043,7 @@ function _executePrintOnePlayerCard(cardIndexes, positionKey, printOpts = {}) {
     allHtml,
     `Player Wristband \u2014 ${posLabel}`,
     "portrait",
-    printProfile.id,
+    printProfile.id, printOpts.preview,
   );
 }
 
@@ -1099,7 +1085,7 @@ function _executePrintThreePlayerCardCopies(cardIndexes, positionKey, printOpts 
     allHtml,
     `Player Wristband \u2014 ${posLabel} \u2014 ${copyCount} Copies`,
     "portrait",
-    printProfile.id,
+    printProfile.id, printOpts.preview,
   );
 }
 
@@ -1153,7 +1139,7 @@ function _executePrintAllPlayerCards(cardIndexes, positionKeys, printOpts = {}) 
     allHtml,
     "Player Wristbands \u2014 All Positions",
     "portrait",
-    printProfile.id,
+    printProfile.id, printOpts.preview,
   );
 }
 
@@ -1164,36 +1150,17 @@ function _triggerPlayerPrint(
   title,
   orientation,
   printSizeId = null,
+  preview = false,
 ) {
-  printContent.innerHTML = html;
-  document.body.dataset.printMode = "playerCards";
-  printContainer.classList.remove("hidden");
-  const restorePrintDimensions = _applyWristbandPrintDimensions(printSizeId);
-
-  // Directly hide all other body children so they don't show through Chrome's print dialog
-  const _ghostEls = Array.from(document.body.children).filter(el => el !== printContainer);
-  _ghostEls.forEach(el => { el.style.visibility = "hidden"; });
-
-  setupPrintPageStyle(`
-    @media print {
-      @page { size: letter ${orientation}; margin: 0; }
-    }
-  `);
-
-  setTimeout(() => {
-    try {
-      const restoreTitle = typeof setPrintTitle === "function" ? setPrintTitle(title) : () => { };
-      window.print();
-      if (typeof restoreTitle === "function") restoreTitle();
-    } finally {
-      _ghostEls.forEach(el => { el.style.visibility = ""; });
-      restorePrintDimensions();
-      printContainer.classList.add("hidden");
-      delete document.body.dataset.printMode;
-    }
-  }, 100);
+  const snapshot = printContainer.cloneNode(true);
+  snapshot.querySelector("#" + printContent.id).innerHTML = html;
+  printLiveArtifact(printContainer, snapshot, {
+    mode: "playerCards", profile: _getWbPrintProfile(printSizeId), preview,
+    sheets: ".pc-print-page", beforePrint: printSizeId ? closeWristbandPrintPreview : null,
+    title: buildPrintStudioFilename(title),
+    pageStyle: `@media print { @page { size: letter ${orientation}; margin: 0; } }`,
+  });
 }
-
 
 async function _prepareWbLogoDataUrl(file) {
   const dataUrl = await _readWbLogoFileAsDataUrl(file);

@@ -48,7 +48,7 @@ function _gpRenderIndexCardBuilder() {
     <div class="custom-modal-actions">
       ${cards.length ? '<span id="gpIndexPrintHint" class="text-sm text-muted">Choose 4 × 6 in paper, portrait orientation, and 100% scale in the system print dialog.</span>' : ""}
       <button type="button" class="btn btn-secondary" data-gp-index-action="close">Close</button>
-      ${cards.length ? '<button type="button" class="btn btn-primary" data-gp-index-action="print" aria-describedby="gpIndexPrintHint">🖨️ Print front &amp; back</button>' : ""}
+      ${cards.length ? '<button type="button" class="btn" data-gp-index-action="preview">Preview</button><button type="button" class="btn btn-primary" data-gp-index-action="print" aria-describedby="gpIndexPrintHint">🖨️ Print front &amp; back</button>' : ""}
     </div></div>`;
   overlay.querySelectorAll("[data-gp-index-action]").forEach((button) => button.addEventListener("click", _gpHandleIndexCardAction));
 
@@ -147,10 +147,10 @@ async function _gpHandleIndexCardAction(event) {
   if (action === "rename") { const name = await showPrompt("Card name:", card.name || "Game Day Card", { title: "Rename index card", icon: "🗂️" }); if (!name?.trim()) return; _gpUpdateBoard((target) => { const item = target.indexCards.find((entry) => entry.id === card.id); if (item) item.name = name.trim(); }); return _gpRenderIndexCardBuilder(); }
   if (action === "remove") { _gpUpdateBoard((target) => { const item = target.indexCards.find((entry) => entry.id === card.id); if (item) item[_gpIndexCardSelectedSide] = (item[_gpIndexCardSelectedSide] || []).filter((entry) => entry.id !== id); }); return _gpRenderIndexCardBuilder(); }
   if (action === "delete-card") { const ok = await showConfirm(`Delete <strong>${escapeHtml(card.name)}</strong>? This only removes the compact card—not Game Plan plays or buckets.`, { title: "Delete index card", icon: "🗑️", confirmText: "Delete" }); if (!ok) return; _gpUpdateBoard((target) => { target.indexCards = (target.indexCards || []).filter((entry) => entry.id !== card.id); }); _gpIndexCardSelectedId = ""; return _gpRenderIndexCardBuilder(); }
-  if (action === "print") return printGamePlanIndexCards();
+  if (action === "print" || action === "preview") return printGamePlanIndexCards(action === "preview");
 }
 
-function printGamePlanIndexCards() {
+function printGamePlanIndexCards(preview = false) {
   const board = _gpEnsureBoard();
   const cards = _gpIndexCards(board);
   if (!cards.length) return;
@@ -161,6 +161,7 @@ function printGamePlanIndexCards() {
     `<section class="gp-index-print-page">${_gpIndexCardCardMarkup(card, side, board, { printable: true })}</section>`,
   )).join("");
   return printIsolatedArtifact(host, {
+    preview, sheets: ".gp-index-print-page",
     bodyClass: "gp-index-printing",
     title: buildPrintStudioFilename("Game Plan Index Cards", board.sheetTitle),
     pageStyle: "@page { size: 4in 6in; margin: 0.08in; }",

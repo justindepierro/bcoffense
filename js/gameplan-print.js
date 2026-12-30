@@ -341,6 +341,7 @@ async function openGamePlanPrintModal() {
           <button type="button" class="btn custom-modal-btn custom-modal-cancel" id="gpPrintCancel">Cancel</button>
           <button class="btn btn-secondary custom-modal-btn" id="gpPrintSevenOnSeven" type="button" title="Letter landscape, compact tournament buckets, one page">🏈 7-on-7 preset</button>
           <button class="btn btn-secondary custom-modal-btn" id="gpPrintSmart" type="button" title="Reset to smart defaults: portrait, 2 columns, no bucket overflow">✨ Smart defaults</button>
+          <button type="button" class="btn custom-modal-btn" id="gpPrintPreview">Preview</button>
           <button type="button" class="btn btn-primary custom-modal-btn" id="gpPrintConfirm">Print</button>
         </div>
       </div>`;
@@ -401,7 +402,7 @@ async function openGamePlanPrintModal() {
     };
     syncTierVis();
     primarySel.addEventListener("change", syncTierVis);
-    overlay.querySelector("#gpPrintConfirm").addEventListener("click", async () => {
+    const prepare = async (preview) => {
       if (closed || _gpPrintPending) return;
       const onePage = overlay.querySelector("#gpPrintOnePage").checked;
       _gpPrintOptions = {
@@ -436,7 +437,7 @@ async function openGamePlanPrintModal() {
       close(true);
       _gpPrintPending = true;
       try {
-        if (await _gpRenderPrintViewAndPrint(returnFocus)) return;
+        if (await _gpRenderPrintViewAndPrint(returnFocus, preview)) return;
         _gpPrintPending = false;
         void openGamePlanPrintModal();
       } catch (error) {
@@ -444,7 +445,9 @@ async function openGamePlanPrintModal() {
         showToast("Could not prepare the Game Plan print job.", { type: "error" });
         _gpPrintPending = false;
       }
-    });
+    };
+    overlay.querySelector("#gpPrintConfirm").addEventListener("click", () => prepare(false));
+    overlay.querySelector("#gpPrintPreview").addEventListener("click", () => prepare(true));
     overlay.addEventListener("click", (e) => {
       if (e.target === overlay) close(false);
     });
@@ -513,7 +516,7 @@ async function _gpMeasureOnePageFit(host, paper, orientation) {
   }
 }
 
-async function _gpRenderPrintViewAndPrint(returnFocus) {
+async function _gpRenderPrintViewAndPrint(returnFocus, preview) {
   const board = _gpEnsureBoard();
   const o = _gpPrintOptions;
   if (o.imageAppendix && window.playImages && typeof window.playImages.prefetchAll === "function") {
@@ -618,11 +621,13 @@ async function _gpRenderPrintViewAndPrint(returnFocus) {
     ? `${GP_ONE_PAGE_MARGIN.topBottom}in ${GP_ONE_PAGE_MARGIN.sides}in`
     : "0.45in 0.4in 0.5in";
   return printIsolatedArtifact(host, {
+    preview,
     bodyClass: "gp-printing",
     title: buildPrintStudioFilename("Game Plan", sheetTitle),
     pageStyle: `@page { size: ${getPrintPageSize(o.paperSize, o.orientation)}; margin: ${pageMargin}; } ${pageNumRule}`,
-    onAfterPrint: () => {
+    onAfterPrint: (result) => {
       _gpPrintPending = false;
+      if (result === "cancelled") return void openGamePlanPrintModal();
       focusLayerElement(_gpCurrentPrintOpener(returnFocus));
     },
   });

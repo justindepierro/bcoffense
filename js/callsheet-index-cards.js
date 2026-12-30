@@ -1232,6 +1232,7 @@ function openCallSheetIndexCardPrintPreview(options = {}, trigger = document.act
       <div class="cs-index-print-preview-pages">${renderCallSheetIndexCardPrintPages(job)}</div>
       <div class="custom-modal-actions"><button type="button" class="btn custom-modal-btn custom-modal-cancel" data-index-preview="back">Back</button><button type="button" class="btn btn-primary custom-modal-btn" data-index-preview="print" aria-describedby="csIndexPreviewPrintHint">Print this job</button></div>
     </div>`;
+  bindPreviewPrintShortcut(overlay, overlay.querySelector('[data-index-preview="print"]'));
   document.body.appendChild(overlay);
   const close = () => {
     if (typeof closeLayer === "function") closeLayer("cs-index-print-preview");

@@ -130,6 +130,32 @@ function showUndoToast(message, undoCallback, duration) {
   }, duration);
 }
 
+// All app page rules use named stock or two inch lengths, with inch margins.
+// Read the job's own rule so the preview and print frame share the same geometry.
+function printPaperGeometry(css = "") {
+  const size = /@page\s*\{\s*size:\s*([^;]+)/i.exec(css)?.[1].trim() || "letter";
+  const [paper, direction] = size.split(/\s+/);
+  const stock = { letter: [8.5, 11], legal: [8.5, 14], tabloid: [11, 17], a4: [210 / 25.4, 297 / 25.4] };
+  let [width, height] = stock[paper] || (paper === "auto" ? stock.letter : [parseFloat(paper), parseFloat(direction)]);
+  if (direction === "landscape") [width, height] = [height, width];
+  const margin = /@page\s*\{[^}]*?margin:\s*([^;]+)/i.exec(css)?.[1].trim() || "0.25in";
+  const [top, right = top, bottom = top, left = right] = margin.split(/\s+/).map(parseFloat);
+  const label = paper === "a4" ? "A4" : paper === "auto" ? "System · Letter estimate" :
+    stock[paper] ? paper[0].toUpperCase() + paper.slice(1) : Math.max(width, height) === 17 ? "Tabloid" : "Card";
+  return { width, height, margin, innerHeight: height - top - bottom, innerWidth: width - left - right,
+    label: label + " · " + (+width.toFixed(2)) + " × " + (+height.toFixed(2)) + " in" };
+}
+
+function bindPreviewPrintShortcut(overlay, button) {
+  overlay.addEventListener("keydown", (event) => {
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "p" && !event.altKey && !event.shiftKey) {
+      event.preventDefault();
+      event.stopPropagation();
+      if (!event.repeat) button.click();
+    }
+  });
+}
+
 /**
  * Show a print preview modal before printing
  * @param {HTMLElement} contentEl - The content to preview
@@ -138,35 +164,96 @@ function showUndoToast(message, undoCallback, duration) {
  * @param {Object} [options] - Dialog label and element to refocus on close
  */
 function showPrintPreview(contentEl, onPrint, onCancel, options = {}) {
+  document.querySelector("#scriptPrintPreviewOverlay #ppCancelBtn")?.click();
   const overlay = document.createElement("div");
   overlay.id = "scriptPrintPreviewOverlay";
   overlay.className = "print-preview-overlay";
   overlay.setAttribute("role", "dialog");
   overlay.setAttribute("aria-modal", "true");
   overlay.setAttribute("aria-label", options.name || "Practice Script Print Preview");
-  overlay.innerHTML =
-    '<div class="print-preview-frame">' +
-    '<div class="print-preview-toolbar">' +
-    "<strong>🖨️ Print Preview</strong>" +
-    '<span class="flex-spacer"></span>' +
-    '<button class="btn btn-primary btn-sm" id="ppPrintBtn">🖨️ Print</button>' +
-    '<button class="btn btn-sm" id="ppCancelBtn">Cancel</button>' +
-    "</div>" +
-    '<div class="print-preview-content"><div id="ppContent"></div></div>' +
-    "</div>";
-  const previewClone = contentEl.cloneNode(true);
-  if (previewClone.id) previewClone.removeAttribute("id");
-  previewClone.classList.remove("hidden");
-  previewClone.querySelectorAll("[id]").forEach((element) => {
-    element.removeAttribute("id");
-  });
-
-  if (previewClone.classList.contains("script-packet-print-root")) {
-    overlay.querySelector(".print-preview-content")?.classList.add("print-preview-content--packet");
+  const previewClone = options.framePreview ? contentEl : clonePrintArtifact(contentEl);
+  const packet = previewClone.classList.contains("script-packet-print-root");
+  const stock = options.pageStyle || "";
+  let pageStyle = stock;
+  const landscape = stock.includes("letter landscape");
+  overlay.innerHTML = `
+    <div class="print-preview-frame">
+      <div class="print-preview-toolbar">
+        <strong>Print Preview</strong><span class="flex-spacer"></span>
+        <button class="btn btn-sm" id="ppCancelBtn">Cancel</button>
+        <button class="btn btn-primary btn-sm" id="ppPrintBtn">Print</button>
+      </div>
+      <div class="print-preview-controls">
+        ${options.flexible ? '<select aria-label="Paper size"><option value="letter">Letter</option><option value="legal">Legal</option><option value="tabloid">Tabloid</option><option value="a4">A4</option><option value="auto">Use system size</option></select>' : ""}
+        ${options.flexible ? `<select aria-label="Orientation">
+          <option value="portrait">Portrait</option>
+          <option value="landscape" ${landscape ? "selected" : ""}>Landscape</option>
+        </select>` : ""}
+        <strong aria-live="polite"></strong>
+        <span class="flex-spacer"></span>
+        <select aria-label="Preview zoom" id="ppZoom"><option value="fit">Fit width</option><option value=".75">75%</option><option value="1">100%</option><option value="1.5">150%</option></select>
+      </div>
+      <div class="print-preview-content${packet ? " print-preview-content--packet" : ""}"><div id="ppContent"></div></div>
+      <div class="print-preview-guide">Choose Save as PDF in Print. Turn off headers and footers. ${options.sheets ? "Match the paper and print at 100% (Actual Size)." : "Check final page breaks in the system dialog."}</div>
+    </div>`;
+  const viewport = overlay.querySelector(".print-preview-content");
+  const sheet = overlay.querySelector("#ppContent");
+  const zoom = overlay.querySelector("#ppZoom");
+  // Scaling an iframe with CSS zoom also shrinks its internal viewport in
+  // WebKit. Transform a fixed paper surface and size its scroll area separately.
+  const stage = document.createElement("div");
+  if (options.framePreview) {
+    stage.className = "print-preview-stage";
+    sheet.replaceWith(stage);
+    stage.appendChild(sheet);
   }
-
-  overlay.querySelector("#ppContent").appendChild(previewClone);
+  const scale = () => {
+    const available = viewport.clientWidth - 2 * parseFloat(getComputedStyle(viewport).paddingLeft);
+    const factor = zoom.value === "fit" ? Math.min(1, available / sheet.offsetWidth) : Number(zoom.value);
+    if (options.framePreview) {
+      stage.style.width = Math.floor(sheet.offsetWidth * factor) + "px";
+      stage.style.height = Math.ceil(sheet.offsetHeight * factor) + "px";
+      sheet.style.transform = "scale(" + factor + ")";
+    } else {
+      sheet.style.zoom = factor;
+    }
+  };
+  const draw = () => {
+    const paper = printPaperGeometry(pageStyle);
+    const count = options.sheets ? contentEl.querySelectorAll(options.sheets).length : 0;
+    overlay.querySelector(".print-preview-controls strong").textContent = paper.label +
+      (count ? " · " + count + (packet ? " diagram " : " ") + (count === 1 ? "page" : "pages") : " · Continuous");
+    if (packet) {
+      sheet.style.width = paper.innerWidth + "in";
+    } else {
+      sheet.style.width = paper.width + "in";
+      sheet.style.minHeight = paper.height + "in";
+      sheet.style.padding = paper.margin;
+    }
+    if (options.framePreview) {
+      sheet.replaceChildren();
+      printIsolatedArtifact(contentEl, { ...options, pageStyle, preview: false, previewTarget: sheet });
+    } else if (!sheet.firstChild) {
+      sheet.appendChild(previewClone);
+    }
+    scale();
+  };
+  if (options.flexible) {
+    const paper = overlay.querySelector('[aria-label="Paper size"]');
+    const orientation = overlay.querySelector('[aria-label="Orientation"]');
+    const updatePaper = () => {
+      orientation.disabled = paper.value === "auto";
+      const size = orientation.disabled ? "auto" : getPrintPageSize(paper.value, orientation.value);
+      pageStyle = stock.replace(/size:\s*letter[^;]*;/, "size: " + size + ";");
+      draw();
+    };
+    paper.addEventListener("change", updatePaper);
+    orientation.addEventListener("change", updatePaper);
+  }
+  zoom.addEventListener("change", scale);
+  const resize = new ResizeObserver(scale);
   const close = () => {
+    resize.disconnect();
     closeLayer(overlay);
     overlay.remove();
   };
@@ -175,23 +262,124 @@ function showPrintPreview(contentEl, onPrint, onCancel, options = {}) {
     onCancel?.();
   };
   const printButton = overlay.querySelector("#ppPrintBtn");
+  bindPreviewPrintShortcut(overlay, printButton);
   printButton.addEventListener("click", () => {
     close();
-    onPrint();
+    onPrint(pageStyle);
   });
   overlay.querySelector("#ppCancelBtn").addEventListener("click", cancel);
   overlay.addEventListener("click", (e) => {
     if (e.target === overlay) cancel();
   });
-  document.querySelector("#scriptPrintPreviewOverlay #ppCancelBtn")?.click();
   document.body.appendChild(overlay);
+  draw();
+  resize.observe(viewport);
+  if (options.framePreview) resize.observe(sheet);
   openLayer(overlay, {
     exclusive: false,
     initialFocus: printButton,
-    scrollElement: overlay.querySelector(".print-preview-content"),
+    scrollElement: viewport,
     returnFocus: options.returnFocus,
     onEscape: cancel,
   });
+}
+
+function clonePrintArtifact(contentEl, keepIds = false) {
+  const clone = contentEl.cloneNode(true);
+  clone.classList.remove("hidden");
+  if (!keepIds) {
+    clone.removeAttribute("id");
+    clone.querySelectorAll("[id]").forEach((element) => element.removeAttribute("id"));
+  }
+  return clone;
+}
+
+// Apply the same print rules inside the preview document only. The parent
+// keeps its normal screen media, including mobile controls and focus handling.
+function displayPrintFrame(frame, options, paper) {
+  const doc = frame.contentDocument;
+  if (!doc) return;
+  for (const sheet of doc.styleSheets) {
+    if (sheet.href && new URL(sheet.href).origin !== location.origin) continue;
+    let rules;
+    try {
+      rules = sheet.cssRules;
+    } catch {
+      // A redirected stylesheet can be opaque to CSSOM.
+      continue;
+    }
+    for (const rule of rules) {
+      if (rule.media?.mediaText === "print") rule.media.mediaText = "all";
+      else if (rule.media?.mediaText.startsWith("screen and")) rule.media.mediaText = "not all";
+    }
+  }
+  doc.documentElement.style.overflow = "hidden";
+  const pages = options.sheets && doc.querySelectorAll(options.sheets);
+  if (pages?.length) {
+    for (const page of pages) {
+      page.style.setProperty("margin-bottom", "16px", "important");
+      page.style.boxShadow = "0 8px 0 #cbd5e1";
+    }
+  }
+  const measure = () => {
+    if (!frame.isConnected) return;
+    frame.style.height = paper.innerHeight + "in";
+    frame.style.height = Math.ceil(Math.max(doc.documentElement.scrollHeight, doc.body.scrollHeight)) + "px";
+  };
+  measure();
+  doc.fonts.ready.then(measure);
+}
+
+// These layouts rely on body-level print modes and named roots. Prepare a
+// detached copy first, then install it only while the native job is active.
+function printLiveArtifact(root, snapshot, options) {
+  const { mode, profile, pageStyle, title, preview } = options;
+  if (document.body.dataset.printMode) {
+    showToast("Finish the current print job first.", { type: "warning" });
+    return;
+  }
+  if (preview) {
+    showPrintPreview(snapshot, (selectedStyle) => {
+      printLiveArtifact(root, snapshot, { ...options, preview: false, pageStyle: selectedStyle });
+    }, null, { ...options, name: title + " Print Preview", framePreview: true });
+    return;
+  }
+  options.beforePrint?.();
+  const previousStyle = document.getElementById("appPrintStyle")?.textContent;
+  const originalTitle = document.title;
+  const wasHidden = root.classList.contains("hidden");
+  const style = setupPrintPageStyle(pageStyle);
+  const restoreDimensions = profile && _applyWristbandPrintDimensions(profile.id);
+  const prior = [...root.childNodes];
+  root.replaceChildren(...snapshot.childNodes);
+  root.classList.remove("hidden");
+  document.body.dataset.printMode = mode;
+  let timer;
+  const cleanup = () => {
+    clearTimeout(timer);
+    window.removeEventListener("afterprint", cleanup);
+    root.classList.toggle("hidden", wasHidden);
+    root.replaceChildren(...prior);
+    delete document.body.dataset.printMode;
+    restoreDimensions?.();
+    if (document.title === title) document.title = originalTitle;
+    if (style.textContent === pageStyle) {
+      if (previousStyle == null) style.remove();
+      else style.textContent = previousStyle;
+    }
+  };
+  setTimeout(() => {
+    document.title = title;
+    window.addEventListener("afterprint", cleanup);
+    timer = setTimeout(cleanup, 60000);
+    try {
+      if (!requestBrowserPrint()) cleanup();
+    } catch (error) {
+      cleanup();
+      console.error("Print dialog failed", error);
+      showToast("Could not open the print dialog.", { type: "error" });
+    }
+  }, 100);
 }
 
 function requestBrowserPrint(printWindow = window) {
@@ -233,11 +421,17 @@ function requestBrowserPrint(printWindow = window) {
 function printIsolatedArtifact(contentEl, options = {}) {
   if (!(contentEl instanceof HTMLElement)) return false;
 
-  const clone = contentEl.cloneNode(true);
-  clone.removeAttribute("id");
-  clone.classList.remove("hidden");
-  clone.querySelectorAll("[id]").forEach((element) => element.removeAttribute("id"));
-
+  if (options.preview) {
+    const snapshot = contentEl.cloneNode(true);
+    showPrintPreview(snapshot, (pageStyle) => {
+      printIsolatedArtifact(snapshot, { ...options, pageStyle, preview: false });
+    }, () => options.onAfterPrint?.("cancelled"), {
+      ...options, name: options.title + " Print Preview", framePreview: true, preview: false,
+    });
+    return true;
+  }
+  const clone = clonePrintArtifact(contentEl, !!options.mode);
+  const target = options.previewTarget;
   const stylesheetLinks = [...document.querySelectorAll('link[rel="stylesheet"][href]')]
     .map((link) => `<link rel="stylesheet" href="${escapeAttr(link.href)}">`)
     .join("");
@@ -253,20 +447,29 @@ function printIsolatedArtifact(contentEl, options = {}) {
   let finished = false;
   let cleanupTimer = null;
 
+  const paper = printPaperGeometry(dynamicPrintCss);
   frame.id = frameId;
   frame.className = "isolated-print-frame";
   frame.setAttribute("aria-hidden", "true");
   frame.tabIndex = -1;
   frame.style.cssText = [
     "position:fixed",
-    "width:8.5in",
-    "height:11in",
+    `width:${paper.width}in`,
+    `height:${paper.height}in`,
     "left:-20000px",
     "top:0",
     "border:0",
     "opacity:0",
     "pointer-events:none",
   ].join(";");
+
+  if (target) {
+    frame.className = "print-preview-document";
+    frame.title = title;
+    frame.setAttribute("scrolling", "no");
+    frame.removeAttribute("aria-hidden");
+    frame.style.cssText = `display:block;border:0;width:100%;height:${paper.innerHeight}in`;
+  }
 
   const afterPrint = () => finish("returned");
   const finish = (result) => {
@@ -287,6 +490,21 @@ function printIsolatedArtifact(contentEl, options = {}) {
         return;
       }
 
+      if (target) {
+        if (options.mode) {
+          const doc = frame.contentDocument;
+          doc.body.className = "";
+          doc.body.dataset.printMode = options.mode;
+          if (options.profile) {
+            doc.body.dataset.wbPrintSize = options.profile.id;
+            doc.body.style.setProperty("--wristband-print-width", options.profile.width);
+            doc.body.style.setProperty("--wristband-print-height", options.profile.height);
+            doc.documentElement.style.setProperty("--wb-font-adjust", getComputedStyle(document.documentElement).getPropertyValue("--wb-font-adjust"));
+          }
+        }
+        displayPrintFrame(frame, options, paper);
+        return;
+      }
       // Use the visible app's frames because WebKit can suspend animation
       // frames inside the offscreen print document.
       window.requestAnimationFrame(() => {
@@ -309,7 +527,7 @@ function printIsolatedArtifact(contentEl, options = {}) {
 
   // Browsers normally emit afterprint for both Save and Cancel. Keep a quiet
   // cleanup guard for browser extensions or native dialog failures that do not.
-  cleanupTimer = window.setTimeout(() => finish("timeout"), 60000);
+  if (!target) cleanupTimer = window.setTimeout(() => finish("timeout"), 60000);
   frame.srcdoc = `<!doctype html>
 <html>
   <head>
@@ -349,7 +567,7 @@ function printIsolatedArtifact(contentEl, options = {}) {
   </head>
   <body class="print-script print-isolated-artifact ${escapeAttr(bodyClass)}">${clone.outerHTML}</body>
 </html>`;
-  document.body.appendChild(frame);
+  (target || document.body).appendChild(frame);
   return true;
 }
 

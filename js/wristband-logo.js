@@ -168,7 +168,7 @@ function renderWbLogoCardModal() {
   const smartToggle = document.getElementById("wbLogoSmartCenter");
   if (smartToggle) smartToggle.checked = settings.smartCenter;
   const hasLogo = Boolean(_getWbLogoDisplayDataUrl(settings));
-  ["wbLogoPrintOneBtn", "wbLogoPrintThreeBtn", "wbLogoCardRemoveBtn"].forEach((id) => {
+  ["wbLogoPreviewBtn", "wbLogoPrintOneBtn", "wbLogoPrintThreeBtn", "wbLogoCardRemoveBtn"].forEach((id) => {
     const btn = document.getElementById(id);
     if (btn) btn.disabled = !hasLogo;
   });
@@ -220,7 +220,9 @@ function setWbLogoSmartCenter() {
   }
 }
 
-function _printWbLogoCard(copyMode = "one") {
+function previewWbLogoSheet() { _printWbLogoCard("three", true); }
+
+function _printWbLogoCard(copyMode = "one", preview = false) {
   const settings = _getWbLogoCardSettings();
   if (!settings.dataUrl) {
     showToast("Upload a logo before printing a logo card.", { type: "warning" });
@@ -242,7 +244,7 @@ function _printWbLogoCard(copyMode = "one") {
     printContent,
     `<div class="pc-print-page ${pageClass}">${pageBody}</div>`,
     "Wristband Logo Card",
-    "portrait",
+    "portrait", null, preview,
   );
 }
 

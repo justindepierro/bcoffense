@@ -236,6 +236,7 @@ function _psArtifacts() {
   return [
     {
       id: "script",
+      format: "Preview the script or build a diagram packet with your own paper and layout.",
       title: "Practice Script",
       kind: "Script",
       stats: _psScriptStats(),
@@ -249,6 +250,7 @@ function _psArtifacts() {
     },
     {
       id: "callsheet",
+      format: "Preview each side at the selected size. Check Smart Fit before printing.",
       title: "Call Sheet",
       kind: "Game Day",
       stats: _psCallSheetStats(),
@@ -260,6 +262,7 @@ function _psArtifacts() {
     },
     {
       id: "wristband",
+      format: "Choose the card size and copies, then preview full sheets or direct 6 × 4 stock.",
       title: "Wristband",
       kind: "Players",
       stats: _psWristbandStats(),
@@ -271,21 +274,26 @@ function _psArtifacts() {
     },
     {
       id: "gameplan",
+      format: "Preview the board in Print settings or review the full game week packet.",
       title: "Game Plan",
       kind: "Staff",
       stats: _psGamePlanStats(),
       actions: [
         ["gameplan-print", "Board Print", true],
+        ["packet-preview", "Preview Packet", false],
         ["dashboard-gameplan-print", "Full Packet", false],
         ["go-gameplan", "Open", false],
       ],
     },
     {
       id: "scouting",
+      format: "Preview the landscape report or the portrait summary.",
       title: "Scouting Report",
       kind: "Defense",
       stats: _psScoutingStats(),
       actions: [
+        ["report-preview", "Preview", true],
+        ["summary-preview", "Summary", true],
         ["scouting-print", "Print", true],
         ["go-tendencies", "Open", false],
       ],
@@ -345,15 +353,12 @@ function _psRenderCard(artifact, profile) {
         </div>
         <span class="print-studio-status">${_psStatusLabel(status)}</span>
       </div>
-      <div class="print-studio-preview-page" aria-label="${escapeHtml(artifact.title)} preview shell">
+      <div class="print-studio-preview-page" aria-label="${escapeHtml(artifact.title)} print details">
         <div class="print-studio-preview-brand">
           <strong>${escapeHtml(profile.team)}</strong>
           <span>${escapeHtml(profile.context)}</span>
         </div>
-        <div class="print-studio-preview-title">${escapeHtml(artifact.title)}</div>
-        <div class="print-studio-preview-lines" aria-hidden="true">
-          <span></span><span></span><span></span>
-        </div>
+        <div class="print-studio-format">${escapeHtml(artifact.format)}</div>
         <div class="print-studio-filename">${escapeHtml(artifact.stats.filename)}</div>
       </div>
       <div class="print-studio-metrics">${_psRenderMetrics(artifact.stats.metrics)}</div>
@@ -444,6 +449,12 @@ function openPrintStudio(trigger) {
           <span id="printStudioGameContext"></span>
           <span>Names use team, opponent, week, material, and date.</span>
         </div>
+        <details class="print-studio-guide">
+          <summary>Paper sizes &amp; Save as PDF</summary>
+          <p>Choose Print, then Save as PDF or the system PDF menu. Disable browser headers and footers. Enable background graphics for team colors and highlights.</p>
+          <p>Match Letter (8.5 × 11), Legal (8.5 × 14) or Tabloid (11 × 17) and the orientation in both dialogs. For flexible reports, choose Use system size to let the printer set the paper.</p>
+          <p>Use 100% or Actual Size for cards. Call Sheet and Game Plan use upright 4 × 6 stock. Wristband uses 6 × 4 landscape stock or cutouts on Letter. Standard, wide and flag note cards all use Letter. Test one sheet before printing a stack.</p>
+        </details>
         <div class="print-studio-grid"></div>
       </div>
     </section>`;
@@ -636,15 +647,23 @@ function runPrintStudioAction(action) {
     case "gameplan-print":
       _psCloseAndRun(() => openGamePlanPrintModal());
       return;
+    case "packet-preview":
+      _psCloseAndRun(() => printFullGamePlan("preview"));
+      return;
     case "dashboard-gameplan-print":
       _psCloseAndRun(() => printFullGamePlan());
       return;
+    case "report-preview":
+    case "summary-preview":
     case "scouting-print":
       if (!_psSelectActiveTendenciesOpponent()) {
         showToast("Select an active opponent before printing scouting.", { type: "warning" });
         return;
       }
-      _psCloseAndRun(() => printTendencies());
+      _psCloseAndRun(() => {
+        if (action === "scouting-print") printTendencies();
+        else previewScoutReport(action === "summary-preview" ? "summary" : "report");
+      });
       return;
     case "go-script":
       closePrintStudio();

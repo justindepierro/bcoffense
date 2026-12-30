@@ -674,6 +674,13 @@ test("Game Plan print and Index Card builder clean up and restore the correct co
   await expect(setup.getByLabel("Orientation", { exact: true })).toHaveAccessibleDescription(boardPaperHint);
   await page.screenshot({ path: testInfo.outputPath("game-plan-board-print-paper-guidance.png"), animations: "disabled", scale: "css" });
   await setup.getByLabel("Columns", { exact: true }).selectOption("4");
+  const viewer = page.locator("#scriptPrintPreviewOverlay");
+  await setup.locator("#gpPrintPreview").click();
+  await expect(viewer).toContainText("Tabloid");
+  await expect(viewer.locator("iframe").contentFrame().locator(".gp-print-column-table col")).toHaveCount(4);
+  await viewer.locator("#ppCancelBtn").click();
+  await expect(setup.getByLabel("Columns", { exact: true })).toHaveValue("4");
+  await expect(setup.getByLabel("Paper", { exact: true })).toHaveValue("tabloid");
   await setup.getByRole("button", { name: "Print", exact: true }).press("Enter");
   await expect(frame).toHaveAttribute("data-audit-opened", "true");
   let paper = await paperDocument(page, await frame.getAttribute("srcdoc"));
@@ -706,6 +713,10 @@ test("Game Plan print and Index Card builder clean up and restore the correct co
   await expect(print).toBeInViewport({ ratio: 1 });
   await expect(print).toHaveAccessibleDescription(indexPaperHint);
   await page.screenshot({ path: testInfo.outputPath("game-plan-index-print-paper-guidance.png"), animations: "disabled", scale: "css" });
+  await builder.locator('[data-gp-index-action="preview"]').click();
+  await expect(viewer).toContainText("4 × 6 in · 4 pages");
+  await expect(viewer.locator("iframe").contentFrame().locator(".gp-index-card-head")).toHaveText(indexFaces);
+  await viewer.locator("#ppCancelBtn").click();
   await print.press("Enter");
   await expect(frame).toHaveAttribute("data-audit-opened", "true");
   paper = await paperDocument(page, await frame.getAttribute("srcdoc"));

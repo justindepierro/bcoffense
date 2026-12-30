@@ -149,6 +149,8 @@ test("Advanced Practice Script Packet selects printable practices and combines e
   const setupTitle = setup.getByRole("textbox", { name: "Packet title" });
   await expect(setupTitle).toHaveValue(title);
   await expect(setup.locator(".script-packet-print-summary")).toContainText("2 scripts • 3 plays • 2 periods • 20 min");
+  await setup.locator("#scriptPacketPaper").selectOption("tabloid");
+  await setup.locator("#scriptPacketOrientation").selectOption("landscape");
   await setup.getByLabel("Include detailed script tables").check();
   await setup.getByLabel("Include play diagram pages").check();
   await setup.getByLabel("Start each selected script on a new page").check();
@@ -171,6 +173,13 @@ test("Advanced Practice Script Packet selects printable practices and combines e
   await preview.locator("#ppPrintBtn").press("Enter");
   const frame = await printDocument(page);
   await verifyPacket(frame.contentFrame().locator(".script-packet-print-root"));
+  if (info.project.name === "chromium-desktop") {
+    const paper = await page.context().newPage();
+    await paper.setContent(await frame.getAttribute("srcdoc"));
+    const pdf = await paper.pdf({ path: info.outputPath("packet-tabloid.pdf"), preferCSSPageSize: true, printBackground: true });
+    expect(pdf.toString("latin1")).toContain("/MediaBox [0 0 1224 792]");
+    await paper.close();
+  }
   await endPrint(frame);
   await expect(previewButton).toBeFocused();
   await expect(summary).toHaveText("2 scripts • 3 plays • 2 periods");
@@ -228,4 +237,49 @@ test("Script print, packet, CSV and text share editor labels without changing pr
   expect(text).toContain("Saved wording [Option] ×3");
   expect(text).toContain("Keep notes");
   expect(await page.evaluate(() => JSON.stringify([plays, script]))).toBe(before);
+});
+
+test("Playbook preview changes paper without leaking zoom or settings into the next job", async ({ page }, info) => {
+  await goToTab(page, "playbook");
+  await page.evaluate(() => {
+    plays = [{ id: "preview-a", play: "Counter", formation: "Trips", type: "Run" }];
+    invalidateFilterCache();
+    filterPlays();
+  });
+  await page.locator("#pbFilterToggleBtn").press("Enter");
+  await page.locator("#pbPrintOptionsTrigger").press("Enter");
+  const panel = page.locator("#pbPrintPanel");
+  await panel.getByRole("button", { name: "Preview" }).click();
+  const viewer = page.locator("#scriptPrintPreviewOverlay");
+  const stock = viewer.getByLabel("Paper size");
+  await stock.selectOption("auto");
+  await expect(viewer).toContainText("System");
+  await expect(viewer.getByLabel("Orientation")).toBeDisabled();
+  await stock.selectOption("legal");
+  await viewer.getByLabel("Orientation").selectOption("landscape");
+  await expect(viewer).toContainText("14 × 8.5 in");
+  await viewer.getByLabel("Orientation").selectOption("portrait");
+  await stock.selectOption("tabloid");
+  await expect(viewer).toContainText("11 × 17 in");
+  await expect(viewer.locator("iframe").contentFrame().locator(".pb-print-call")).toBeVisible();
+  await page.screenshot({ path: info.outputPath("playbook-preview.png") });
+  await viewer.getByLabel("Preview zoom").selectOption("1.5");
+  await viewer.locator("#ppPrintBtn").press("Control+p");
+  const frame = await printDocument(page);
+  await expect(frame).toHaveCSS("width", "1056px");
+  const src = await frame.getAttribute("srcdoc");
+  expect(src).toContain("size: 11in 17in");
+  if (info.project.name === "chromium-desktop") {
+    const pdfPage = await page.context().newPage();
+    await pdfPage.setContent(src);
+    const pdf = await pdfPage.pdf({ path: info.outputPath("playbook-tabloid.pdf"), preferCSSPageSize: true });
+    expect(pdf.toString("latin1")).toContain("/MediaBox [0 0 792 1224]");
+    await pdfPage.close();
+  }
+  await endPrint(frame);
+  await expect(page.locator("#appPrintStyle")).toHaveCount(0);
+  await panel.getByRole("button", { name: "Preview" }).click();
+  await expect(stock).toHaveValue("letter");
+  await page.keyboard.press("Escape");
+  await expect(viewer).toHaveCount(0);
 });

@@ -400,6 +400,7 @@ function renderScoutOverview() {
           <button class="btn btn-primary" data-action="startNewPlay">＋ Chart Play</button>
           <button class="btn btn-secondary" data-action="showTdFilmLog">📋 Film Log</button>
           <button class="btn btn-secondary" data-action="exportSingleOpponentCSV" data-idx="${tendenciesCurrentOpponent}">📄 CSV</button>
+          <button class="btn btn-secondary" data-action="previewScoutReport">Preview</button>
           <button class="btn btn-secondary" data-action="printTendencies">🖨️ Print</button>
           <button class="btn ${isActive ? "btn-success" : "btn-secondary"}" data-action="setAsActiveOpponent" data-idx="${tendenciesCurrentOpponent}" aria-pressed="${isActive}"
             title="${isActive ? "Active opponent for this week" : "Set as this week's opponent"}">
@@ -413,6 +414,7 @@ function renderScoutOverview() {
               aria-haspopup="true" aria-expanded="false" aria-label="More opponent actions">⋯ More</button>
             <div class="tool-menu td-tablet-landscape-menu" data-action="removeParentOpen" aria-label="More opponent actions">
               <button type="button" data-action="exportSingleOpponentCSV" data-idx="${tendenciesCurrentOpponent}">📄 Export CSV</button>
+              <button type="button" data-action="previewScoutReport">Preview report</button>
               <button type="button" data-action="printTendencies">🖨️ Print report</button>
               <button type="button" data-action="setAsActiveOpponent" data-idx="${tendenciesCurrentOpponent}">
                 ${isActive ? "✅ Active opponent" : "🏈 Set active opponent"}
@@ -621,6 +623,7 @@ function renderOpponentDetail() {
           <button class="btn" id="tendenciesRedoBtn" data-action="redoTendencies" disabled aria-label="Redo" title="Nothing to redo">↪️</button>
           <button class="btn btn-primary td-new-play-btn" data-action="startNewPlay">＋ New Play</button>
           <button class="btn btn-secondary" data-action="exportSingleOpponentCSV" data-idx="${tendenciesCurrentOpponent}">📄 CSV</button>
+          <button class="btn btn-secondary" data-action="previewScoutReport">Preview</button>
           <button class="btn btn-secondary" data-action="printTendencies">🖨️ Print</button>
           <button class="btn btn-secondary" data-action="printScoutSummary" title="Print one-page scout report summary">📋 Summary</button>
           <button class="btn btn-secondary" data-action="archiveTendenciesReport" title="Archive this report snapshot by season/week">📦 Archive</button>
@@ -639,7 +642,9 @@ function renderOpponentDetail() {
               <button type="button" data-tendencies-history="redo" data-action="redoTendencies" ${canRedo ? "" : "disabled"} title="${canRedo ? "Redo" : "Nothing to redo"}">↪️ Redo</button>
               <span class="tool-divider" aria-hidden="true"></span>
               <button type="button" data-action="exportSingleOpponentCSV" data-idx="${tendenciesCurrentOpponent}">📄 Export CSV</button>
+              <button type="button" data-action="previewScoutReport">Preview report</button>
               <button type="button" data-action="printTendencies">🖨️ Print report</button>
+              <button type="button" data-action="previewScoutReport" data-arg="summary">Preview summary</button>
               <button type="button" data-action="printScoutSummary">📋 Print summary</button>
               <button type="button" data-action="archiveTendenciesReport">📦 Archive report</button>
               <button type="button" data-action="showTendenciesReportArchive">📂 Report archive</button>

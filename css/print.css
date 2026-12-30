@@ -2,9 +2,9 @@
 /* Auto-split from styles.css */
 
 @media print {
-  /* Remove browser headers/footers by setting margins to 0 */
+  /* App jobs override this fallback with their own stock and margins. */
   @page {
-    margin: 0;
+    margin: 0.16in;
     size: auto;
   }
 
@@ -44,7 +44,7 @@
   body:not(.print-script) .pb-controls,
   body:not(.print-script) .script-builder,
   body:not(.print-script) .btn,
-  body:not(.print-script) h1,
+  body:not(.print-script) h1:not(.gp-print-header h1),
   body:not(.print-script) .wristband-plays,
   body:not(.print-script) .script-actions,
   body:not(.print-script) .saved-scripts,
@@ -977,8 +977,8 @@
     display: none !important;
   }
 
-  body[data-print-mode="gameplan"] > * {
-    visibility: hidden;
+  body[data-print-mode="gameplan"] > :not(.callsheet-print) {
+    display: none !important;
   }
 
   body[data-print-mode="gameplan"] .callsheet-print,
@@ -997,6 +997,7 @@
   }
 
   /* Safari ignores page breaks inside an absolutely positioned print root. */
+  body[data-print-mode="gameplan"] .callsheet-print:not(.hidden),
   body[data-print-mode="callsheet"] .callsheet-print:not(.hidden) {
     position: static;
   }
@@ -1425,12 +1426,6 @@
     display: inline-block;
     vertical-align: top;
     transform: scale(var(--cs-fit-scale));
-  }
-}
-
-@media print {
-  @page {
-    margin: 0.16in;
   }
 }
 

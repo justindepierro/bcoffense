@@ -1,7 +1,7 @@
 // tendencies-print.js — Tendencies print, export, and import
 // Extracted from tendencies.js
 
-function printTendencies() {
+function printTendencies(mode) {
   if (tendenciesCurrentOpponent === null) return;
   const opp = tendenciesOpponents[tendenciesCurrentOpponent];
   if (!opp || opp.plays.length === 0) {
@@ -79,7 +79,7 @@ function printTendencies() {
         <tbody>${rows}</tbody>
       </table>`;
 
-    printScoutDocument(container, "Tendencies", opp.name, "landscape");
+    printScoutDocument(container, "Tendencies", opp.name, "landscape", mode);
   } catch (err) {
     console.error("printTendencies error:", err);
     showToast("❌ Error printing tendencies.", {
@@ -89,10 +89,16 @@ function printTendencies() {
   }
 }
 
-function printScoutDocument(container, kind, opponentName, orientation) {
+function previewScoutReport(kind) {
+  if (kind === "summary") printScoutSummary("preview");
+  else printTendencies("preview");
+}
+
+function printScoutDocument(container, kind, opponentName, orientation, mode) {
   const opener = document.activeElement;
   printIsolatedArtifact(container, {
     title: buildPrintStudioFilename(kind, opponentName),
+    preview: mode === "preview", flexible: true,
     pageStyle: `@media print { @page { size: letter ${orientation}; margin: 0.3in; } }`,
     onAfterPrint: () => opener?.focus({ preventScroll: true }),
   });
@@ -310,7 +316,7 @@ function downloadFile(content, filename, mimeType) {
  * Print a one-page Scout Report Summary (#96) — overview stats, top fronts,
  * coverages, and tendency bars without the raw play-by-play table.
  */
-function printScoutSummary() {
+function printScoutSummary(mode) {
   if (tendenciesCurrentOpponent === null) return;
   const opp = tendenciesOpponents[tendenciesCurrentOpponent];
   if (!opp || opp.plays.length === 0) {
@@ -419,7 +425,7 @@ function printScoutSummary() {
         </div>
       </div>`;
 
-    printScoutDocument(container, "Scout Summary", opp.name, "portrait");
+    printScoutDocument(container, "Scout Summary", opp.name, "portrait", mode);
   } catch (err) {
     console.error("printScoutSummary error:", err);
     showToast("❌ Error printing scout summary.", { duration: 4000, type: "error" });

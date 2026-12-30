@@ -269,6 +269,7 @@ async function openCallSheetPrintModal() {
       target.innerHTML = `
         <strong>${escapeHtml(summary.title)}</strong>
         <span>${escapeHtml(summary.detail)}</span>
+        <span>Match the paper in Print. Use 100% scale, turn off headers and footers, or choose Save as PDF.</span>
         ${printJob.smartFit || summary.pages !== "personnel" ? `<small>${escapeHtml(_csPrintLayoutWarning(printJob))}</small>` : ""}
         ${summary.pages === "both" ? "<small>Set the browser print dialog to two-sided if you want one laminated sheet.</small>" : ""}
       `;
@@ -509,6 +510,7 @@ function openCallSheetPrintPreview(opts = {}) {
       <div class="cs-print-preview-meta">
         <strong>${escapeHtml(summary.title)}</strong>
         <span>${escapeHtml(summary.detail)}</span>
+        <span>Match the paper in Print. Use 100% scale, turn off headers and footers, or choose Save as PDF.</span>
         ${printJob.smartFit || summary.pages !== "personnel" ? `<span>${escapeHtml(_csPrintLayoutWarning(printJob))}</span>` : ""}
         ${fitLabel ? `<strong class="cs-fit-report">Content scale · ${escapeHtml(fitLabel)}${Math.min(...prepared.scales) < 75 ? " · Small text. Consider larger paper." : ""}</strong>` : ""}
       </div>
@@ -520,6 +522,7 @@ function openCallSheetPrintPreview(opts = {}) {
         <button type="button" class="btn btn-primary custom-modal-btn" data-cs-preview-action="print">Print this job</button>
       </div>
     </div>`;
+  bindPreviewPrintShortcut(overlay, overlay.querySelector('[data-cs-preview-action="print"]'));
   document.body.appendChild(overlay);
   const resize = new ResizeObserver((entries) => {
     for (const { target, contentRect } of entries) {

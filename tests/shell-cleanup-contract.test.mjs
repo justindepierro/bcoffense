@@ -290,7 +290,7 @@ assert.match(indexHtml, /id="playPresentationTeleStatus" aria-live="polite"/, "t
 const gamePlanIndexCards = await source("js/gameplan-index-cards.js");
 const gamePlanSnapshots = await source("js/gameplan-snapshots.js");
 assert.match(featureLoaderSource, /const STAFF_WORKSPACE_SCRIPTS = \[[^\]]*"js\/gameplan-index-cards\.js"/, "the Game Plan 4×6 index-card builder loads with staff workspace tools");
-assert.match(gamePlanIndexCards, /function printGamePlanIndexCards\(\)[\s\S]*?@page \{ size: 4in 6in/, "index cards print as exact 4×6 front/back pages");
+assert.match(gamePlanIndexCards, /function printGamePlanIndexCards\(preview = false\)[\s\S]*?@page \{ size: 4in 6in/, "index cards print as exact 4×6 front/back pages");
 assert.match(gamePlanIndexCards, /function _gpIndexCardAddBucket\(\)[\s\S]*?GP_BUCKET_TEMPLATES/, "index cards reuse the normal Game Plan bucket suggestions");
 assert.match(gamePlanIndexCards, /function _gpIndexCardBucketPlays\(board, bucket\)[\s\S]*?board\.assignments/, "index cards remain linked to active Game Plan bucket plays");
 assert.match(gamePlanSnapshots, /indexCards: safeDeepClone\(board\.indexCards \|\| \[\]\)/, "Game Plan snapshots preserve index-card layouts");

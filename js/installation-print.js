@@ -262,6 +262,7 @@ function showSmartInstallReport() {
   // ── Print Button ────────────────────────────────────────────
   html += `
     <div class="sir-print-bar">
+      <button class="btn btn-sm" data-action="previewSmartInstallReport">Preview</button>
       <button class="btn btn-sm sir-print-btn" data-action="printSmartInstallReport" title="Print a professional copy of this report">🖨️ Print Report</button>
     </div>`;
 
@@ -545,7 +546,9 @@ function showSmartInstallReport() {
   });
 }
 
-function printSmartInstallReport() {
+function previewSmartInstallReport() { printSmartInstallReport("preview"); }
+
+function printSmartInstallReport(mode) {
   const report = generateSmartInstallReport();
   if (!report) return;
 
@@ -782,6 +785,7 @@ function printSmartInstallReport() {
     const opener = document.activeElement;
     printIsolatedArtifact(container, {
       title: buildPrintStudioFilename("Install-Report"),
+      preview: mode === "preview", flexible: true,
       pageStyle: "@media print { @page { size: letter portrait; margin: 0.3in; } }",
       onAfterPrint: () => focusLayerElement(opener),
     });

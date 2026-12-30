@@ -6779,31 +6779,16 @@ body[data-active-tab="script"] .quick-tools .script-display-fab {
   overflow-wrap: anywhere;
 }
 
-.print-studio-preview-title {
-  color: var(--color-text);
-  font-size: var(--font-size-lg);
-  font-weight: 800;
-  line-height: 1.2;
+.print-studio-format, .print-studio-guide {
+  font-size: 14px;
+  line-height: 1.45;
 }
-
-.print-studio-preview-lines {
-  display: grid;
-  gap: 5px;
+.print-studio-guide {
+  margin: 0 0 12px;
 }
-
-.print-studio-preview-lines span {
-  display: block;
-  height: 7px;
-  background: var(--color-border-light);
-  border-radius: var(--radius-pill);
-}
-
-.print-studio-preview-lines span:nth-child(2) {
-  width: 78%;
-}
-
-.print-studio-preview-lines span:nth-child(3) {
-  width: 58%;
+.print-studio-guide summary {
+  cursor: pointer;
+  font-weight: 700;
 }
 
 .print-studio-filename {
@@ -8456,4 +8441,59 @@ body > .header-overflow-menu {
 .smart-preview-status {
   min-width: 140px;
   overflow-wrap: anywhere;
+}
+
+/* Preview zoom is screen-only. The native job always receives unscaled content. */
+.print-preview-controls, .print-preview-guide {
+  padding: 10px 20px;
+  font-size: 13px;
+  color: var(--color-text);
+}
+.print-preview-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.print-preview-controls select {
+  width: auto;
+  min-height: 34px;
+  font-size: 14px;
+}
+.print-preview-content {
+  min-height: 0;
+  overscroll-behavior: contain;
+  background: #475569;
+}
+.print-preview-content > .print-preview-stage {
+  min-height: 0;
+  overflow: hidden;
+  padding: 0;
+  box-shadow: 0 3px 14px #0f172a55;
+}
+.print-preview-stage #ppContent {
+  box-sizing: border-box;
+  transform-origin: top left;
+}
+.print-preview-document {
+  pointer-events: none;
+}
+.print-preview-content:not(.print-preview-content--packet) #ppContent {
+  color-scheme: light;
+  color: #111827;
+  background: white;
+  box-shadow: 0 3px 14px #0f172a55;
+}
+@media (max-width: 600px), (max-height: 500px) {
+  .print-preview-overlay { padding: 4px; }
+  .print-preview-frame { width: 100%; height: 100%; }
+  .print-preview-toolbar, .print-preview-controls, .print-preview-guide, .print-preview-content {
+    padding: 6px 8px;
+    font-size: 12px;
+    gap: 5px;
+  }
+  .print-preview-controls strong { order: 1; flex-basis: 100%; }
+  .print-preview-controls select { flex: 1; min-width: 0; padding-inline: 3px; }
+  .print-preview-controls .flex-spacer { display: none; }
+  .print-preview-controls select:first-child { flex-grow: 1.25; }
 }

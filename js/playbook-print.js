@@ -327,7 +327,7 @@ function toggleAllPbPrintOptions(state) {
   });
 }
 
-function printFilteredPlays() {
+function printFilteredPlays(mode) {
   if (_pbPrintPending) return;
   if (!filteredPlays || filteredPlays.length === 0) {
     showToast("No plays to print — adjust your filters first.");
@@ -335,7 +335,7 @@ function printFilteredPlays() {
   }
 
   try {
-    showToast("🖨️ Preparing playbook print…", 2500);
+    if (mode !== "preview") showToast("🖨️ Preparing playbook print…", 2500);
     const opts = _getPbPrintOptions();
     const { highlightHuddle, highlightCandy } = opts;
     const container = document.getElementById("playbookPrintCards");
@@ -348,7 +348,7 @@ function printFilteredPlays() {
       year: "numeric",
     });
     let html =
-      `<div class="pb-print-title">Playbook — ${escapeHtml(total + "")} Plays</div>` +
+      `<div class="pb-print-title">Playbook — ${total} ${total === 1 ? "Play" : "Plays"}</div>` +
       `<div class="pb-print-meta">${escapeHtml(dateStr)}</div>`;
 
     const cells = sortedPlays.map((play, idx) => {
@@ -374,14 +374,13 @@ function printFilteredPlays() {
     html += "</tbody></table>";
     container.innerHTML = html;
 
-    setupPrintPageStyle(
-      "@media print { @page { size: letter portrait; margin: 0.35in 0.4in; } }",
-    );
-
     const restoreTitle = setPrintTitle("Playbook");
     try {
       _pbPrintPending = printIsolatedArtifact(document.getElementById("playbookPrint"), {
         title: document.title,
+        preview: mode === "preview",
+        flexible: true,
+        pageStyle: "@media print { @page { size: letter portrait; margin: 0.35in 0.4in; } }",
         onAfterPrint: () => { _pbPrintPending = false; },
       });
     } finally {

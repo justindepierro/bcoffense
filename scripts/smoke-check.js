@@ -3396,7 +3396,7 @@ function checkWristbandWorkspaceContracts() {
     !/id="wbPrintCardLegend"/.test(html) ||
     !/id="wbPrintSizeMode"/.test(html) ||
     !/data-action="selectCurrentWbPrintCard"/.test(html) ||
-    !/_executeClassicWristbandPrint\(cardIndexes, "one-per-page", printProfile\.id\)/.test(
+    !/_executeClassicWristbandPrint\(cardIndexes, "one-per-page", printProfile\.id, preview\)/.test(
       playerRuntime,
     ) ||
     !/_executePrintAllPlayerCards\(cardIndexes, positionKeys,\s*\{[\s\S]*?blankRules,[\s\S]*?printSize:\s*printProfile\.id/.test(
@@ -5577,7 +5577,7 @@ function checkScriptPrintIsolationContract() {
     ) ||
     !/function printIsolatedArtifact\(contentEl, options = \{\}\)/.test(utils) ||
     !/body class="print-script print-isolated-artifact(?: |")/.test(utils) ||
-    !/frameWindow\.print\(\)/.test(utils) ||
+    !/requestBrowserPrint\(frameWindow\)/.test(utils) ||
     !/function showScriptTablePrintPreview\([\s\S]*?printIsolatedArtifact\(preview, \{/.test(scriptExport)
   ) {
     fail("script print is not isolated from workspace chrome, scroll gutters, and the live app shell");

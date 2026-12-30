@@ -238,6 +238,7 @@ function renderIdentity() {
     }</p>
         </div>
         <div class="id-hero-actions">
+          <button class="btn btn-sm" data-action="previewIdentity">Preview</button>
           <button class="btn btn-sm btn-outline" data-action="printIdentity">🖨️ Print</button>
           <button class="btn btn-sm ${visionOn ? "btn-success" : "btn-primary"
     }" data-action="toggleVisionMode" aria-pressed="${visionOn}">
@@ -271,12 +272,15 @@ function renderIdentity() {
   if (returnToVision) focusLayerElement(root.querySelector('[data-action="toggleVisionMode"]'));
 }
 
-function printIdentity() {
+function previewIdentity() { printIdentity("preview"); }
+
+function printIdentity(mode) {
   const content = document.querySelector("#identity .id-shell");
   const opener = document.activeElement;
   printIsolatedArtifact(content, {
     title: buildPrintStudioFilename("Offensive Identity"),
     bodyClass: "identity-printing",
+    preview: mode === "preview", flexible: true,
     pageStyle: "@media print { @page { size: letter portrait; margin: 0.35in; } }",
     onAfterPrint: () => focusLayerElement(opener),
   });

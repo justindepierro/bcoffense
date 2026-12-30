@@ -2817,7 +2817,7 @@ function renderDashCallSheetCleanup(archive = getSelectedGameWeekArchive()) {
   </div>`;
 }
 
-function printFullGamePlan() {
+function printFullGamePlan(mode) {
   try {
     const gw = getGameWeek();
     const opp = getActiveOpponent();
@@ -2938,29 +2938,15 @@ function printFullGamePlan() {
     html += "</div>";
 
     const container = document.getElementById("callSheetPrint");
-    const content = document.getElementById("callSheetPrintContent");
-    content.innerHTML = html;
-    container.classList.remove("hidden");
-    document.body.dataset.printMode = "gameplan";
-
-    setupPrintPageStyle(
-      "@media print { @page { size: letter; margin: 0.4in; } }",
-    );
-
-    setTimeout(() => {
-      try {
-        const restoreTitle = setPrintTitle("Game Plan", gw.opponentName || "");
-        window.print();
-        restoreTitle();
-      } finally {
-        container.classList.add("hidden");
-        delete document.body.dataset.printMode;
-      }
-    }, 100);
+    const snapshot = container.cloneNode(true);
+    snapshot.querySelector("#callSheetPrintContent").innerHTML = html;
+    printLiveArtifact(container, snapshot, {
+      title: buildPrintStudioFilename("Game Plan", gw.opponentName || ""),
+      mode: "gameplan", preview: mode === "preview", flexible: true,
+      pageStyle: "@media print { @page { size: letter; margin: 0.4in; } }",
+    });
   } catch (err) {
     console.error("printFullGamePlan error:", err);
-    document.getElementById("callSheetPrint")?.classList?.add("hidden");
-    delete document.body.dataset.printMode;
     showToast("Error generating game plan print.", {
       duration: 4000,
       type: "error",

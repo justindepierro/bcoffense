@@ -1821,3 +1821,20 @@ test("Index Card blank rows remain blank and distinct in print", async ({ page }
   });
   expect(scopedRows).toEqual({ keys: 2, rows: ["First", "blank", "blank", "Second"] });
 });
+
+test("Game week packet preview fits the viewport and leaves the live print root alone", async ({ page }, info) => {
+  await page.evaluate(() => printFullGamePlan("preview"));
+  const viewer = page.locator("#scriptPrintPreviewOverlay");
+  await expect(viewer.locator("#ppPrintBtn")).toBeVisible();
+  const paper = viewer.locator("iframe").contentFrame();
+  await expect(paper.locator(".gp-print-header h1")).toBeVisible();
+  await viewer.getByLabel("Paper size").selectOption("tabloid");
+  await expect(paper.locator(".gp-print-header h1")).toBeVisible();
+  await expect.poll(() => viewer.locator(".print-preview-content").evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThan(3);
+  await expect.poll(() => paper.locator(".gp-print-header").evaluate(el => el.offsetWidth)).toBeGreaterThan(940);
+  await page.screenshot({ path: info.outputPath("week-preview.png") });
+  await viewer.locator("#ppCancelBtn").click();
+  await expect(viewer).toHaveCount(0);
+  await expect(page.locator("#callSheetPrint")).toHaveClass(/hidden/);
+  await expect(page.locator("body")).not.toHaveAttribute("data-print-mode", /.+/);
+});

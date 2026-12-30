@@ -255,3 +255,35 @@ test("Preview card selection keeps Classic and Player stock dimensions, order an
     ["Read the first edge", "Lead inside"], ["Read the later edge", "Hold the outside shoulder"],
   ]);
 });
+
+test("Full-sheet preview preserves stock, choices and the previous page rule", async ({ page }, info) => {
+  await page.evaluate(() => setupPrintPageStyle("@page { size: legal; }"));
+  await openPrint(page, "classic-one", "indexCardDirect");
+  const viewer = page.locator("#scriptPrintPreviewOverlay");
+  await page.locator("#wbPreviewSheetsBtn").click();
+  await expect(viewer).toContainText("6 × 4 in · 2 pages");
+  const paper = viewer.locator("iframe").contentFrame();
+  await expect(paper.locator(".wristband-print-sheet")).toHaveCount(2);
+  await expect(paper.locator(".wristband-card").first()).toHaveCSS("width", "576px");
+  await expect(paper.locator(".wristband-card").first()).toHaveCSS("height", "384px");
+  await expect(paper.locator(".wristband-card").last()).toContainText("COUNTER FIVE");
+  await expect(page.locator("body")).not.toHaveAttribute("data-print-mode", /.+/);
+  expect(await paper.locator(".wristband-grid").first().evaluate((grid) => grid.scrollHeight - grid.clientHeight)).toBeLessThan(2);
+  await page.screenshot({ path: info.outputPath("direct-card-preview.png") });
+  await page.keyboard.press("Escape");
+  await expect(viewer).toHaveCount(0);
+  await expect(preview(page)).toBeVisible();
+  await expect(cardChoice(page, "Later")).toBeChecked();
+  await page.locator("#wbPreviewSheetsBtn").click();
+  await page.evaluate(() => {
+    window.print = () => {
+      document.body.dataset.paperRule = document.getElementById("appPrintStyle").textContent;
+      window.dispatchEvent(new Event("beforeprint"));
+      window.dispatchEvent(new Event("afterprint"));
+    };
+  });
+  await viewer.locator("#ppPrintBtn").press("Control+p");
+  await expect(page.locator("body")).toHaveAttribute("data-paper-rule", /6in 4in/);
+  expect(await page.locator("#appPrintStyle").textContent()).toBe("@page { size: legal; }");
+  await expect(page.locator("body")).not.toHaveAttribute("data-print-mode", /.+/);
+});
