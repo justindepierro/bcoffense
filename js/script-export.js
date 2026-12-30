@@ -885,12 +885,12 @@ function exportScriptAsText() {
 }
 
 function showScriptTablePrintPreview(documentName, options) {
-  const preview = document.getElementById("previewContainer");
+  const source = document.getElementById("previewContainer");
   const cleanup = () => {
-    preview.classList.add("hidden");
+    source.classList.add("hidden");
     document.body.classList.remove("print-script");
   };
-  const print = (pageStyle) => {
+  const print = (pageStyle, preview) => {
     const restoreTitle = setPrintTitle("Practice Script", documentName);
     const finish = () => {
       restoreTitle();
@@ -898,7 +898,7 @@ function showScriptTablePrintPreview(documentName, options) {
       if (document.activeElement === document.body) focusLayerElement(options.returnFocus);
     };
     if (printIsolatedArtifact(preview, { pageStyle, title: document.title, onAfterPrint: finish })) return;
-    preview.classList.remove("hidden");
+    source.classList.remove("hidden");
     document.getElementById("wristbandPrint").classList.add("hidden");
     document.body.classList.add("print-script");
     try {
@@ -907,7 +907,7 @@ function showScriptTablePrintPreview(documentName, options) {
       finish();
     }
   };
-  showPrintPreview(preview, print, cleanup, options);
+  showPrintPreview(source, print, cleanup, options);
 }
 
 function printPeriod(separatorIndex, trigger = document.activeElement) {
@@ -2136,7 +2136,7 @@ async function _renderScriptPacketAndPrint(selectedScripts) {
     const cleanupPacket = () => {
       document.body.classList.remove("print-script", "script-packet-printing");
     };
-    const printNow = () => {
+    const printNow = (pageStyle, host) => {
       const restoreTitle = setPrintTitle("Practice Script Packet", packetTitle);
       const finishPacket = () => {
         restoreTitle();
@@ -2167,7 +2167,7 @@ async function _renderScriptPacketAndPrint(selectedScripts) {
         { name: "Practice Script Packet Print Preview", returnFocus, pageStyle, sheets: ".script-packet-page" },
       );
     } else {
-      printNow();
+      printNow(pageStyle, host);
     }
   } catch (err) {
     console.error("_renderScriptPacketAndPrint error:", err);

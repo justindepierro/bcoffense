@@ -24,10 +24,10 @@ function _gpIndexCardCardMarkup(card, side, board, options = {}) {
   const printable = Boolean(options.printable);
   const bucketMarkup = buckets.map((bucket) => {
     const plays = _gpIndexCardBucketPlays(board, bucket);
-    const playsMarkup = plays.length ? plays.map((play) => `<li>${_gpIndexCardCall(play)}</li>`).join("") : `<li class="gp-index-empty">Add a Game Plan bucket</li>`;
+    const playsMarkup = plays.length ? plays.map((play) => `<li>${_gpIndexCardCall(play)}</li>`).join("") : printable ? "" : `<li class="gp-index-empty">Add a Game Plan bucket</li>`;
     return `<section class="gp-index-bucket"><header><strong>${escapeHtml(bucket.label || "Untitled")}</strong>${controls ? `<span class="gp-index-bucket-actions"><button type="button" data-gp-index-action="source" data-id="${escapeAttr(bucket.id)}" title="Choose Game Plan source">↻</button><button type="button" data-gp-index-action="remove" data-id="${escapeAttr(bucket.id)}" title="Remove bucket">×</button></span>` : ""}</header><ol>${playsMarkup}</ol></section>`;
   }).join("");
-  const empty = buckets.length ? "" : `<div class="gp-index-empty-card">Use <strong>+ Add bucket</strong> to build this side.</div>`;
+  const empty = printable || buckets.length ? "" : `<div class="gp-index-empty-card">Use <strong>+ Add bucket</strong> to build this side.</div>`;
   return `<article class="gp-index-card ${printable ? "gp-index-card-print" : ""}"><div class="gp-index-card-head"><span>${escapeHtml(card?.name || "Game Day Card")}</span><span>${side === "front" ? "Front" : "Back"}</span></div><div class="gp-index-card-grid">${bucketMarkup}${empty}</div></article>`;
 }
 

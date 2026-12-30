@@ -510,8 +510,8 @@ function openCallSheetPrintPreview(opts = {}) {
       <div class="cs-print-preview-meta">
         <strong>${escapeHtml(summary.title)}</strong>
         <span>${escapeHtml(summary.detail)}</span>
-        <span>Match the paper in Print. Use 100% scale, turn off headers and footers, or choose Save as PDF.</span>
-        ${printJob.smartFit || summary.pages !== "personnel" ? `<span>${escapeHtml(_csPrintLayoutWarning(printJob))}</span>` : ""}
+        ${!printJob.smartFit ? `<span>Continuous preview. ${summary.pages === "personnel" ? "Check page breaks in Print." :
+          printJob.callLayout === "wrap" ? "Wrapped calls can increase page count." : "Compact layout can cut off long calls."}</span>` : ""}
         ${fitLabel ? `<strong class="cs-fit-report">Content scale · ${escapeHtml(fitLabel)}${Math.min(...prepared.scales) < 75 ? " · Small text. Consider larger paper." : ""}</strong>` : ""}
       </div>
       <div class="cs-print-preview-pages" data-cs-preview-orientation="${orientation}" data-cs-preview-paper="${printJob.paperSize}">
@@ -524,12 +524,53 @@ function openCallSheetPrintPreview(opts = {}) {
     </div>`;
   bindPreviewPrintShortcut(overlay, overlay.querySelector('[data-cs-preview-action="print"]'));
   document.body.appendChild(overlay);
+  const viewport = overlay.querySelector(".cs-print-preview-pages");
+  const sheets = viewport.querySelectorAll(".cs-print-page");
+  const size = getPrintPageSize(printJob.paperSize, orientation);
+  const margin = _csPrintMarginValue(orientation, printJob.margin);
+  const paper = printPaperGeometry(`@page { size: ${size}; margin: ${margin}; }`);
+  viewport.style.setProperty("--cs-preview-width", paper.width + "in");
+  viewport.style.setProperty("--cs-preview-height", paper.height + "in");
+  viewport.style.setProperty("--cs-preview-margin", margin);
+
+  // Without Smart Fit a side may span several physical pages. Keep the
+  // printable width fixed and show the entire side, including the last call.
   const resize = new ResizeObserver((entries) => {
     for (const { target, contentRect } of entries) {
-      target.style.setProperty("--cs-screen-scale", String(contentRect.width / Number(target.dataset.paperWidth)));
+      const scale = contentRect.width / (paper.width * 96);
+      target.style.setProperty("--cs-screen-scale", String(scale));
+      if (target.classList.contains("cs-preview-flow")) {
+        target.style.height = Math.ceil(target.firstElementChild.offsetHeight * scale) + "px";
+      }
     }
   });
-  overlay.querySelectorAll(".cs-fitted").forEach((sheet) => resize.observe(sheet));
+  sheets.forEach((sheet) => {
+    if (sheet.classList.contains("cs-fitted")) {
+      resize.observe(sheet);
+    } else {
+      const flow = document.createElement("div");
+      flow.className = "cs-preview-flow";
+      sheet.replaceWith(flow);
+      flow.appendChild(sheet);
+      resize.observe(flow);
+    }
+  });
+  const meta = overlay.querySelector(".cs-print-preview-meta");
+  const zoom = document.createElement("select");
+  zoom.setAttribute("aria-label", "Preview zoom");
+  zoom.className = "print-page-jump";
+  zoom.add(new Option("Fit width", "fit"));
+  zoom.add(new Option("100%", "actual"));
+  zoom.add(new Option("150%", "large"));
+  zoom.addEventListener("change", () => {
+    viewport.dataset.previewZoom = zoom.value;
+  });
+  meta.appendChild(zoom);
+  wirePrintPageJump(meta, viewport, sheets);
+  const help = document.createElement("details");
+  help.className = "cs-preview-help";
+  help.innerHTML = "<summary>Print &amp; PDF tips</summary>Match the paper and orientation. Use 100% scale and turn off headers and footers. For a file, choose Save as PDF. Check page breaks before printing two-sided.";
+  meta.appendChild(help);
   const close = () => {
     resize.disconnect();
     if (typeof closeLayer === "function") closeLayer("cs-print-preview");

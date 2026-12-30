@@ -8497,3 +8497,19 @@ body > .header-overflow-menu {
   .print-preview-controls .flex-spacer { display: none; }
   .print-preview-controls select:first-child { flex-grow: 1.25; }
 }
+.print-preview-controls .print-page-jump,
+.cs-print-preview-meta .print-page-jump {
+  width: auto;
+  max-width: min(220px, 100%);
+  min-width: 0;
+  min-height: 34px;
+  font-size: 14px;
+}
+.print-preview-controls .print-card-warning,
+.cs-print-preview-meta .print-card-warning {
+  flex-basis: 100%;
+  color: #823200;
+  background: #fff1d1;
+  padding: 5px 8px;
+  border-radius: 4px;
+}

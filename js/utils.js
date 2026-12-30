@@ -156,6 +156,64 @@ function bindPreviewPrintShortcut(overlay, button) {
   });
 }
 
+// The select jumps within a proof. Its indices never change the print range.
+// For a framed proof the outer scrollport owns scrolling, including on iOS.
+function wirePrintPageJump(toolbar, viewport, pages, frame = null) {
+  const entries = [...pages];
+  if (!entries.length) return;
+  const select = document.createElement("select");
+  select.className = "print-page-jump";
+  select.setAttribute("aria-label", "Jump to page");
+  select.add(new Option("Jump to…", ""));
+  for (const [index, page] of entries.entries()) {
+    const head = page.querySelector(".gp-index-card-head, .cs-index-card-head");
+    const face = head && [...head.children].map((node) => node.textContent.trim()).join(" · ");
+    const packetType = page.classList.contains("script-packet-table-section") ? "Script" :
+      page.classList.contains("script-packet-diagram-page") ? "Diagrams" : "";
+    const label = face || page.dataset.cardSide || page.dataset.csPrintPage ||
+      page.querySelector(".pc-print-pos-label, .script-packet-page-context strong")?.textContent || "Sheet";
+    select.add(new Option([index + 1, packetType, label].filter(Boolean).join(" · "), String(index)));
+  }
+  if (entries.length > 1) toolbar.appendChild(select);
+  select.addEventListener("change", () => {
+    if (!select.value) return;
+    const page = entries[Number(select.value)];
+    const rect = page.getBoundingClientRect();
+    const top = frame
+      ? frame.getBoundingClientRect().top + rect.top * frame.getBoundingClientRect().height / frame.offsetHeight
+      : rect.top;
+    viewport.scrollTop += top - viewport.getBoundingClientRect().top - 8;
+    viewport.scrollLeft = 0;
+    select.value = "";
+  });
+
+  // Small cards have a hard physical limit. Flag overflow without shrinking
+  // type, changing column choices or deleting an intentionally blank face.
+  const checkCards = () => {
+    if (!toolbar.isConnected) return;
+    const clipped = [];
+    entries.forEach((page, index) => {
+      const boxes = page.querySelectorAll(".gp-index-card, .cs-index-grid, .cs-index-column, .cs-index-bucket, .cs-index-card-head, .cs-index-bucket-heading b");
+      const overflow = [...boxes].some((box) => box.clientWidth &&
+        (box.scrollHeight > box.clientHeight + 2 || box.scrollWidth > box.clientWidth + 2));
+      if (overflow) {
+        clipped.push(index + 1);
+        select.options[index + 1].text = "⚠ " + select.options[index + 1].text;
+      }
+    });
+    toolbar.querySelector(".print-card-warning")?.remove();
+    if (!clipped.length) return;
+    const warning = document.createElement("strong");
+    warning.className = "print-card-warning";
+    warning.setAttribute("role", "status");
+    warning.textContent = `May clip on ${clipped.length === 1 ? "page" : "pages"} ${clipped.slice(0, 5).join(", ")}${clipped.length > 5 ? "…" : ""}. Move calls to another side or card.`;
+    toolbar.appendChild(warning);
+  };
+  if (entries[0].querySelector(".gp-index-card, .cs-index-card")) {
+    entries[0].ownerDocument.fonts.ready.then(checkCards);
+  }
+}
+
 /**
  * Show a print preview modal before printing
  * @param {HTMLElement} contentEl - The content to preview
@@ -191,7 +249,7 @@ function showPrintPreview(contentEl, onPrint, onCancel, options = {}) {
         </select>` : ""}
         <strong aria-live="polite"></strong>
         <span class="flex-spacer"></span>
-        <select aria-label="Preview zoom" id="ppZoom"><option value="fit">Fit width</option><option value=".75">75%</option><option value="1">100%</option><option value="1.5">150%</option></select>
+        <select aria-label="Preview zoom" id="ppZoom"><option value="fit">Fit width</option>${options.sheets ? '<option value="page">Fit page</option>' : ""}<option value=".75">75%</option><option value="1">100%</option><option value="1.5">150%</option></select>
       </div>
       <div class="print-preview-content${packet ? " print-preview-content--packet" : ""}"><div id="ppContent"></div></div>
       <div class="print-preview-guide">Choose Save as PDF in Print. Turn off headers and footers. ${options.sheets ? "Match the paper and print at 100% (Actual Size)." : "Check final page breaks in the system dialog."}</div>
@@ -208,8 +266,15 @@ function showPrintPreview(contentEl, onPrint, onCancel, options = {}) {
     stage.appendChild(sheet);
   }
   const scale = () => {
-    const available = viewport.clientWidth - 2 * parseFloat(getComputedStyle(viewport).paddingLeft);
-    const factor = zoom.value === "fit" ? Math.min(1, available / sheet.offsetWidth) : Number(zoom.value);
+    const padding = getComputedStyle(viewport);
+    const width = viewport.clientWidth - 2 * parseFloat(padding.paddingLeft);
+    const height = viewport.clientHeight - 2 * parseFloat(padding.paddingTop);
+    const paper = printPaperGeometry(pageStyle);
+    const fitWidth = Math.min(1, width / sheet.offsetWidth);
+    const factor = zoom.value === "fit" ? fitWidth : zoom.value === "page"
+      ? Math.min(fitWidth, height / ((packet ? paper.innerHeight : paper.height) * 96))
+      : Number(zoom.value);
+    if (!(factor > 0)) return;
     if (options.framePreview) {
       stage.style.width = Math.floor(sheet.offsetWidth * factor) + "px";
       stage.style.height = Math.ceil(sheet.offsetHeight * factor) + "px";
@@ -235,6 +300,8 @@ function showPrintPreview(contentEl, onPrint, onCancel, options = {}) {
       printIsolatedArtifact(contentEl, { ...options, pageStyle, preview: false, previewTarget: sheet });
     } else if (!sheet.firstChild) {
       sheet.appendChild(previewClone);
+      if (packet) wirePrintPageJump(overlay.querySelector(".print-preview-controls"), viewport,
+        sheet.querySelectorAll(".script-packet-table-section, .script-packet-page"));
     }
     scale();
   };
@@ -265,7 +332,7 @@ function showPrintPreview(contentEl, onPrint, onCancel, options = {}) {
   bindPreviewPrintShortcut(overlay, printButton);
   printButton.addEventListener("click", () => {
     close();
-    onPrint(pageStyle);
+    onPrint(pageStyle, previewClone);
   });
   overlay.querySelector("#ppCancelBtn").addEventListener("click", cancel);
   overlay.addEventListener("click", (e) => {
@@ -316,6 +383,9 @@ function displayPrintFrame(frame, options, paper) {
   doc.documentElement.style.overflow = "hidden";
   const pages = options.sheets && doc.querySelectorAll(options.sheets);
   if (pages?.length) {
+    const overlay = frame.closest(".print-preview-overlay");
+    if (overlay) wirePrintPageJump(overlay.querySelector(".print-preview-controls"),
+      overlay.querySelector(".print-preview-content"), pages, frame);
     for (const page of pages) {
       page.style.setProperty("margin-bottom", "16px", "important");
       page.style.boxShadow = "0 8px 0 #cbd5e1";

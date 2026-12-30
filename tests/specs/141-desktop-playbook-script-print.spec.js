@@ -169,6 +169,9 @@ test("Advanced Practice Script Packet selects printable practices and combines e
     await expect(packet).not.toContainText(/Unselected Boot|Deleted Counter/);
   };
   await verifyPacket(preview.locator("#ppContent"));
+  await preview.getByLabel("Jump to page").selectOption("3");
+  await expect(preview.locator(".script-packet-diagram-page").last()).toBeInViewport();
+  await page.evaluate(() => { document.getElementById("scriptPacketPrintRoot").replaceChildren(); });
   await page.screenshot({ path: info.outputPath("practice-packet-combined-preview.png"), animations: "disabled", scale: "css" });
   await preview.locator("#ppPrintBtn").press("Enter");
   const frame = await printDocument(page);

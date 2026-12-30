@@ -1838,3 +1838,34 @@ test("Game week packet preview fits the viewport and leaves the live print root 
   await expect(page.locator("#callSheetPrint")).toHaveClass(/hidden/);
   await expect(page.locator("body")).not.toHaveAttribute("data-print-mode", /.+/);
 });
+
+test("Long wrapped Call Sheet previews keep every row at the selected width through zoom", async ({ page }, info) => {
+  await goToTab(page, "callsheet");
+  await page.evaluate(() => {
+    callSheet["2nd-medium"].left = Array.from({ length: 115 }, (_, n) => ({
+      id: "print-test-" + n, type: "Run", formation: "Trips", play: "Counter motion long assignment wrap test " + n,
+    }));
+    openCallSheetPrintPreview({ smartFit: false, orientation: "portrait", paperSize: "legal",
+      pages: "front", columns: 3, margin: "wide", callLayout: "wrap" });
+  });
+  const overlay = page.locator(".cs-print-preview-overlay");
+  const viewport = overlay.locator(".cs-print-preview-pages");
+  const sheet = viewport.locator(".cs-print-page").first();
+  await expect(overlay).toContainText("Continuous preview");
+  await expect(sheet).toContainText("114");
+  for (const value of ["fit", "large", "actual", "fit"]) {
+    await overlay.getByLabel("Preview zoom").selectOption(value);
+    await expect.poll(() => sheet.evaluate((el, zoom) => {
+      const bounds = el.getBoundingClientRect();
+      const stage = el.parentElement.getBoundingClientRect();
+      const last = [...el.querySelectorAll(".print-play")].find(row => row.textContent.includes("114"));
+      const expected = zoom === "fit" ? stage.width : zoom === "large" ? 1224 : 816;
+      return el.offsetWidth === 816 && el.offsetHeight > 1344 &&
+        Math.abs(bounds.width - expected) < 2 && last.getBoundingClientRect().bottom <= stage.bottom + 1;
+    }, value)).toBe(true);
+  }
+  await viewport.evaluate(el => { el.scrollTop = el.scrollHeight; });
+  await page.screenshot({ path: info.outputPath("wrapped-last-row.png") });
+  await overlay.locator('[data-cs-preview-action="close"]').click();
+  await expect(overlay).toHaveCount(0);
+});

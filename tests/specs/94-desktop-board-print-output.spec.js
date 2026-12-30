@@ -735,3 +735,55 @@ test("Game Plan print and Index Card builder clean up and restore the correct co
   await expect(builder).toBeHidden();
   await expect(actions(page, "gameplan")).toBeFocused();
 });
+
+test("Index proof keeps exact wraps, flags a crowded face and freezes both manual passes", async ({ page }, testInfo) => {
+  await seedCallSheet(page);
+  await page.evaluate(() => {
+    callSheet["3rd-medium"].left = Array.from({ length: 90 }, (_, n) => ({
+      id: "crowded-" + n, play: "Long crossing route and protection " + n, type: "Pass",
+    }));
+    callSheetSettings.indexCards[1].back = [];
+    openCallSheetIndexCardPrintPreview({ cards: "all", sides: "both", delivery: "manual" });
+  });
+  const preview = page.locator(".cs-index-print-preview-overlay");
+  const faces = preview.locator(".cs-index-print-page");
+  await expect(preview.locator(".print-card-warning")).toContainText("May clip on page 3.");
+  await expect(faces.nth(3)).not.toContainText("Add bucket");
+  const first = faces.first().locator(".cs-index-card");
+  const widths = await first.evaluate(el => [el.offsetWidth, el.offsetHeight]);
+  expect(widths).toEqual([369, 561]);
+  await preview.getByLabel("Jump to page").selectOption("2");
+  await expect(faces.nth(2)).toBeInViewport();
+  await page.screenshot({ path: testInfo.outputPath("index-overflow.png") });
+  await page.setViewportSize({ width: 375, height: 780 });
+  await expect.poll(() => first.evaluate(el => el.getBoundingClientRect().width)).toBeLessThan(350);
+  expect(await first.evaluate(el => [el.offsetWidth, el.offsetHeight])).toEqual(widths);
+  await expect(preview.locator(".print-card-warning")).toBeInViewport({ ratio: 1 });
+  const bounds = await faces.evaluateAll(items => items.map(el => {
+    const box = el.getBoundingClientRect();
+    return { height: box.height, width: box.width, top: box.top, bottom: box.bottom };
+  }));
+  bounds.forEach((box, i) => {
+    expect(box.height / box.width).toBeCloseTo(1.5, 2);
+    if (i) expect(box.top).toBeGreaterThan(bounds[i - 1].bottom);
+  });
+  await preview.getByLabel("Jump to page").selectOption("2");
+  await expect(faces.nth(2)).toBeInViewport({ ratio: 0.7 });
+  await page.screenshot({ path: testInfo.outputPath("index-narrow.png") });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.evaluate(() => { callSheetSettings.indexCards.reverse(); });
+  await preview.getByRole("button", { name: "Print this job" }).click();
+  const frame = page.locator("iframe.isolated-print-frame");
+  const headers = frame.contentFrame().locator(".cs-index-card-head");
+  await expectFrameJobCount(page, 1);
+  await expect(headers).toHaveText(["AlphaFront", "BetaFront"]);
+  expect(await frame.contentFrame().locator("title").textContent()).toContain("front");
+  await frame.evaluate(el => el.contentWindow.dispatchEvent(new Event("afterprint")));
+  await page.evaluate(() => { callSheetSettings.indexCards = []; });
+  await page.getByRole("button", { name: "Print backs" }).click();
+  await expectFrameJobCount(page, 2);
+  await expect(headers).toHaveText(["AlphaBack", "BetaBack"]);
+  expect(await frame.contentFrame().locator("title").textContent()).toContain("back");
+  await expect(frame.contentFrame().locator(".cs-index-print-page").first()).toContainText(backTag);
+  await frame.evaluate(el => el.contentWindow.dispatchEvent(new Event("afterprint")));
+});
