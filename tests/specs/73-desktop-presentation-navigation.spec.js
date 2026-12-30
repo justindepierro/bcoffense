@@ -338,3 +338,51 @@ test("Late media cannot cover mode buttons or truncate the coach headline", asyn
     }
   }
 });
+
+test("Home and End navigate in presentation order without overriding modified keys or setup", async ({ page }) => {
+  await page.evaluate(() => {
+    openScriptPresentation(2);
+    setPlayPresentationOrder("reverse");
+  });
+  await page.keyboard.press("Control+End");
+  await expectSlide(page, "Audit Slide", "2 / 3");
+  await page.keyboard.press("Home");
+  await expectSlide(page, "Audit Screen", "1 / 3");
+  await page.keyboard.press("End");
+  await expectSlide(page, "Audit Counter", "3 / 3");
+  await page.locator("#playPresentationSetupBtn").click();
+  await page.locator("#playPresentationStartSelect").focus();
+  await page.keyboard.press("Control+Home");
+  await expect(page.locator("#playPresentationSetup")).toBeVisible();
+});
+
+test("a late screen wake lock is released without disturbing the reopened presenter", async ({ page }) => {
+  await page.evaluate(() => {
+    const requests = [];
+    window.wakeReleases = [];
+    Object.defineProperty(navigator, "wakeLock", { value: {
+      request: () => new Promise(resolve => requests.push(resolve)),
+    } });
+    window.grantWake = index => {
+      const lock = new EventTarget();
+      lock.release = async () => {
+        window.wakeReleases.push(index);
+        lock.dispatchEvent(new Event("release"));
+      };
+      requests[index](lock);
+    };
+    openScriptPresentation(1);
+  });
+  const wake = page.locator("#playPresentationWakeBtn");
+  await wake.click();
+  await page.locator("#playPresentationClose").click();
+  await page.evaluate(() => openScriptPresentation(2));
+  await wake.click();
+  await page.evaluate(() => window.grantWake(1));
+  await expect(wake).toHaveAttribute("aria-pressed", "true");
+  await page.evaluate(() => window.grantWake(0));
+  expect(await page.evaluate(() => window.wakeReleases)).toEqual([0]);
+  await expect(wake).toHaveAttribute("aria-pressed", "true");
+  await page.locator("#playPresentationClose").click();
+  expect(await page.evaluate(() => window.wakeReleases)).toEqual([0, 1]);
+});

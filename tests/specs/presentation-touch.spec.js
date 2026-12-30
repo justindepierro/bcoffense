@@ -154,3 +154,79 @@ test("More shares the current diagram as an image file and respects cancellation
   await expect(page.locator("#playPresentationDownload")).toBeVisible();
   expect(downloads).toHaveLength(0);
 });
+
+test("diagram gestures keep the focal point, reject drags and pause playback until fit", async ({ page }) => {
+  await page.clock.install();
+  await page.evaluate(() => {
+    playImages.ensureDisplayReadinessForPlay = async () => ({ url: "/icons/icon-192.png" });
+    setPlayPresentationMode("minimum");
+  });
+  const diagram = page.locator(".pp-diagram-canvas");
+  await expect(diagram).toBeVisible();
+  await page.clock.pauseAt(new Date(await page.evaluate(() => Date.now() + 1000)));
+  // Dispatch exact touch sequences so WebKit and Chromium use the same timing.
+  const gesture = (steps) => diagram.evaluate((canvas, steps) => {
+    const r = canvas.parentElement.getBoundingClientRect();
+    const event = (type, points) => {
+      const e = new Event(type, { bubbles: true, cancelable: true });
+      const touches = points.map(x => ({ clientX: r.left + r.width * x, clientY: r.top + r.height / 2 }));
+      Object.assign(e, { touches: type === "touchend" ? [] : touches, changedTouches: touches });
+      canvas.dispatchEvent(e);
+    };
+    event("touchstart", steps[0]);
+    for (const move of steps.slice(1)) event("touchmove", move);
+    event("touchend", steps[steps.length - 1]);
+  }, steps);
+  const reset = page.locator("#playPresentationZoomReset");
+  await gesture([[0.2]]);
+  await gesture([[0.8]]);
+  await expect(reset).toHaveText("100%");
+  await page.clock.fastForward(400);
+  await gesture([[0.4], [0.45]]);
+  await gesture([[0.45]]);
+  await expect(reset).toHaveText("100%");
+  await page.clock.fastForward(400);
+  await page.evaluate(() => setPlayPresentationAutoAdvance(5));
+  await gesture([[0.75]]);
+  await gesture([[0.75]]);
+  await expect(reset).toHaveText("250%");
+  const anchor = () => diagram.evaluate(canvas => {
+    const image = canvas.getBoundingClientRect();
+    const frame = canvas.parentElement.getBoundingClientRect();
+    return (image.left + image.width * 0.75 - frame.left) / frame.width;
+  });
+  expect(await anchor()).toBeCloseTo(0.75, 1);
+  await page.clock.fastForward(8000);
+  await expect(page.locator("#playPresentationCounter")).toHaveText("1 / 2");
+  await page.evaluate(() => resetPlayPresentationZoom());
+  await gesture([[0.65, 0.85], [0.55, 0.95]]);
+  await expect(reset).toHaveText("200%");
+  expect(await anchor()).toBeCloseTo(0.75, 1);
+  await page.evaluate(() => resetPlayPresentationZoom());
+  await page.clock.fastForward(4900);
+  await expect(page.locator("#playPresentationCounter")).toHaveText("1 / 2");
+  await page.clock.fastForward(200);
+  await expect(page.locator("#playPresentationCounter")).toHaveText("2 / 2");
+});
+
+test("marked-up JPG uses the phone share sheet and cancellation does not download", async ({ page }) => {
+  await page.evaluate(() => {
+    playImages.ensureDisplayReadinessForPlay = async () => ({ url: "/icons/icon-192.png" });
+    Object.defineProperties(navigator, {
+      canShare: { value: ({ files }) => files[0] instanceof File },
+      share: { value: async ({ files: [file] }) => {
+        window.markedFile = [file.name, file.type, file.size > 0];
+        throw new DOMException("Cancelled", "AbortError");
+      } },
+    });
+    setPlayPresentationMode("minimum");
+  });
+  const downloads = [];
+  page.on("download", d => downloads.push(d));
+  await page.locator("#playPresentationTeleBtn").tap();
+  await page.locator(".pp-telestrator-canvas").tap();
+  await page.locator("#playPresentationTeleExport").tap();
+  await expect.poll(() => page.evaluate(() => window.markedFile)).toEqual(["Trips-Sweep-telestration.jpg", "image/jpeg", true]);
+  await expect(page.locator("#playPresentationTeleUndo")).toBeEnabled();
+  expect(downloads).toHaveLength(0);
+});

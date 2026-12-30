@@ -229,6 +229,7 @@ let playPresentationProjectorPromptDismissed = false;
 
 // M-042 — Screen Wake Lock (session-local, explicit user action)
 let playPresentationWakeLock = null;
+let playPresentationWakeRequest = null;
 let playPresentationWakeLockDesired = false;
 
 // M-042 — Diagram zoom / pan (session-local, resets on play change)
@@ -348,7 +349,7 @@ function startPlayPresentationAutoAdvance() {
   document.addEventListener("visibilitychange", startPlayPresentationAutoAdvance);
   if (playPresentationBusy(overlay)) return;
   playPresentationAutoAdvanceTimer = setInterval(() => {
-    if (playPresentationBusy(overlay)) return;
+    if (playPresentationBusy(overlay) || playPresentationZoom.scale > 1.001) return;
     if (
       playPresentationState.index >=
       playPresentationState.items.length - 1
@@ -825,12 +826,14 @@ function updatePlayPresentationWakeButton() {
   const active = !!playPresentationWakeLock;
   btn.classList.toggle("active", active);
   btn.setAttribute("aria-pressed", active ? "true" : "false");
-  const label = active ? "Screen stays awake" : "Keep screen awake";
+  const label = active ? "Screen stays awake" :
+    playPresentationWakeRequest ? "Cancel keep-awake request" : "Keep screen awake";
   btn.title = label;
   btn.setAttribute("aria-label", label);
 }
 
 async function requestPlayPresentationWakeLock() {
+  if (playPresentationWakeLock || playPresentationWakeRequest) return;
   if (!isPlayPresentationWakeLockSupported()) {
     playPresentationToast(
       "This browser can't keep the screen awake. Adjust the device's auto-lock setting instead.",
@@ -840,14 +843,28 @@ async function requestPlayPresentationWakeLock() {
     updatePlayPresentationWakeButton();
     return;
   }
+  // The browser may grant a request after the user closes or reopens the
+  // presenter. A stale grant must release only its own sentinel.
+  const request = {};
+  playPresentationWakeRequest = request;
+  updatePlayPresentationWakeButton();
   try {
-    playPresentationWakeLock = await navigator.wakeLock.request("screen");
-    playPresentationWakeLock.addEventListener("release", () => {
+    const lock = await navigator.wakeLock.request("screen");
+    if (playPresentationWakeRequest !== request) {
+      await lock.release();
+      return;
+    }
+    playPresentationWakeRequest = null;
+    playPresentationWakeLock = lock;
+    lock.addEventListener("release", () => {
+      if (playPresentationWakeLock !== lock) return;
       playPresentationWakeLock = null;
+      if (!document.hidden) playPresentationWakeLockDesired = false;
       updatePlayPresentationWakeButton();
-    });
+    }, { once: true });
   } catch (_err) {
-    playPresentationWakeLock = null;
+    if (playPresentationWakeRequest !== request) return;
+    playPresentationWakeRequest = null;
     playPresentationWakeLockDesired = false;
     playPresentationToast(
       "Couldn't keep the screen awake. Adjust the device's auto-lock setting instead.",
@@ -858,15 +875,15 @@ async function requestPlayPresentationWakeLock() {
 }
 
 async function releasePlayPresentationWakeLock() {
-  if (playPresentationWakeLock) {
-    try {
-      await playPresentationWakeLock.release();
-    } catch (_err) {
-      // Ignore release failures; the sentinel is being discarded anyway.
-    }
-  }
+  playPresentationWakeRequest = null;
+  const lock = playPresentationWakeLock;
   playPresentationWakeLock = null;
   updatePlayPresentationWakeButton();
+  try {
+    await lock?.release();
+  } catch (_err) {
+    // A system release can race the explicit release.
+  }
 }
 
 function togglePlayPresentationWakeLock() {
@@ -882,7 +899,10 @@ function togglePlayPresentationWakeLock() {
 // Wake Lock is auto-released by the browser when the tab is hidden; re-acquire
 // it when the presentation tab becomes visible again and the user still wants it.
 function handlePlayPresentationWakeVisibility() {
-  if (document.visibilityState !== "visible") return;
+  if (document.hidden) {
+    if (playPresentationWakeLock || playPresentationWakeRequest) releasePlayPresentationWakeLock();
+    return;
+  }
   if (!playPresentationWakeLockDesired || playPresentationWakeLock) return;
   const overlay = document.getElementById("playPresentationOverlay");
   if (!overlay?.classList.contains("is-open")) return;
@@ -934,26 +954,27 @@ function applyPlayPresentationZoomTransform() {
 function clampPlayPresentationPan() {
   const frame = document.getElementById("playPresentationDiagram");
   if (!frame) return;
-  const rect = frame.getBoundingClientRect();
   const z = playPresentationZoom;
-  const maxX = ((z.scale - 1) * rect.width) / 2;
-  const maxY = ((z.scale - 1) * rect.height) / 2;
+  const maxX = ((z.scale - 1) * frame.clientWidth) / 2;
+  const maxY = ((z.scale - 1) * frame.clientHeight) / 2;
   z.x = Math.max(-maxX, Math.min(maxX, z.x));
   z.y = Math.max(-maxY, Math.min(maxY, z.y));
 }
 
-function setPlayPresentationZoomScale(scale) {
+function setPlayPresentationZoomScale(scale, origin = playPresentationZoom, focalX = 0, focalY = 0) {
   if (!playPresentationImageRect) return;
   const z = playPresentationZoom;
-  z.scale = Math.max(
-    PLAY_PRESENTATION_ZOOM_MIN,
-    Math.min(PLAY_PRESENTATION_ZOOM_MAX, scale),
-  );
-  if (z.scale <= 1.001) {
-    z.scale = 1;
-    z.x = 0;
-    z.y = 0;
+  const next = Math.max(PLAY_PRESENTATION_ZOOM_MIN, Math.min(PLAY_PRESENTATION_ZOOM_MAX, scale));
+  if (next <= 1.001) {
+    resetPlayPresentationZoom();
+    return;
   }
+  // Keep the point under the fingers anchored. Button zoom uses the center
+  // of the current view, including any existing pan.
+  const ratio = next / origin.scale;
+  z.x = focalX - ((origin.focalX ?? focalX) - origin.x) * ratio;
+  z.y = focalY - ((origin.focalY ?? focalY) - origin.y) * ratio;
+  z.scale = next;
   clampPlayPresentationPan();
   applyPlayPresentationZoomTransform();
 }
@@ -967,6 +988,9 @@ function zoomPlayPresentationOut() {
 }
 
 function resetPlayPresentationZoom() {
+  if (playPresentationZoom.scale > 1.001 && playPresentationAutoAdvanceTimer) {
+    restartPlayPresentationAutoAdvance();
+  }
   playPresentationZoom = { scale: 1, x: 0, y: 0 };
   playPresentationPan = null;
   applyPlayPresentationZoomTransform();
@@ -977,17 +1001,11 @@ function resetPlayPresentationZoom() {
 // Also adds pinch-to-zoom and double-tap-to-zoom for phones.
 function attachPlayPresentationPan(frame) {
   if (!frame) return;
-  // Bind once per frame lifetime. This runs on EVERY diagram render (each play
-  // open + every next/prev in the reels viewer), but the frame element
-  // (#playPresentationDiagram) is persistent and the handlers read module-global
-  // pan/zoom state — so without this guard the 8 pointer/touch listeners below
-  // would stack ~8×N deep as a player flips through plays (memory + duplicate
-  // gesture math). The flag lives on the element, so it resets if the frame is
-  // ever recreated.
+  // A retry can reuse the existing frame.
   if (frame._ppPanBound) return;
   frame._ppPanBound = true;
   frame.addEventListener("pointerdown", (event) => {
-    if (playPresentationTeleEnabled || playPresentationZoom.scale <= 1.001) return;
+    if (!event.isPrimary || playPresentationTeleEnabled || playPresentationZoom.scale <= 1.001) return;
     if (event.button && event.button !== 0) return;
     playPresentationPan = {
       pointerId: event.pointerId,
@@ -1016,69 +1034,72 @@ function attachPlayPresentationPan(frame) {
     if (!playPresentationPan || event.pointerId !== playPresentationPan.pointerId) {
       return;
     }
-    frame.releasePointerCapture?.(event.pointerId);
-    frame.classList.remove("pp-diagram-panning");
     playPresentationPan = null;
+    frame.classList.remove("pp-diagram-panning");
+    if (frame.hasPointerCapture?.(event.pointerId)) frame.releasePointerCapture(event.pointerId);
   };
   frame.addEventListener("pointerup", endPan);
   frame.addEventListener("pointercancel", endPan);
+  frame.addEventListener("lostpointercapture", endPan);
 
-  // ── Pinch-to-zoom ──────────────────────────────────────────────────────────
-  let _pinchStart = null;
-  frame.addEventListener("touchstart", (e) => {
-    if (playPresentationTeleEnabled) return;
-    if (e.touches.length === 2) {
-      _lastTapTime = 0;
-      const dx = e.touches[1].clientX - e.touches[0].clientX;
-      const dy = e.touches[1].clientY - e.touches[0].clientY;
-      _pinchStart = { dist: Math.hypot(dx, dy), scale: playPresentationZoom.scale };
-      e.preventDefault();
-    }
-  }, { passive: false });
-
-  frame.addEventListener("touchmove", (e) => {
-    if (e.touches.length === 2 && _pinchStart) {
-      const dx = e.touches[1].clientX - e.touches[0].clientX;
-      const dy = e.touches[1].clientY - e.touches[0].clientY;
-      const newDist = Math.hypot(dx, dy);
-      if (_pinchStart.dist > 0) {
-        setPlayPresentationZoomScale(_pinchStart.scale * (newDist / _pinchStart.dist));
-      }
-      e.preventDefault();
-    }
-  }, { passive: false });
-
-  frame.addEventListener("touchend", (e) => {
-    if (e.touches.length < 2) _pinchStart = null;
-  }, { passive: true });
-
-  // ── Double-tap to zoom in / reset ─────────────────────────────────────────
-  let _lastTapTime = 0;
-  frame.addEventListener("touchend", (e) => {
-    if (playPresentationTeleEnabled || _pinchStart || e.touches.length) {
-      _lastTapTime = 0;
+  let pinch = null;
+  let tap = null;
+  let previousTap = null;
+  const focalPoint = (a, b = a) => {
+    const rect = frame.getBoundingClientRect();
+    return {
+      focalX: (a.clientX + b.clientX - rect.left - rect.right) / 2,
+      focalY: (a.clientY + b.clientY - rect.top - rect.bottom) / 2,
+    };
+  };
+  const distance = (a, b) => Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
+  const cancelGesture = () => { pinch = tap = previousTap = null; };
+  frame.addEventListener("touchcancel", cancelGesture);
+  frame.addEventListener("touchstart", (event) => {
+    if (playPresentationTeleEnabled) return cancelGesture();
+    const [a, b] = event.touches;
+    if (event.touches.length === 1) {
+      tap = { clientX: a.clientX, clientY: a.clientY, time: Date.now() };
       return;
     }
-    if (e.changedTouches.length !== 1) return;
+    cancelGesture();
+    playPresentationPan = null;
+    frame.classList.remove("pp-diagram-panning");
+    if (event.touches.length !== 2) return;
+    pinch = { ...playPresentationZoom, ...focalPoint(a, b), distance: distance(a, b) };
+    event.preventDefault();
+  }, { passive: false });
+  frame.addEventListener("touchmove", (event) => {
+    const [a, b] = event.touches;
+    if (tap && a && distance(tap, a) > 10) tap = previousTap = null;
+    if (!pinch?.distance || event.touches.length !== 2) return;
+    const { focalX, focalY } = focalPoint(a, b);
+    setPlayPresentationZoomScale(pinch.scale * distance(a, b) / pinch.distance, pinch, focalX, focalY);
+    event.preventDefault();
+  }, { passive: false });
+  frame.addEventListener("touchend", (event) => {
+    const touch = event.changedTouches[0];
     const now = Date.now();
-    const elapsed = now - _lastTapTime;
-    _lastTapTime = now;
-    if (elapsed < 320) {
-      // Double tap: toggle zoom
-      e.preventDefault();
-      if (playPresentationZoom.scale > 1.001) {
-        resetPlayPresentationZoom();
-      } else {
-        setPlayPresentationZoomScale(2.5);
-      }
+    if (!tap || !touch || event.touches.length || playPresentationTeleEnabled ||
+        now - tap.time > 300 || distance(tap, touch) > 10) {
+      cancelGesture();
+      return;
+    }
+    const doubleTap = previousTap && now - previousTap.time < 320 && distance(previousTap, tap) <= 28;
+    previousTap = doubleTap ? null : tap;
+    tap = null;
+    if (!doubleTap) return;
+    event.preventDefault();
+    if (playPresentationZoom.scale > 1.001) resetPlayPresentationZoom();
+    else {
+      const { focalX, focalY } = focalPoint(touch);
+      setPlayPresentationZoomScale(2.5, playPresentationZoom, focalX, focalY);
     }
   }, { passive: false });
 }
 
-// ---- Telestrator (M-042) ----------------------------------------------------
-// Session-local drawing layer over the diagram. Strokes are stored as
-// normalized (0..1) points so they re-align after resize/rotation. Each stroke
-// (pen/arrow/circle/eraser) is replayed in order, so Undo just pops the last
+// Telestrator points stay in source coordinates across rotation. Each
+// stroke is replayed in order, so Undo just pops the last
 // stroke and Clear empties the list. Pointer Events cover mouse, touch, and
 // Apple Pencil; the canvas captures pointers so drawing never navigates plays.
 function getPlayPresentationTeleNormPoint(canvas, event) {
@@ -1421,7 +1442,19 @@ function getPlayPresentationImageBasename() {
   return safeLabel;
 }
 
-function downloadPlayPresentationBlob(blob, filename) {
+async function downloadPlayPresentationBlob(blob, filename) {
+  if ((navigator.maxTouchPoints || matchMedia("(pointer: coarse)").matches) && navigator.share && navigator.canShare) {
+    try {
+      const files = [new File([blob], filename, { type: blob.type })];
+      if (navigator.canShare({ files })) {
+        await navigator.share({ files });
+        return "shared";
+      }
+    } catch (error) {
+      if (error.name === "AbortError") return "cancelled";
+      showToast("Sharing unavailable. Downloading the image instead.", { type: "info" });
+    }
+  }
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = url;
@@ -1430,6 +1463,7 @@ function downloadPlayPresentationBlob(blob, filename) {
   link.click();
   link.remove();
   window.setTimeout(() => URL.revokeObjectURL(url), 30000);
+  return "downloaded";
 }
 
 async function downloadPlayPresentationImage() {
@@ -1445,26 +1479,15 @@ async function downloadPlayPresentationImage() {
     const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
     if (!blob) throw new Error("PNG encoding failed");
     if (image !== playPresentationSourceImage || isPlayerPresentationRole()) return;
-    if ((navigator.maxTouchPoints || matchMedia("(pointer: coarse)").matches) && navigator.share && navigator.canShare) {
-      try {
-        const files = [new File([blob], filename, { type: blob.type })];
-        if (navigator.canShare({ files })) {
-          await navigator.share({ files });
-          return;
-        }
-      } catch (error) {
-        if (error.name === "AbortError") return;
-        showToast("Sharing unavailable. Downloading the image instead.", { type: "info" });
-      }
-    }
-    downloadPlayPresentationBlob(blob, filename);
+    await downloadPlayPresentationBlob(blob, filename);
   } catch (error) {
     console.warn("Diagram download failed:", error);
     showToast("Could not save the diagram. Please try again.", { type: "error" });
   }
 }
 
-function exportPlayPresentationTeleJpg() {
+async function exportPlayPresentationTeleJpg() {
+  if (isPlayerPresentationRole()) return;
   const frame = document.getElementById("playPresentationDiagram");
   const diagram = frame?.querySelector(".pp-diagram-canvas");
   const markup = playPresentationTeleCanvas;
@@ -1494,15 +1517,13 @@ function exportPlayPresentationTeleJpg() {
       diagramRect.height * sy,
     );
     context.drawImage(markup, 0, 0, output.width, output.height);
-    output.toBlob((blob) => {
-      if (!blob) {
-        showToast("Could not create the JPG. Please try again.", { type: "error" });
-        return;
-      }
-      downloadPlayPresentationBlob(blob, filename);
+    const blob = await new Promise(resolve => output.toBlob(resolve, "image/jpeg", 0.92));
+    if (!blob) throw new Error("JPG encoding failed");
+    const result = await downloadPlayPresentationBlob(blob, filename);
+    if (result === "downloaded") {
       announcePlayPresentationTele("Marked-up diagram downloaded as JPG.");
-      showToast("✅ Marked-up diagram downloaded as JPG", { type: "success" });
-    }, "image/jpeg", 0.92);
+      playPresentationToast("Marked-up diagram downloaded as JPG", { type: "success" });
+    }
   } catch (error) {
     console.warn("telestrator JPG export failed:", error);
     showToast("Could not create the JPG. Please try again.", { type: "error" });
@@ -1599,9 +1620,9 @@ function ensurePlayPresentationModeAllowed(preferredMode) {
 
 function getPlayPresentationFooterText() {
   if (isPlayerPresentationRole()) {
-    return "Swipe or arrow keys change plays · 1 Minimum · 2 Plays · L Lock Position · Esc closes";
+    return "←/→ change plays · Home/End first/last · 1 Minimum · 2 Plays · L Lock Position · Esc closes";
   }
-  return "Swipe or arrow keys change plays · 1 Minimum · 2 Player · 3 Coaches · L Lock Position · Esc closes";
+  return "←/→ change plays · Home/End first/last · 1 Minimum · 2 Player · 3 Coaches · L Lock Position · Esc closes";
 }
 
 function syncPlayPresentationRoleUi() {
@@ -3583,6 +3604,16 @@ function handlePlayPresentationKeydown(event) {
   } else if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "y" && playPresentationTeleEnabled) {
     event.preventDefault();
     redoPlayPresentationTele();
+  } else if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) {
+    return;
+  } else if (playPresentationTeleActive) {
+    // A clicker key must not replace the canvas during a stroke.
+    return;
+  } else if (event.key === "Home" || event.key === "End") {
+    if (detailBody || event.target?.closest?.(".pp-disc-drawer, .pp-detail-panel, .pp-touch-layout .pp-tools")) return;
+    event.preventDefault();
+    showPlayPresentationSlide(event.key === "Home" ? 0 : playPresentationState.items.length - 1);
+    restartPlayPresentationAutoAdvance();
   } else if (event.key === "ArrowRight" || event.key === "PageDown") {
     event.preventDefault();
     movePlayPresentation(1);
@@ -3974,7 +4005,7 @@ function renderPlayPresentationSetup() {
     </div>
     <div class="pp-setup-section">
       <label class="pp-setup-label" for="playPresentationAutoAdvanceSelect">Auto-advance</label>
-      <select id="playPresentationAutoAdvanceSelect" class="pp-setup-select"
+      <select id="playPresentationAutoAdvanceSelect" class="pp-setup-select" aria-describedby="playPresentationAutoHint"
         data-onchange="setPlayPresentationAutoAdvance" data-pass="value">
         <option value="0"${opts.autoAdvanceSeconds === 0 ? " selected" : ""}>Off</option>
         <option value="5"${opts.autoAdvanceSeconds === 5 ? " selected" : ""}>Every 5s</option>
@@ -3982,6 +4013,7 @@ function renderPlayPresentationSetup() {
         <option value="15"${opts.autoAdvanceSeconds === 15 ? " selected" : ""}>Every 15s</option>
         <option value="30"${opts.autoAdvanceSeconds === 30 ? " selected" : ""}>Every 30s</option>
       </select>
+      <small id="playPresentationAutoHint">Pauses while zoomed in or drawing. Fit the diagram and close drawing tools to resume.</small>
     </div>
     <div class="pp-setup-section">
       <div class="pp-setup-label">Theme</div>
