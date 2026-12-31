@@ -269,6 +269,7 @@ test("Full-sheet preview preserves stock, choices and the previous page rule", a
   await expect(paper.locator(".wristband-card").last()).toContainText("COUNTER FIVE");
   await expect(page.locator("body")).not.toHaveAttribute("data-print-mode", /.+/);
   expect(await paper.locator(".wristband-grid").first().evaluate((grid) => grid.scrollHeight - grid.clientHeight)).toBeLessThan(2);
+  await expect(viewer.getByLabel("Jump to page").locator("option").nth(2)).toContainText("Later");
   await viewer.getByLabel("Preview zoom").selectOption("page");
   await viewer.getByLabel("Jump to page").selectOption("1");
   expect(await viewer.locator(".print-preview-content").evaluate(el => el.scrollTop)).toBeGreaterThan(0);

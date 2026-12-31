@@ -1869,3 +1869,34 @@ test("Long wrapped Call Sheet previews keep every row at the selected width thro
   await overlay.locator('[data-cs-preview-action="close"]').click();
   await expect(overlay).toHaveCount(0);
 });
+
+test("Call Sheet zoom stays on the chosen side and card actions survive a landscape phone", async ({ page }, info) => {
+  await goToTab(page, "callsheet");
+  await page.evaluate(() => openCallSheetPrintPreview({ pages: "all", paperSize: "legal", orientation: "portrait" }));
+  const modal = page.locator(".cs-print-preview-overlay");
+  const back = modal.locator('[data-cs-print-page="back"]');
+  await modal.getByLabel("Jump to page").selectOption("1");
+  await expect(back).toBeInViewport();
+  await modal.getByLabel("Preview zoom").selectOption("large");
+  await expect.poll(() => back.evaluate(el => {
+    const rect = el.getBoundingClientRect();
+    // Allow for rounding at the small fit scale before zooming to 150%.
+    const inset = rect.top - el.closest(".cs-print-preview-pages").getBoundingClientRect().top;
+    return { width: Math.round(rect.width), topVisible: inset >= 0 && inset <= 18 };
+  })).toEqual({ width: 1224, topVisible: true });
+  await modal.locator('[data-cs-preview-action="close"]').click();
+  await page.evaluate(() => {
+    callSheetSettings.indexCards = [_csNewCard("Offense"), _csNewCard("Specials")];
+    openCallSheetIndexCardPrintPreview({ cards: "all", sides: "both", delivery: "manual" });
+  });
+  const viewer = page.locator(".cs-index-print-preview-overlay");
+  await expect(viewer.getByLabel("Jump to page")).toBeVisible();
+  await page.setViewportSize({ width: 667, height: 375 });
+  await expect(viewer.locator('[data-index-preview="print"]')).toBeInViewport({ ratio: 0.999 });
+  await expect.poll(() => viewer.locator(".cs-index-print-preview-pages").evaluate(el => el.clientHeight)).toBeGreaterThan(95);
+  await viewer.getByLabel("Jump to page").selectOption("3");
+  await expect(viewer.locator(".cs-index-print-page").last()).toBeInViewport();
+  await page.screenshot({ path: info.outputPath("landscape-card-proof.png") });
+  await viewer.locator('[data-index-preview="back"]').click();
+  await expect(viewer).toHaveCount(0);
+});

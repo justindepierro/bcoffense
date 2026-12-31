@@ -1045,13 +1045,36 @@ function _csIndexManualDuplexPrompt(job, backs, frontDetail) {
       <div class="custom-modal-header"><span class="custom-modal-icon">🗂️</span><h3 class="custom-modal-title" id="csIndexManualDuplexTitle">Front print dialog closed</h3></div>
       <div class="custom-modal-body">
         <p>The <strong>front</strong> pass was prepared as ${escapeHtml(frontDetail)}.</p>
-        <p>If those cards printed, put them back in the same feed in the orientation your printer requires, then print the back pass. Otherwise, choose Done for now. Start with one card if you have not tested the feed direction yet.</p>
+        <p>If you canceled or printed only some fronts, choose Done for now. Otherwise reinsert the cards and check which front will feed first.</p>
+        ${backs.length > 1 ? `<div class="cs-back-order">
+          <label for="csIndexBackOrder">Back print order</label>
+          <select id="csIndexBackOrder">
+            <option value="same">First front feeds first</option>
+            <option value="reverse">Last front feeds first</option>
+          </select>
+          <output for="csIndexBackOrder" aria-live="polite"></output>
+        </div>` : ""}
+        <p>Use one copy and single-sided printing for this pass. Leave reverse order off in the system dialog.</p>
         <p class="cs-print-hint" id="csIndexBackPrintHint">${CS_INDEX_PRINT_PAPER_HINT}</p>
       </div>
       <div class="custom-modal-actions"><button type="button" class="btn custom-modal-btn custom-modal-cancel" data-index-manual-duplex="done">Done for now</button><button type="button" class="btn btn-primary custom-modal-btn" data-index-manual-duplex="backs" aria-describedby="csIndexBackPrintHint">Print backs</button></div>
     </div>`;
+  const order = overlay.querySelector("#csIndexBackOrder");
+  const orderedBacks = () => order?.value === "reverse" ? [...backs].reverse() : backs;
+  if (order) {
+    const sequence = overlay.querySelector("output");
+    const update = () => {
+      sequence.textContent = orderedBacks().map(face => face.name).join(" → ");
+    };
+    order.addEventListener("change", update);
+    update();
+  }
   document.body.appendChild(overlay);
+  let closed = false;
   const close = () => {
+    if (closed) return;
+    closed = true;
+    overlay.inert = true;
     if (typeof closeLayer === "function") closeLayer("cs-index-manual-duplex");
     overlay.classList.remove("visible");
     setTimeout(() => overlay.remove(), 200);
@@ -1070,13 +1093,15 @@ function _csIndexManualDuplexPrompt(job, backs, frontDetail) {
     overlay.querySelector('[data-index-manual-duplex="done"]')?.focus();
   }
   requestAnimationFrame(() => {
+    if (closed) return;
     overlay.classList.add("visible");
     overlay.querySelector('[data-index-manual-duplex="done"]')?.focus({ preventScroll: true });
   });
   overlay.querySelector('[data-index-manual-duplex="done"]').addEventListener("click", close);
   overlay.querySelector('[data-index-manual-duplex="backs"]').addEventListener("click", () => {
+    if (closed) return;
     close();
-    _runCallSheetIndexCardsPrint({ ...job, sides: "back", delivery: "printer" }, null, backs);
+    _runCallSheetIndexCardsPrint({ ...job, sides: "back", delivery: "printer" }, null, orderedBacks().map(face => face.html).join(""));
   });
   overlay.addEventListener("click", (event) => { if (event.target === overlay) close(); });
   overlay.addEventListener("keydown", (event) => { if (event.key === "Escape") { event.preventDefault(); close(); } });
@@ -1089,10 +1114,14 @@ function _csIndexStartManualDuplex(job, pages = renderCallSheetIndexCardPrintPag
   const template = document.createElement("template");
   template.innerHTML = pages;
   const sides = { front: [], back: [] };
-  for (const face of template.content.children) sides[face.dataset.cardSide].push(face.outerHTML);
+  for (const face of template.content.children) {
+    const name = face.dataset.cardName || "Game Day Card";
+    sides[face.dataset.cardSide].push({ name, html: face.outerHTML });
+  }
   const count = sides.front.length;
   const detail = `${count} 4×6 page${count === 1 ? "" : "s"} · ${job.copies} cop${job.copies === 1 ? "y" : "ies"}`;
-  _runCallSheetIndexCardsPrint(frontJob, () => _csIndexManualDuplexPrompt(job, sides.back.join(""), detail), sides.front.join(""));
+  _runCallSheetIndexCardsPrint(frontJob, () => _csIndexManualDuplexPrompt(job, sides.back, detail),
+    sides.front.map(face => face.html).join(""));
 }
 
 function getCallSheetIndexCardPrintOptions() {
@@ -1122,7 +1151,7 @@ function renderCallSheetIndexCardPrintPages(options = {}) {
   const cards = _csIndexCardsForPrint(job);
   const sides = _csIndexPrintSides(job);
   return Array.from({ length: job.copies }, () => cards.flatMap((card) => sides.map((side) => `
-    <section class="cs-index-print-page" data-card-id="${escapeAttr(card.id)}" data-card-side="${side}">
+    <section class="cs-index-print-page" data-card-id="${escapeAttr(card.id)}" data-card-side="${side}" data-card-name="${escapeAttr(card.name || "Game Day Card")}">
       ${_csCardMarkup(card, side, false, true)}
     </section>`))).flat().join("");
 }
@@ -1181,13 +1210,17 @@ async function openCallSheetIndexCardPrintModal(trigger = document.activeElement
     const hint = overlay.querySelector("#csIndexPrintHint");
     if (hint) {
       const guidance = !bothSides ? " Print one side per card." : manual
-        ? " This prints every front first, then pauses so you can reinsert the cards and print every back."
+        ? " Choose one copy, all pages and single-sided printing for each pass. After the fronts, match the back order to your feed tray."
         : " If your printer supports two-sided 4 × 6, choose <strong>Flip on long edge</strong>.";
       hint.innerHTML = CS_INDEX_PRINT_PAPER_HINT + guidance;
     }
     if (target) target.innerHTML = `<strong>${escapeHtml(summary.title)}</strong><span>${escapeHtml(summary.detail)}</span>${manual ? "<small>Two separate print passes: fronts, then backs after reinserting the cards.</small>" : bothSides ? "<small>Pages are ordered Front → Back for each card.</small>" : ""}`;
   };
+  let closed = false;
   const close = () => {
+    if (closed) return;
+    closed = true;
+    overlay.inert = true;
     if (typeof closeLayer === "function") closeLayer("cs-index-print-modal");
     overlay.classList.remove("visible");
     setTimeout(() => overlay.remove(), 200);
@@ -1207,17 +1240,20 @@ async function openCallSheetIndexCardPrintModal(trigger = document.activeElement
     overlay.querySelector('[data-index-print="cancel"]')?.focus();
   }
   requestAnimationFrame(() => {
+    if (closed) return;
     overlay.classList.add("visible");
     overlay.querySelector('[data-index-print="cancel"]')?.focus({ preventScroll: true });
   });
   overlay.querySelectorAll("select").forEach((select) => select.addEventListener("change", update));
   overlay.querySelector('[data-index-print="cancel"]').addEventListener("click", close);
   overlay.querySelector('[data-index-print="preview"]').addEventListener("click", () => {
+    if (closed) return;
     const job = setCallSheetIndexCardPrintOptions(read());
     close();
     openCallSheetIndexCardPrintPreview(job, trigger);
   });
   overlay.querySelector('[data-index-print="print"]').addEventListener("click", () => {
+    if (closed) return;
     const job = setCallSheetIndexCardPrintOptions(read());
     close();
     if (job.delivery === "manual" && job.sides === "both") _csIndexStartManualDuplex(job);
@@ -1232,12 +1268,15 @@ function openCallSheetIndexCardPrintPreview(options = {}, trigger = document.act
   const job = normalizeCallSheetIndexCardPrintOptions(options);
   const summary = _csIndexPrintSummary(job);
   const pages = renderCallSheetIndexCardPrintPages(job);
+  const manual = job.delivery === "manual" && job.sides === "both";
   const overlay = document.createElement("div");
   overlay.className = "custom-modal-overlay cs-index-print-preview-overlay";
   overlay.innerHTML = `
     <div class="custom-modal cs-index-print-preview-modal" role="dialog" aria-modal="true" aria-labelledby="csIndexPrintPreviewTitle">
       <div class="custom-modal-header"><span class="custom-modal-icon">👁️</span><h3 class="custom-modal-title" id="csIndexPrintPreviewTitle">Index Card Print Preview</h3></div>
-      <div class="cs-print-preview-meta"><strong>${escapeHtml(summary.title)}</strong><span>${escapeHtml(summary.detail)}</span><span id="csIndexPreviewPrintHint">${CS_INDEX_PRINT_PAPER_HINT}</span></div>
+      <div class="cs-print-preview-meta"><strong>${escapeHtml(summary.title)}</strong><span>${escapeHtml(summary.detail)}</span><span id="csIndexPreviewPrintHint">${CS_INDEX_PRINT_PAPER_HINT}</span>
+        ${manual ? "<span>Paired preview. Print all fronts first, then choose the back order. Use one copy and single-sided printing in both dialogs.</span>" : ""}
+      </div>
       <div class="cs-index-print-preview-pages">${pages}</div>
       <div class="custom-modal-actions"><button type="button" class="btn custom-modal-btn custom-modal-cancel" data-index-preview="back">Back</button><button type="button" class="btn btn-primary custom-modal-btn" data-index-preview="print" aria-describedby="csIndexPreviewPrintHint">Print this job</button></div>
     </div>`;
@@ -1252,7 +1291,11 @@ function openCallSheetIndexCardPrintPreview(options = {}, trigger = document.act
   });
   faces.forEach((face) => resize.observe(face));
   wirePrintPageJump(overlay.querySelector(".cs-print-preview-meta"), viewport, faces);
+  let closed = false;
   const close = () => {
+    if (closed) return;
+    closed = true;
+    overlay.inert = true;
     resize.disconnect();
     if (typeof closeLayer === "function") closeLayer("cs-index-print-preview");
     overlay.classList.remove("visible");
@@ -1273,11 +1316,13 @@ function openCallSheetIndexCardPrintPreview(options = {}, trigger = document.act
     overlay.querySelector('[data-index-preview="back"]')?.focus();
   }
   requestAnimationFrame(() => {
+    if (closed) return;
     overlay.classList.add("visible");
     overlay.querySelector('[data-index-preview="back"]')?.focus({ preventScroll: true });
   });
   overlay.querySelector('[data-index-preview="back"]').addEventListener("click", close);
   overlay.querySelector('[data-index-preview="print"]').addEventListener("click", () => {
+    if (closed) return;
     close();
     if (job.delivery === "manual" && job.sides === "both") _csIndexStartManualDuplex(job, pages);
     else _runCallSheetIndexCardsPrint(job, null, pages);

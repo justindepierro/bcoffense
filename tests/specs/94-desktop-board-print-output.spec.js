@@ -787,3 +787,47 @@ test("Index proof keeps exact wraps, flags a crowded face and freezes both manua
   await expect(frame.contentFrame().locator(".cs-index-print-page").first()).toContainText(backTag);
   await frame.evaluate(el => el.contentWindow.dispatchEvent(new Event("afterprint")));
 });
+
+test("Manual backs follow the actual feed order and ignore duplicate taps", async ({ page }, info) => {
+  await seedCallSheet(page);
+  await page.evaluate(() => {
+    callSheetSettings.indexCards[1].hideHeader = true;
+    openCallSheetIndexCardPrintPreview({ delivery: "manual", cards: "all", copies: 2 });
+  });
+  const viewer = page.locator(".cs-index-print-preview-overlay");
+  await expect(viewer.getByLabel("Jump to page").locator("option").nth(4)).toContainText("Beta");
+  const doubleTap = button => button.evaluate(el => { el.click(); el.click(); });
+  await doubleTap(viewer.locator('[data-index-preview="print"]'));
+  const frame = page.locator("iframe.isolated-print-frame");
+  await expectFrameJobCount(page, 1);
+  const names = () => frame.contentFrame().locator(".cs-index-print-page").evaluateAll(
+    pages => pages.map(el => el.dataset.cardName));
+  expect(await names()).toEqual(["Alpha", "Beta", "Alpha", "Beta"]);
+  await frame.evaluate(el => el.contentWindow.dispatchEvent(new Event("afterprint")));
+  const prompt = page.getByRole("dialog", { name: "Front print dialog closed" });
+  const order = prompt.getByLabel("Back print order");
+  await expect(order).toHaveValue("same");
+  await expect(prompt.locator("output")).toHaveText("Alpha → Beta → Alpha → Beta");
+  await order.selectOption("reverse");
+  await expect(prompt.locator("output")).toHaveText("Beta → Alpha → Beta → Alpha");
+  await page.screenshot({ path: info.outputPath("back-feed-order.png") });
+  await doubleTap(prompt.getByRole("button", { name: "Print backs" }));
+  await expectFrameJobCount(page, 2);
+  expect(await names()).toEqual(["Beta", "Alpha", "Beta", "Alpha"]);
+  await frame.evaluate(el => el.contentWindow.dispatchEvent(new Event("afterprint")));
+  await expect(frame).toHaveCount(0);
+  await expect(prompt).toHaveCount(0);
+});
+
+test("Closing the proof before its first frame cannot reopen it or submit a faded button", async ({ page }) => {
+  await seedCallSheet(page);
+  await page.evaluate(() => {
+    openCallSheetIndexCardPrintPreview();
+    const overlay = document.querySelector(".cs-index-print-preview-overlay");
+    overlay.querySelector('[data-index-preview="back"]').click();
+    overlay.querySelector('[data-index-preview="print"]').click();
+  });
+  await expect(page.locator(".cs-index-print-preview-overlay")).toHaveCount(0);
+  await expect(page.locator("iframe.isolated-print-frame")).toHaveCount(0);
+  await expectFrameJobCount(page, 0);
+});

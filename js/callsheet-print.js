@@ -563,7 +563,23 @@ function openCallSheetPrintPreview(opts = {}) {
   zoom.add(new Option("100%", "actual"));
   zoom.add(new Option("150%", "large"));
   zoom.addEventListener("change", () => {
+    // Keep the same side and row in view even when the first side spans
+    // multiple pages. The observer sets the final scaled height for each side.
+    const bounds = viewport.getBoundingClientRect();
+    const top = bounds.top + 8 * bounds.height / viewport.offsetHeight;
+    const anchor = [...sheets].find(sheet => sheet.getBoundingClientRect().bottom > top);
+    const before = anchor?.getBoundingClientRect();
     viewport.dataset.previewZoom = zoom.value;
+    if (before?.height && viewport.scrollTop > 0) {
+      const offset = Math.max(0, (top - before.top) / before.height);
+      requestAnimationFrame(() => requestAnimationFrame(() => {
+        if (!viewport.isConnected) return;
+        const after = anchor.getBoundingClientRect();
+        const current = viewport.getBoundingClientRect();
+        const scale = current.height / viewport.offsetHeight || 1;
+        viewport.scrollTop += (after.top + after.height * offset - current.top) / scale - 8;
+      }));
+    }
   });
   meta.appendChild(zoom);
   wirePrintPageJump(meta, viewport, sheets);
@@ -571,7 +587,11 @@ function openCallSheetPrintPreview(opts = {}) {
   help.className = "cs-preview-help";
   help.innerHTML = "<summary>Print &amp; PDF tips</summary>Match the paper and orientation. Use 100% scale and turn off headers and footers. For a file, choose Save as PDF. Check page breaks before printing two-sided.";
   meta.appendChild(help);
+  let closed = false;
   const close = () => {
+    if (closed) return;
+    closed = true;
+    overlay.inert = true;
     resize.disconnect();
     if (typeof closeLayer === "function") closeLayer("cs-print-preview");
     overlay.classList.remove("visible");
@@ -591,11 +611,13 @@ function openCallSheetPrintPreview(opts = {}) {
     overlay.querySelector('[data-cs-preview-action="close"]')?.focus();
   }
   requestAnimationFrame(() => {
+    if (closed) return;
     overlay.classList.add("visible");
     overlay.querySelector('[data-cs-preview-action="close"]')?.focus({ preventScroll: true });
   });
   overlay.querySelector('[data-cs-preview-action="close"]').addEventListener("click", close);
   overlay.querySelector('[data-cs-preview-action="print"]').addEventListener("click", () => {
+    if (closed) return;
     close();
     setTimeout(() => _csRunPrint(printJob, prepared), 50);
   });

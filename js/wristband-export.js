@@ -136,7 +136,7 @@ function _buildClassicWristbandPrintCard(card, cardIdx, opts, printDisplayCache,
   const cardColor = card.cardColor || "";
   const columnColors = normalizeWbColumnColors(card.columnColors);
   const standard = profileId === "standard" && columns === 2;
-  let html = `<div class="wristband-card${standard ? " wb-print-classic-standard" : ""}"><div class="wristband-grid${columns === 3 ? " wb-columns-3" : ""}" style="grid-template-rows: var(--wb-print-classic-rows, repeat(${WB_ROWS}, 1fr));">`;
+  let html = `<div data-card-name="${escapeAttr(card.name || `Card ${cardIdx + 1}`)}" class="wristband-card${standard ? " wb-print-classic-standard" : ""}"><div class="wristband-grid${columns === 3 ? " wb-columns-3" : ""}" style="grid-template-rows: var(--wb-print-classic-rows, repeat(${WB_ROWS}, 1fr));">`;
 
   const getPrintDisplay = (play, custom) => {
     let variants = printDisplayCache.get(play);

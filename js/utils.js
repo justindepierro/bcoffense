@@ -167,12 +167,18 @@ function wirePrintPageJump(toolbar, viewport, pages, frame = null) {
   select.add(new Option("Jump to…", ""));
   for (const [index, page] of entries.entries()) {
     const head = page.querySelector(".gp-index-card-head, .cs-index-card-head");
-    const face = head && [...head.children].map((node) => node.textContent.trim()).join(" · ");
+    const face = head ? [...head.children].map((node) => node.textContent.trim()).join(" · ") :
+      [page.dataset.cardName, page.dataset.cardSide].filter(Boolean).join(" · ");
+    const packetName = page.querySelector(".script-packet-page-context strong")?.textContent;
+    const diagram = page.querySelector(".script-packet-diagram-call")?.textContent.trim();
     const packetType = page.classList.contains("script-packet-table-section") ? "Script" :
       page.classList.contains("script-packet-diagram-page") ? "Diagrams" : "";
-    const label = face || page.dataset.cardSide || page.dataset.csPrintPage ||
-      page.querySelector(".pc-print-pos-label, .script-packet-page-context strong")?.textContent || "Sheet";
-    select.add(new Option([index + 1, packetType, label].filter(Boolean).join(" · "), String(index)));
+    const cards = [...new Set([...page.querySelectorAll(".wristband-card[data-card-name]")]
+      .map(card => card.dataset.cardName))].join(", ");
+    const player = [...new Set([...page.querySelectorAll(".pc-print-card-name, .pc-print-pos-label")]
+      .map(node => node.textContent.trim()))].join(" · ");
+    const label = face || page.dataset.csPrintPage || packetName || cards || player || "Sheet";
+    select.add(new Option([index + 1, packetType, label, diagram].filter(Boolean).join(" · "), String(index)));
   }
   if (entries.length > 1) toolbar.appendChild(select);
   select.addEventListener("change", () => {
@@ -182,7 +188,10 @@ function wirePrintPageJump(toolbar, viewport, pages, frame = null) {
     const top = frame
       ? frame.getBoundingClientRect().top + rect.top * frame.getBoundingClientRect().height / frame.offsetHeight
       : rect.top;
-    viewport.scrollTop += top - viewport.getBoundingClientRect().top - 8;
+    // Opening dialogs can still be scaled by their entrance animation.
+    const bounds = viewport.getBoundingClientRect();
+    const scale = bounds.height / viewport.offsetHeight || 1;
+    viewport.scrollTop += (top - bounds.top) / scale - 8;
     viewport.scrollLeft = 0;
     select.value = "";
   });
@@ -265,6 +274,9 @@ function showPrintPreview(contentEl, onPrint, onCancel, options = {}) {
     sheet.replaceWith(stage);
     stage.appendChild(sheet);
   }
+  // Preserve the point just inside the top edge when zooming or rotating.
+  // Use the unscaled sheet position, independent of iframe and CSS zoom.
+  let previousScale = 1;
   const scale = () => {
     const padding = getComputedStyle(viewport);
     const width = viewport.clientWidth - 2 * parseFloat(padding.paddingLeft);
@@ -275,12 +287,20 @@ function showPrintPreview(contentEl, onPrint, onCancel, options = {}) {
       ? Math.min(fitWidth, height / ((packet ? paper.innerHeight : paper.height) * 96))
       : Number(zoom.value);
     if (!(factor > 0)) return;
+    const top = viewport.scrollTop;
+    const left = viewport.scrollLeft;
     if (options.framePreview) {
       stage.style.width = Math.floor(sheet.offsetWidth * factor) + "px";
       stage.style.height = Math.ceil(sheet.offsetHeight * factor) + "px";
       sheet.style.transform = "scale(" + factor + ")";
     } else {
       sheet.style.zoom = factor;
+    }
+    if (previousScale !== factor) {
+      const ratio = factor / previousScale;
+      if (top > 0) viewport.scrollTop = (top + 8) * ratio - 8;
+      if (left > 0) viewport.scrollLeft = left * ratio;
+      previousScale = factor;
     }
   };
   const draw = () => {
@@ -300,8 +320,19 @@ function showPrintPreview(contentEl, onPrint, onCancel, options = {}) {
       printIsolatedArtifact(contentEl, { ...options, pageStyle, preview: false, previewTarget: sheet });
     } else if (!sheet.firstChild) {
       sheet.appendChild(previewClone);
-      if (packet) wirePrintPageJump(overlay.querySelector(".print-preview-controls"), viewport,
-        sheet.querySelectorAll(".script-packet-table-section, .script-packet-page"));
+      if (packet) {
+        const sections = sheet.querySelectorAll(".script-packet-table-section, .script-packet-page");
+        wirePrintPageJump(overlay.querySelector(".print-preview-controls"), viewport, sections);
+        const tables = sheet.querySelectorAll(".script-packet-table-section").length;
+        if (tables) {
+          overlay.querySelector(".print-preview-controls strong").textContent = [
+            paper.label, tables + (tables === 1 ? " script" : " scripts"),
+            count ? count + (count === 1 ? " diagram page" : " diagram pages") : "",
+          ].filter(Boolean).join(" · ");
+          overlay.querySelector(".print-preview-guide").textContent =
+            "Jump to a section to review it. Check final page numbers in Print before choosing a range or saving as PDF.";
+        }
+      }
     }
     scale();
   };
@@ -463,6 +494,9 @@ function requestBrowserPrint(printWindow = window) {
     printWindow.print();
     // Safari can refuse a repeated print request before dispatching either
     // print event. A loading document may still start the job once loaded.
+    if (!started && !awaitingLoad) {
+      showToast("The print dialog didn’t open. Close any other print dialog and try again.", { type: "warning" });
+    }
     return started || awaitingLoad;
   } finally {
     printWindow.removeEventListener("beforeprint", beforePrint);
